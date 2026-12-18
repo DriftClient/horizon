@@ -236,13 +236,26 @@ impl Game<'_> {
         self.native_render_gui_post(batch, &mut corners);
         let layers = horizon_hooks::hud::engine::all();
         if !layers.is_empty() {
+            let clicks = self.click_reading();
+            let block_position = self
+                .player
+                .as_ref()
+                .filter(|_| !self.reduced_debug_info())
+                .map(|player| {
+                    let pos = &player.position;
+                    [pos.x, pos.y, pos.z].map(|v| v.floor() as i32)
+                });
             extras_hud::draw_layers(
                 layers,
                 batch,
                 &self.gui.atlas,
                 &mut corners,
                 Corner::ALL.map(visible),
-                (self.fps > 0.0).then(|| self.fps.round() as u32),
+                extras_hud::Readings {
+                    fps: (self.fps > 0.0).then(|| self.fps.round() as u32),
+                    clicks,
+                    block_position,
+                },
             );
         }
     }

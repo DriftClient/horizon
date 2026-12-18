@@ -20,6 +20,14 @@ pub trait Canvas {
     fn fps(&self) -> Option<u32> {
         None
     }
+    /// Attack and use clicks in the last second.
+    fn clicks(&self) -> Option<(u32, u32)> {
+        None
+    }
+    /// Player block coordinates, absent when debug information is restricted.
+    fn block_position(&self) -> Option<[i32; 3]> {
+        None
+    }
     /// The screen's width and height.
     fn size(&self) -> (f32, f32);
     /// The text of a translation key in the player's language.

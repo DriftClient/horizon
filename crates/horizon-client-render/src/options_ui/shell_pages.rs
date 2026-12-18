@@ -33,6 +33,7 @@ impl OptionsUi {
         self.shader.screen.rays = self.output.rays;
         self.extras.screen.glyphs = self.pad_glyphs;
         self.added.screen.glyphs = self.pad_glyphs;
+        self.added.screen.framebuffer = self.framebuffer;
         match self.page() {
             Page::Extras => Some(&mut self.extras),
             Page::Added(i) => {

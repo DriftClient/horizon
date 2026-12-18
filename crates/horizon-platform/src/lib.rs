@@ -93,7 +93,7 @@ pub mod sound {
 
 /// Settings pages a crate adds to the options screens (docs/layers.md, "Platform registries").
 pub mod pages {
-    pub use horizon_hooks::pages::{Act, Label, Page, Place, Row, connect, register};
+    pub use horizon_hooks::pages::{Act, GameOption, Label, Page, Place, Row, connect, register};
 }
 
 /// Key mappings a crate registers (docs/layers.md, "Platform registries").
