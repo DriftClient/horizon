@@ -16,6 +16,10 @@ pub enum Corner {
 /// What a layer draws with, in GUI pixels (the player's GUI scale applied). Colours are
 /// `0xAARRGGBB`.
 pub trait Canvas {
+    /// Rounded game frame rate, when available.
+    fn fps(&self) -> Option<u32> {
+        None
+    }
     /// The screen's width and height.
     fn size(&self) -> (f32, f32);
     /// The text of a translation key in the player's language.

@@ -671,6 +671,18 @@ pub fn fullscreen_request(
     }
 }
 
+static WINDOW_TITLE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Supply the base caption once, before the first window opens.
+pub fn set_window_title(title: &'static str) -> Result<(), &'static str> {
+    WINDOW_TITLE.set(title)
+}
+
+/// Base caption shared by startup, recovery and split windows.
+pub fn window_title() -> &'static str {
+    WINDOW_TITLE.get().copied().unwrap_or("Horizon")
+}
+
 /// The PNG the windows show as their icon, given once at startup by the layer that brands the
 /// game (the engine has none of its own).
 static ICON_PNG: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();

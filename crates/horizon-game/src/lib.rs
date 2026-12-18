@@ -25,6 +25,8 @@ mod look;
 pub const GAME_IDENTITY: [u8; horizon_mod_package::game_identity::MARK.len()] =
     horizon_mod_package::game_identity::MARK;
 
+pub use horizon_client::window::set_window_title;
+
 /// Gives the windows an icon (a PNG). Call it before [`main`]; without it the windows keep the
 /// system's default icon. The icon is branding, so the executable gives it, not the platform.
 pub fn set_icon_png(png: &'static [u8]) {
