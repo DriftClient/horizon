@@ -54,12 +54,17 @@ pub fn give_menu_look() {
 /// (`horizon_platform::hooks::register`) before calling it. The menus get the platform's look
 /// first ([`give_menu_look`]); the engine alone draws vanilla's neutral one.
 pub fn main() {
+    main_with_args(std::env::args_os().skip(1));
+}
+
+/// Run with game arguments supplied by the executable. Do not pass credentials here.
+pub fn main_with_args(args: impl IntoIterator<Item = std::ffi::OsString>) {
     give_menu_look();
     #[cfg(feature = "controllers")]
     horizon_gamecontroller::register();
     horizon_guest_stack::prepare_main();
     horizon_mod_host::exit_if_compile_child();
-    let startup = horizon_client::entry::prepare();
+    let startup = horizon_client::entry::prepare_with_args(args);
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     std::hint::black_box(&horizon_mod_package::holder::CAPABILITY);
     horizon_mod_host::main_with(Vec::new(), &[], &[], startup);

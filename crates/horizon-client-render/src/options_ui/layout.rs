@@ -158,7 +158,7 @@ impl OptionsUi {
                 ];
                 // horizon-extras: without it, vanilla's last row instead of Horizon Settings and
                 // Mods: Telemetry Data (greyed: nothing is sent) and Credits & Attribution.
-                let plain;
+                let mut plain;
                 let entries: &[_] = if horizon_extras() {
                     &entries
                 } else {
@@ -170,6 +170,12 @@ impl OptionsUi {
                         ],
                     ]
                     .concat();
+                    // Without the extras hub, expose registered settings directly.
+                    for (index, page) in pages::registered().iter().enumerate() {
+                        if page.place() == horizon_hooks::pages::Place::HorizonSettings {
+                            plain.push((page.title(), Some(Page::Added(index))));
+                        }
+                    }
                     &plain
                 };
                 let rows = entries.len().div_ceil(2) as f32;
