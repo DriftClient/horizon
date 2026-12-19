@@ -74,6 +74,9 @@ pub fn main_with_args(args: impl IntoIterator<Item = std::ffi::OsString>) {
 pub use horizon_mod_host::BuiltinMod;
 /// Registers a built-in mod before [`main`] starts the game.
 pub use horizon_mod_host::register_builtin as register_builtin_mod;
+/// Allows or refuses installed native, wasm and content packages. Enabled by default; call it
+/// before [`main`] to run a product without external mod loading.
+pub use horizon_mod_host::set_installed_mods_enabled;
 
 /// Establish the executable main thread stack before initialization.
 pub use horizon_guest_stack::prepare_main as prepare_main_stack;
