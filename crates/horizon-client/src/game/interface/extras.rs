@@ -22,6 +22,8 @@ pub(super) struct ExtrasState {
     mouse: [bool; 2],
     cps: [Cps; 2],
     minimap: Minimap,
+    /// The options last given to `horizon_hooks::options`, with toggle sprint and sneak.
+    published: Option<(horizon_client::extras::Extras, bool, bool)>,
     /// The dimension the minimap's tiles belong to.
     minimap_dim: Option<Dim>,
     /// Captured before pre listeners; shared by the draw and post listeners.
@@ -88,6 +90,7 @@ impl Game<'_> {
         // A clear a mod asked for (in this frame's `RenderFrameEvent.Pre`, or after the last
         // frame was drawn) lands before this frame's particles are drawn, paused or not.
         self.apply_mod_particle_clear();
+        self.attached_options();
         self.pvp_frame();
         self.recipes_received_now();
     }
@@ -183,9 +186,74 @@ impl Game<'_> {
     /// A mod's zoom in effect (`native_zoom`): (factor, smooth, turning
     /// scale); none is 1.
     fn zoom_now(&self) -> (f32, bool, f64) {
-        self.native_zoom_now().map_or((1.0, true, 1.0), |z| {
-            (z.factor, z.smooth, f64::from(z.turn))
+        if let Some(z) = self.native_zoom_now() {
+            return (z.factor, z.smooth, f64::from(z.turn));
+        }
+        self.built_in_zoom().unwrap_or((1.0, true, 1.0))
+    }
+    /// The zoom an executable that shows the options itself offers (`horizon_hooks::options`),
+    /// while its key is held.
+    fn built_in_zoom(&self) -> Option<(f32, bool, f64)> {
+        let e = &self.settings.extras;
+        let held = horizon_hooks::options::engine::attached()
+            && e.zoom
+            && self.screen == Screen::Playing
+            && horizon_client::keybinds::key_code(&e.zoom_key)
+                .is_some_and(|key| self.keys.raw(&key));
+        held.then(|| {
+            let factor = f32::from(e.zoom_level.max(1));
+            let turn = if e.zoom_sensitivity {
+                1.0 / f64::from(factor)
+            } else {
+                1.0
+            };
+            (factor, e.zoom_smooth, turn)
         })
+    }
+    /// `horizon_hooks::options`: the changes the executable asked for, checked by the file's own
+    /// parser, and the values in effect.
+    fn attached_options(&mut self) {
+        use horizon_hooks::options::engine;
+        if !engine::attached() || self.serving() {
+            return;
+        }
+        let asked = engine::take();
+        if !asked.is_empty() {
+            let mut text = self.settings.extras.serialize();
+            for (key, value) in &asked {
+                let on = value == "true";
+                match key.as_str() {
+                    "toggleSprint" => self.settings.toggle_sprint = on,
+                    "toggleCrouch" => self.settings.toggle_crouch = on,
+                    _ => {
+                        text.push_str(key);
+                        text.push(':');
+                        text.push_str(value);
+                        text.push('\n');
+                    }
+                }
+            }
+            self.settings.extras = horizon_client::extras::Extras::parse(&text);
+            self.settings.save(&Self::options_path());
+        }
+        let s = &self.settings;
+        if self
+            .extras
+            .published
+            .as_ref()
+            .is_some_and(|(extras, sprint, crouch)| {
+                *extras == s.extras && *sprint == s.toggle_sprint && *crouch == s.toggle_crouch
+            })
+        {
+            return;
+        }
+        self.extras.published = Some((s.extras.clone(), s.toggle_sprint, s.toggle_crouch));
+        let mut text = self.settings.extras.serialize();
+        text.push_str(&format!(
+            "toggleSprint:{}\ntoggleCrouch:{}\n",
+            self.settings.toggle_sprint, self.settings.toggle_crouch
+        ));
+        engine::publish(text);
     }
     /// The field-of-view modifier target, divided by a smooth zoom.
     pub(super) fn zoomed_fov_target(&self, vanilla: f32) -> f32 {

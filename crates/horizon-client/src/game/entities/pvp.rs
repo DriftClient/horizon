@@ -185,6 +185,16 @@ impl Game<'_> {
         let tweaks = self.settings.extras.pvp.tweaks;
         horizon_client::enchant::set_numeric_levels(tweaks.numeric_enchants);
         self.set_look(|look| self.settings.extras.pvp.apply(look));
+        // An executable that offers these itself holds off, on someone else's server, what sees
+        // further than vanilla (`horizon_hooks::options::attach`).
+        if horizon_hooks::options::engine::attached() && !self.has_singleplayer_server() {
+            self.set_look(|look| {
+                look.clear_lava = false;
+                look.clear_water = false;
+                look.time_of_day = None;
+                look.weather = None;
+            });
+        }
     }
     /// Whether this window may draw PvP & HUD's own time and weather: only a client of a server
     /// (single player's included) draws them, never the server that ticks the world.

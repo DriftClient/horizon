@@ -160,7 +160,41 @@ impl Cache {
     }
 }
 
+impl Picture {
+    /// A picture made at run time from `width` × `height` RGBA, smoothly filtered.
+    pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Option<Arc<Self>> {
+        let fits = width > 0 && height > 0 && width <= 4096 && height <= 4096;
+        (fits && rgba.len() == width as usize * height as usize * 4).then(|| {
+            Arc::new(Self {
+                id: next_picture_id(),
+                width,
+                height,
+                pixels: rgba,
+                flags: TextureFlags {
+                    blur: true,
+                    clamp: true,
+                },
+            })
+        })
+    }
+}
+
 impl HudBatch {
+    /// A quad of `picture`, tinted.
+    pub fn picture_quad(
+        &mut self,
+        picture: &Arc<Picture>,
+        points: [[f32; 2]; 4],
+        uv: [[f32; 2]; 4],
+        tint: u32,
+    ) {
+        let start = self.vertices.len();
+        self.quad(points, uv, tint);
+        self.blend_since(start, Blend::Picture(picture.id));
+        if !self.pictures.iter().any(|p| p.id == picture.id) {
+            self.pictures.push(picture.clone());
+        }
+    }
     /// Draw a full GUI picture at its exact place in the HUD's ordered runs.
     pub fn picture(
         &mut self,

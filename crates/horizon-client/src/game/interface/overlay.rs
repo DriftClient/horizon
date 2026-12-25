@@ -6,8 +6,8 @@
 
 use super::*;
 
-use horizon_client::hud::{HudAtlas, HudBatch};
-use horizon_hooks::screens::{Canvas, Entry, Host, Key, OverlayScreen};
+use horizon_client::hud::{HudAtlas, HudBatch, pictures::Picture, rgba};
+use horizon_hooks::screens::{Canvas, Entry, Host, Key, OverlayScreen, Pointer};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::PhysicalKey;
 
@@ -35,6 +35,7 @@ impl Game<'_> {
         if let Some(screen) = self.overlay_screen() {
             screen.closed();
         }
+        self.overlay_image = None;
         self.screen = Screen::Playing;
         self.audio.resume();
         self.capture(true);
@@ -46,6 +47,7 @@ impl Game<'_> {
         if let Some(screen) = horizon_hooks::screens::engine::find(id) {
             screen.closed();
         }
+        self.overlay_image = None;
         self.audio.resume();
         self.capture(true);
     }
@@ -108,12 +110,34 @@ impl Game<'_> {
                 }
                 false
             }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } => {
-                screen.click(self);
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.physical_key == PhysicalKey::Code(KeyCode::Backspace) {
+                    screen.key(Key::Backspace, self);
+                    return true;
+                }
+                match event.text.as_deref() {
+                    Some(text) if !text.is_empty() && !text.contains(char::is_control) => {
+                        screen.typed(text, self)
+                    }
+                    _ => false,
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let pointer = match (button, state) {
+                    (MouseButton::Left, ElementState::Pressed) => Pointer::LeftDown,
+                    (MouseButton::Left, ElementState::Released) => Pointer::LeftUp,
+                    (MouseButton::Right, ElementState::Pressed) => Pointer::RightDown,
+                    _ => return false,
+                };
+                screen.pointer(pointer, self.cursor.input(), self);
+                pointer == Pointer::LeftDown
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let notches = match delta {
+                    winit::event::MouseScrollDelta::LineDelta(_, y) => *y,
+                    winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+                };
+                screen.pointer(Pointer::Wheel(notches), self.cursor.input(), self);
                 true
             }
             _ => false,
@@ -138,15 +162,16 @@ impl Game<'_> {
             refresh_requested: false,
         };
         let cursor = self.cursor.input();
-        {
-            let mut canvas = OverlayCanvas {
-                game: self,
-                batch,
-                atlas: &self.gui.atlas,
-                cursor,
-            };
-            screen.draw(&mut canvas, &mut host);
-        }
+        let image = self.overlay_image.take();
+        let mut canvas = OverlayCanvas {
+            game: self,
+            batch,
+            atlas: &self.gui.atlas,
+            cursor,
+            image,
+        };
+        screen.draw(&mut canvas, &mut host);
+        self.overlay_image = canvas.image;
         if host.refresh_requested && host.pending.is_none() {
             horizon_hooks::screens::Host::refresh(self);
         }
@@ -187,6 +212,13 @@ struct OverlayCanvas<'g, 'a> {
     batch: &'a mut HudBatch,
     atlas: &'a HudAtlas,
     cursor: (f32, f32),
+    image: Option<std::sync::Arc<Picture>>,
+}
+
+/// `0xAARRGGBB`, as the screens give it, in the batch's order.
+fn colour(argb: u32) -> u32 {
+    let [a, r, g, b] = argb.to_be_bytes();
+    rgba(r, g, b, a)
 }
 
 impl Canvas for OverlayCanvas<'_, '_> {
@@ -199,11 +231,12 @@ impl Canvas for OverlayCanvas<'_, '_> {
     }
 
     fn quad(&mut self, points: [[f32; 2]; 4], argb: u32) {
-        self.batch.fill_quad(self.atlas, points, argb);
+        self.batch.fill_quad(self.atlas, points, colour(argb));
     }
 
     fn text(&mut self, x: f32, y: f32, text: &str, argb: u32, shadow: bool) {
-        self.batch.text(self.atlas, text, x, y, argb, shadow);
+        self.batch
+            .text(self.atlas, text, x, y, colour(argb), shadow);
     }
 
     fn text_key(&mut self, x: f32, y: f32, key: &str, argb: u32, shadow: bool) {
@@ -212,7 +245,7 @@ impl Canvas for OverlayCanvas<'_, '_> {
             &horizon_client::text::Text::translate(key, &[]),
             x,
             y,
-            argb,
+            colour(argb),
             shadow,
         );
     }
@@ -229,13 +262,33 @@ impl Canvas for OverlayCanvas<'_, '_> {
         HudBatch::text_width(self.atlas, &self.key_text(key))
     }
 
+    fn scale(&self) -> f32 {
+        self.batch.scale
+    }
+
+    fn set_image(&mut self, width: u32, height: u32, rgba: &[u8]) {
+        if let Some(image) = Picture::from_rgba(width, height, rgba.to_vec()) {
+            self.image = Some(image);
+        }
+    }
+
+    fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32) {
+        if let Some(image) = &self.image {
+            self.batch.picture_quad(image, points, uv, colour(argb));
+        }
+    }
+
     fn background(&mut self) {
-        self.game
-            .draw_screen_phase(self.batch, horizon_client::screen_draw::RenderPhase::Background);
+        self.game.draw_screen_phase(
+            self.batch,
+            horizon_client::screen_draw::RenderPhase::Background,
+        );
     }
 
     fn foreground(&mut self) {
-        self.game
-            .draw_screen_phase(self.batch, horizon_client::screen_draw::RenderPhase::Foreground);
+        self.game.draw_screen_phase(
+            self.batch,
+            horizon_client::screen_draw::RenderPhase::Foreground,
+        );
     }
 }

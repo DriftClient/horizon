@@ -113,6 +113,11 @@ pub mod look {
     pub use horizon_hooks::look::{Chat, Frame, Look, update};
 }
 
+/// The game's extra options for an executable that shows them itself (`horizon_hooks::options`).
+pub mod options {
+    pub use horizon_hooks::options::{attach, get, set};
+}
+
 /// Drawing on the HUD (docs/layers.md, "Platform registries").
 pub mod hud {
     pub use horizon_hooks::hud::{Canvas, Corner, Layer, register};
@@ -121,7 +126,9 @@ pub mod hud {
 /// Overlay screens a crate registers: opened from a key mapping, closed to play,
 /// drawn over the world (docs/layers.md, "Platform registries").
 pub mod screens {
-    pub use horizon_hooks::screens::{Canvas, Entry, Host, Key, OverlayScreen, register};
+    pub use horizon_hooks::screens::{
+        Canvas, Entry, HUD_EDITOR, Host, Key, OverlayScreen, Pointer, register,
+    };
 }
 
 /// Buttons a crate adds to the title screen (docs/layers.md, "Platform registries").

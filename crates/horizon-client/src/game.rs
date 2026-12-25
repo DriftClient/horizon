@@ -1895,6 +1895,8 @@ struct Game<'a> {
     dragon_model: Option<horizon_client::mobs::Part>,
     /// Map textures waiting for the next HUD batch to upload them.
     map_patches: Vec<horizon_client::font::Patch>,
+    /// The open overlay screen's own picture (`horizon_hooks::screens::Canvas::set_image`).
+    overlay_image: Option<std::sync::Arc<horizon_client::hud::pictures::Picture>>,
     /// Client mods' dynamic textures (`native_dynamic_textures`): standalone GPU textures keyed
     /// by id, with pending commands and shared GPU store.
     dynamic_textures: horizon_client::hud::dynamic_textures::DynamicTextures,
@@ -10144,6 +10146,8 @@ impl Game<'_> {
             let title_text = control::title_owns_text(&self.screen, self.title.is_some());
             if self.screen_hooks_open()
                 && self.screen != Screen::Options
+                // An overlay screen reads its characters from the event (`overlay_event`).
+                && !matches!(self.screen, Screen::Overlay(_))
                 && (!title_text || self.title.as_mut().is_some_and(|t| t.has_caret_field()))
             {
                 typed = key_event.text.take().map(|text| text.to_string());
@@ -12068,6 +12072,7 @@ impl<'a> Game<'a> {
             breath_clouds: Default::default(),
             dragon_model: prepared.dragon_model,
             map_patches: Vec::new(),
+            overlay_image: None,
             dynamic_textures: Default::default(),
             dynamic_render_types: Default::default(),
             kept_models: Default::default(),
