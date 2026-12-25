@@ -15,6 +15,56 @@ pub trait Stage {
     fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32);
 }
 
+/// What a [`Control`] is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Look {
+    /// Does something, opens a page or steps through values.
+    Button,
+    /// The button that finishes a page.
+    Main,
+    /// On or off.
+    Switch(bool),
+    /// From 0 to 1.
+    Slider(f32),
+    /// A value alone, in a row that names it, which a press steps through.
+    Step,
+    /// The same for a key; whether it waits for one.
+    Key(bool),
+    /// The name of a settings page beside its list of pages.
+    Heading,
+}
+
+/// A control with its words, before the engine draws any of it.
+#[derive(Clone, Copy, Debug)]
+pub struct Control<'a> {
+    pub look: Look,
+    /// x, y, width and height in GUI pixels.
+    pub area: [f32; 4],
+    /// What it is called; empty where a row names it.
+    pub name: &'a str,
+    /// What it is set to, or empty.
+    pub value: &'a str,
+    /// Can be used now.
+    pub live: bool,
+    /// Pointed at, focused or held.
+    pub lit: bool,
+    /// Its words' own colour, `0xRRGGBB`.
+    pub tint: Option<u32>,
+    /// Kept free at its left for a controller's button.
+    pub room: f32,
+}
+
+/// Sizes a skin wants in lists of options, in GUI pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sizes {
+    /// How high a control is; vanilla's are 20.
+    pub height: f32,
+    /// Between one row and the next.
+    pub gap: f32,
+    /// How wide a list may get; vanilla's are 310.
+    pub width: f32,
+}
+
 /// Draws the widgets of menus in the engine's place, not those of inventories and other
 /// containers. Called for each one, each frame: it must be quick.
 pub trait Skin: Sync {
@@ -25,6 +75,15 @@ pub trait Skin: Sync {
     /// a dialog holds, once that is known), `menu_list_background`, `header_separator`,
     /// `footer_separator` with their `inworld_` twins, `tab_header_background` and `tooltip`.
     fn draw(&self, name: &str, area: [f32; 4], alpha: f32, stage: &mut dyn Stage) -> bool;
+    /// Draw a control and its words, or answer false: the engine then asks [`Self::draw`] for its
+    /// sprites and writes the words itself.
+    fn control(&self, _control: &Control<'_>, _stage: &mut dyn Stage) -> bool {
+        false
+    }
+    /// Sizes of the controls in lists of options; `None` for vanilla's. Read once a frame.
+    fn sizes(&self) -> Option<Sizes> {
+        None
+    }
     /// The font menus are written in where a text asks for none (`namespace:name`), at
     /// `scale` window pixels to a GUI pixel. A TrueType font whose `oversample` is `scale` is
     /// drawn pixel for pixel.

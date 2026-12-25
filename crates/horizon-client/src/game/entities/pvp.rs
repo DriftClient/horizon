@@ -827,6 +827,9 @@ impl Game<'_> {
                 colour: u32::MAX,
             });
         };
+        if let Some(name) = &self.options.player_name {
+            add("username", name.clone());
+        }
         add("fps", format!("{:.0}", self.fps));
         for (i, name) in ["left", "right"].into_iter().enumerate() {
             add(name, self.pvp.clicks[i].per_second(now).to_string());

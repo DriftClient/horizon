@@ -97,6 +97,7 @@ pub mod model_library;
 pub mod models;
 pub mod mods_screen;
 pub mod monitor;
+pub mod motion_blur;
 pub mod multiline_edit;
 pub mod native_emissive;
 pub mod options_file;

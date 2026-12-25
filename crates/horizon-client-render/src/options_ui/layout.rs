@@ -20,6 +20,96 @@ impl OptionsLayout {
         (&self.widgets, self.top, self.bottom, self.content)
     }
 }
+/// How much wider than vanilla's a skin's lists are in a window `w` wide.
+pub(super) fn wider(sizes: ui::Sizes, w: f32) -> f32 {
+    (sizes.width.min(w - 48.0) / 310.0).max(1.0)
+}
+/// Gives a page the sizes a skin wants: its rows grow and move apart, its columns widen. `foot`
+/// is where the row of buttons under the page starts. Answers how much higher the list became.
+fn spread(
+    out: &mut [Widget],
+    bands: &mut [[f32; 2]],
+    sizes: ui::Sizes,
+    (w, foot, listed): (f32, f32, bool),
+) -> f32 {
+    let tall = sizes.height;
+    let cx = (w / 2.0).floor();
+    let wider = wider(sizes, w);
+    let control = |wd: &Widget| {
+        wd.h == 20.0 && matches!(wd.kind, WKind::Button { .. } | WKind::Slider { .. })
+    };
+    let widen = |wd: &mut Widget| {
+        let right = cx + (wd.x + wd.w - cx) * wider;
+        wd.x = (cx + (wd.x - cx) * wider).round();
+        wd.w = (right - wd.x).round();
+    };
+    // The row of buttons under the page.
+    for wd in out.iter_mut().filter(|wd| control(wd) && wd.y >= foot) {
+        if !wd.list {
+            wd.y = foot + ((33.0 - tall) / 2.0).floor();
+            wd.h = tall;
+            widen(wd);
+        }
+    }
+    if !listed {
+        // One screen of buttons: they share what room there is.
+        let mut lines: Vec<f32> = Vec::new();
+        for wd in out.iter().filter(|wd| control(wd)) {
+            if lines.last() != Some(&wd.y) {
+                lines.push(wd.y);
+            }
+        }
+        let room = foot - 29.0;
+        let step = (tall + sizes.gap).min((room / lines.len().max(1) as f32).floor());
+        let tall = tall.min(step - 2.0);
+        let from = 29.0 + ((room - step * lines.len() as f32) * 0.4).max(0.0).floor();
+        for wd in out.iter_mut().filter(|wd| control(wd)) {
+            let line = lines.iter().position(|y| *y == wd.y).unwrap_or(0);
+            wd.y = from + line as f32 * step;
+            wd.h = tall;
+            widen(wd);
+        }
+        return 0.0;
+    }
+    let mut grown = vec![0.0f32; bands.len()];
+    for wd in out.iter().filter(|wd| wd.list && control(wd)) {
+        if let (Some(grown), Some([from, to])) = (grown.get_mut(wd.row), bands.get(wd.row)) {
+            *grown = (tall + sizes.gap - (to - from)).max(0.0);
+        }
+    }
+    let mut below = 0.0;
+    let moved: Vec<[f32; 2]> = grown
+        .iter()
+        .map(|grown| {
+            let at = [below, *grown];
+            below += grown;
+            at
+        })
+        .collect();
+    for wd in out.iter_mut().filter(|wd| wd.list) {
+        let [down, grown] = moved.get(wd.row).copied().unwrap_or_default();
+        let whole = wd.x <= 0.0;
+        if control(wd) {
+            wd.h = tall;
+        } else if grown > 0.0 {
+            // What stands beside a control stays level with it.
+            wd.y += ((tall - 20.0) / 2.0).round();
+        }
+        wd.y += down;
+        match &mut wd.kind {
+            // A section's name starts where its rows do.
+            WKind::Header { .. } => (wd.x, wd.w) = ((cx - 155.0 * wider).round(), 310.0 * wider),
+            WKind::Text { centered: true, .. } => {}
+            WKind::LanguageRow { .. } => {}
+            _ if !whole => widen(wd),
+            _ => {}
+        }
+    }
+    for (band, [down, grown]) in bands.iter_mut().zip(moved) {
+        *band = [band[0] + down, band[1] + down + grown];
+    }
+    below
+}
 impl OptionsUi {
     /// Something the page layout reads changed: make it again at the next
     /// read, once.
@@ -59,6 +149,11 @@ impl OptionsUi {
     ) -> std::sync::Arc<OptionsLayout> {
         // The scroll is an input too: a drag, the wheel or a focus move can
         // change it without a revision bump, and the rows move with it.
+        let sizes = ui::sizes();
+        if self.sizes != sizes {
+            self.sizes = sizes;
+            self.layout_cache = None;
+        }
         let key = (w, h, self.rev, self.scroll.to_bits());
         if let Some((cached, layout)) = &self.layout_cache
             && *cached == key
@@ -183,7 +278,12 @@ impl OptionsUi {
                 for (i, (key, page)) in entries.iter().enumerate() {
                     let x = cx - 158.0 + 4.0 + (i % 2) as f32 * 158.0;
                     let y = gy + (i / 2) as f32 * 24.0;
-                    let b = button(x, y, 150.0, tr(key), page.map_or(Act::None, Act::Push));
+                    let mut label = tr(key);
+                    // A skin tells what opens a page by the dots the others end with.
+                    if matches!(page, Some(Page::Added(_))) && self.sizes.is_some() {
+                        label.push("...");
+                    }
+                    let b = button(x, y, 150.0, label, page.map_or(Act::None, Act::Push));
                     out.push(if page.is_some() { b } else { inactive(b) });
                 }
                 out.push(done(h - 27.0));
@@ -702,6 +802,11 @@ impl OptionsUi {
                     out.push(done(h - 27.0));
                 }
             }
+        }
+        if let Some(sizes) = ui::sizes() {
+            let foot = h - 33.0;
+            let listed = bottom > top;
+            content += spread(&mut out, &mut rows.bands, sizes, (w, foot, listed));
         }
         // Layout may change the offset (language centering), or the list may
         // shrink after a resize/search. Correct the rows in this same frame.

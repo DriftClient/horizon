@@ -1,14 +1,13 @@
-// The world's picture as the player wants it: sharpness, colours, and the frames before it.
+// The world's picture as the player wants it: sharpness and colours.
 struct Taste {
-    // One pixel across and down; how much of the frames before stays; sharpness.
-    step_blur: vec4<f32>,
+    // One pixel across and down; unused; sharpness.
+    step_sharp: vec4<f32>,
     // Saturation, contrast, warmth; unused.
     colour: vec4<f32>,
 }
 @group(0) @binding(0) var now: texture_2d<f32>;
-@group(0) @binding(1) var before: texture_2d<f32>;
-@group(0) @binding(2) var samp: sampler;
-@group(0) @binding(3) var<uniform> taste: Taste;
+@group(0) @binding(1) var samp: sampler;
+@group(0) @binding(2) var<uniform> taste: Taste;
 struct Out {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -22,9 +21,9 @@ struct Out {
 }
 fn seen(uv: vec2<f32>) -> vec3<f32> { return textureSampleLevel(now, samp, uv, 0.0).rgb; }
 @fragment fn fs_main(in: Out) -> @location(0) vec4<f32> {
-    let step = taste.step_blur.xy;
+    let step = taste.step_sharp.xy;
     var c = seen(in.uv);
-    let sharp = taste.step_blur.w;
+    let sharp = taste.step_sharp.w;
     if sharp > 0.0 {
         let left = seen(in.uv - vec2(step.x, 0.0));
         let right = seen(in.uv + vec2(step.x, 0.0));
@@ -40,7 +39,5 @@ fn seen(uv: vec2<f32>) -> vec3<f32> { return textureSampleLevel(now, samp, uv, 0
     c = mix(vec3(grey), c, taste.colour.x);
     c = (c - 0.5) * taste.colour.y + 0.5;
     c *= vec3(1.0 + taste.colour.z * 0.12, 1.0, 1.0 - taste.colour.z * 0.12);
-    let blur = taste.step_blur.z;
-    if blur > 0.0 { c = mix(c, textureSampleLevel(before, samp, in.uv, 0.0).rgb, blur); }
     return vec4(clamp(c, vec3(0.0), vec3(1.0)), 1.0);
 }

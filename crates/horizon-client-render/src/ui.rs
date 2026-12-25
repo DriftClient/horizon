@@ -260,9 +260,85 @@ pub fn menu_frame() {
         (menu.from, menu.until) = (None, None);
         (menu.list, menu.titled) = (false, false);
     });
-    if let Some(skin) = horizon_hooks::widgets::engine::skin() {
+    let skin = horizon_hooks::widgets::engine::skin();
+    if let Some(skin) = skin {
         skin.frame();
     }
+    let sizes = skin.and_then(|skin| skin.sizes()).map(|s| Sizes {
+        height: s.height.clamp(22.0, 40.0).round(),
+        gap: s.gap.clamp(2.0, 20.0).round(),
+        width: s.width.clamp(310.0, 600.0).round(),
+    });
+    SIZES.set(sizes);
+}
+pub(crate) use horizon_hooks::widgets::{Control, Look, Sizes};
+thread_local! {
+    static SIZES: std::cell::Cell<Option<Sizes>> = const { std::cell::Cell::new(None) };
+}
+/// The sizes the skin wants in lists of options.
+pub(crate) fn sizes() -> Option<Sizes> {
+    SIZES.get()
+}
+/// Lets the skin draw a control with its words.
+pub(crate) fn skinned_control(batch: &mut HudBatch, control: &Control<'_>) -> bool {
+    with_skin(batch, |skin, stage| skin.control(control, stage))
+}
+/// The same for one that says its name and its value in one label, or only the one in `look`'s
+/// place. "On" and "off" make a button a switch.
+fn skinned_label(
+    batch: &mut HudBatch,
+    look: Look,
+    area: [f32; 4],
+    label: &Text,
+    (live, lit): (bool, bool),
+    room: f32,
+) -> bool {
+    if horizon_hooks::widgets::engine::skin().is_none() {
+        return false;
+    }
+    let plain = label.plain();
+    if plain.trim().is_empty() {
+        return false;
+    }
+    let (name, value) = crate::settings_shell::name_and_value(&plain);
+    let value = value.unwrap_or_default();
+    let says = |key: &str| {
+        let word = crate::lang::get(key);
+        !word.is_empty() && value.to_lowercase() == word.to_lowercase()
+    };
+    let look = match look {
+        Look::Button if says("options.on") => Look::Switch(true),
+        Look::Button if says("options.off") => Look::Switch(false),
+        look => look,
+    };
+    let control = Control {
+        look,
+        area,
+        name: &name,
+        value: &value,
+        live,
+        lit,
+        tint: label
+            .spans
+            .first()
+            .and_then(|span| span.style.color)
+            .map(|rgb| rgb & 0xff_ffff),
+        room,
+    };
+    skinned_control(batch, &control)
+}
+/// Lets the skin draw a button with its label; `done` for one that is known to close the screen.
+pub(crate) fn skinned_button(
+    batch: &mut HudBatch,
+    area: [f32; 4],
+    label: &Text,
+    done: bool,
+    state: (bool, bool),
+    room: f32,
+) -> bool {
+    let done = done || label.plain() == crate::lang::get("gui.done");
+    let look = if done { Look::Main } else { Look::Button };
+    skinned_label(batch, look, area, label, state, room)
 }
 /// The screen being drawn says which it is. A page inside another speaks last and counts.
 pub(crate) fn menu_named(id: &str, title: &str) {
@@ -357,7 +433,7 @@ pub fn skin_accents() -> Option<[u32; 2]> {
     horizon_hooks::widgets::engine::skin()?.accents()
 }
 /// Lets the registered skin (`horizon_hooks::widgets`) draw a shared widget's sprite.
-fn skinned(batch: &mut HudBatch, sprite: &str, area: [f32; 4], color: u32) -> bool {
+pub(crate) fn skinned(batch: &mut HudBatch, sprite: &str, area: [f32; 4], color: u32) -> bool {
     let Some(name) = sprite
         .strip_prefix("gui/sprites/")
         .unwrap_or(sprite)
@@ -1083,6 +1159,11 @@ fn button_with_room_and_sprites(
     if let Some(rect) = custom_rect {
         batch.rect_uv(x, y, w, h, rect, u32::MAX);
     } else {
+        let done = matches!(id, Some("done"));
+        let state = (active, hover || focused);
+        if skinned_button(batch, [x, y, w, h], label, done, state, room) {
+            return;
+        }
         let sprite = if !active {
             "gui/sprites/widget/button_disabled"
         } else if hover || focused {
@@ -1152,21 +1233,40 @@ pub fn slider_ext(
     dragging: bool,
     id: Option<&'static str>,
 ) {
+    let flags = [hover, focused, can_change_value, active, dragging];
+    slider_sized(batch, atlas, [x, y, w, 20.0], label, value, flags, id);
+}
+
+/// A slider as high as `rect`: hovered, focused, its value free to change, active and dragged.
+pub(crate) fn slider_sized(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    [x, y, w, h]: [f32; 4],
+    label: &Text,
+    value: f32,
+    [hover, focused, can_change_value, active, dragging]: [bool; 5],
+    id: Option<&'static str>,
+) {
     let kind = crate::widgets::Kind::Slider {
         value,
-        track: [x + 4.0, w - 8.0],
+        track: slider_track(x, w),
     };
     // The control socket's widget tree (`ui`): its label and value.
-    crate::widgets::record_with_id(id, &label.plain(), [x, y, w, 20.0], active, kind);
+    crate::widgets::record_with_id(id, &label.plain(), [x, y, w, h], active, kind);
     crate::widgets::narratable(|| {
-        crate::widgets::Narratable::slider(label.plain(), [x, y, w, 20.0], active).hovered(hover)
+        crate::widgets::Narratable::slider(label.plain(), [x, y, w, h], active).hovered(hover)
     });
     if active {
         // A controller's D-pad can focus it (Horizon's controller support).
-        crate::widgets::target_as([x, y, w, 20.0], kind);
+        crate::widgets::target_as([x, y, w, h], kind);
+    }
+    let look = Look::Slider(value.clamp(0.0, 1.0));
+    let state = (active, hover || focused || dragging);
+    if skinned_label(batch, look, [x, y, w, h], label, state, 0.0) {
+        return;
     }
     let (track, handle) = slider_sprites_ext(hover, active, focused, can_change_value, dragging);
-    nine_slice(batch, atlas, track, x, y, w, 20.0, u32::MAX);
+    nine_slice(batch, atlas, track, x, y, w, h, u32::MAX);
     nine_slice(
         batch,
         atlas,
@@ -1174,7 +1274,7 @@ pub fn slider_ext(
         x + (value.clamp(0.0, 1.0) * (w - 8.0)).floor(),
         y,
         8.0,
-        20.0,
+        h,
         u32::MAX,
     );
     let color = if active {
@@ -1189,8 +1289,8 @@ pub fn slider_ext(
         x + 2.0,
         x + w - 2.0,
         y,
-        y + 20.0,
-        y + 6.0,
+        y + h,
+        y + ((h - 8.0) / 2.0).floor(),
         color,
     );
 }
@@ -1229,7 +1329,14 @@ fn slider_sprites_ext(
 }
 /// Slider value for a click at `cx` (AbstractSliderButton.setValueFromMouse).
 pub fn slider_value(x: f32, w: f32, cx: f32) -> f32 {
-    ((cx - (x + 4.0)) / (w - 8.0)).clamp(0.0, 1.0)
+    let [from, wide] = slider_track(x, w);
+    ((cx - from) / wide).clamp(0.0, 1.0)
+}
+/// Where a slider's value goes from 0 to 1, and how wide that is. A skin's track keeps clear of
+/// its rounder corners.
+fn slider_track(x: f32, w: f32) -> [f32; 2] {
+    let inset = if sizes().is_some() { 10.0 } else { 4.0 };
+    [x + inset, w - inset * 2.0]
 }
 /// Screen.renderMenuBackground: in a world the translucent dark texture,
 /// otherwise the dirt-like menu texture, tiled at 32 pixels.

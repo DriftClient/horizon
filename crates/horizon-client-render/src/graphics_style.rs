@@ -144,7 +144,47 @@ pub fn veil() -> u32 {
 /// Sizes in GUI pixels.
 /// Shorter screens than this (a 720p window at scale 3) keep a narrower margin on top.
 pub const TITLED: f32 = 300.0;
-pub const ROW: f32 = 20.0;
+const ROW: f32 = 20.0;
+/// A setting's row; a skin's is as high as its controls.
+pub fn row_h() -> f32 {
+    ui::sizes().map_or(ROW, |s| s.height + 2.0)
+}
+/// The control on a row's right.
+pub fn control_h() -> f32 {
+    ui::sizes().map_or(CONTROL_H, |s| s.height - 4.0)
+}
+/// Undo, Done and Apply.
+pub fn button_h() -> f32 {
+    ui::sizes().map_or(BUTTON_H, |s| s.height)
+}
+/// The search field.
+pub fn search_h() -> f32 {
+    ui::sizes().map_or(SEARCH_H, |_| 20.0)
+}
+/// A place in the page list, and from one to the next.
+pub fn page_h() -> [f32; 2] {
+    ui::sizes().map_or([16.0, 18.0], |_| [20.0, 22.0])
+}
+/// Lets a skin draw a page's control, whose row names it.
+pub fn skinned(
+    batch: &mut HudBatch,
+    look: ui::Look,
+    area: [f32; 4],
+    [name, value]: [&str; 2],
+    (lit, live): (bool, bool),
+) -> bool {
+    let control = ui::Control {
+        look,
+        area,
+        name,
+        value,
+        live,
+        lit,
+        tint: None,
+        room: 0.0,
+    };
+    ui::skinned_control(batch, &control)
+}
 /// A group's name over its panel, and a page's over its groups while searching.
 pub const GROUP_ROW: f32 = 14.0;
 pub const PAGE_ROW: f32 = 16.0;
@@ -154,8 +194,8 @@ pub const PAGE_GAP: f32 = 6.0;
 /// The control on the right of a row (a button, a box or a slider), and the
 /// left column: the search field, the page list and the buttons.
 pub const CONTROL_W: f32 = 112.0;
-pub const CONTROL_H: f32 = 16.0;
-pub const SEARCH_H: f32 = 16.0;
+const CONTROL_H: f32 = 16.0;
+const SEARCH_H: f32 = 16.0;
 /// Vanilla's scroller: the column `ui::Scroll::press` takes.
 pub const SCROLLER_W: f32 = 6.0;
 /// The strip under the plate that describes a setting.
@@ -169,6 +209,9 @@ pub fn fill(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], colo
 }
 /// A 1 px ring inside `rect`: the keyboard or controller focus, in white as vanilla draws it.
 pub fn ring(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], color: u32) {
+    if ui::skinned(batch, "widget/focus", [x, y, w, h], u32::MAX) {
+        return;
+    }
     batch.fill(atlas, x, y, w, 1.0, color);
     batch.fill(atlas, x, y + h - 1.0, w, 1.0, color);
     batch.fill(atlas, x, y + 1.0, 1.0, h - 2.0, color);
@@ -181,6 +224,9 @@ pub fn panel(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4]) {
 }
 /// A group's panel on the plate, its rows on it. Vanilla's lists have none.
 pub fn group(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4]) {
+    if ui::skinned(batch, "widget/group", rect, u32::MAX) {
+        return;
+    }
     if !vanilla_surfaces() {
         fill(batch, atlas, rect, group_fill());
     }
@@ -210,6 +256,9 @@ pub fn heading_rule(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4]) {
 }
 /// The rule between two rows of a group; vanilla's lists have none.
 pub fn rule(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4]) {
+    if ui::skinned(batch, "widget/rule", rect, u32::MAX) {
+        return;
+    }
     if !vanilla_surfaces() {
         fill(batch, atlas, rect, row_rule());
     }
@@ -217,6 +266,9 @@ pub fn rule(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4]) {
 /// A row's light while it is pointed at or focused: on vanilla's surfaces, a selection list's
 /// grey edge round it, its control lit too.
 pub fn lit(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4]) {
+    if ui::skinned(batch, "widget/row", rect, u32::MAX) {
+        return;
+    }
     if vanilla_surfaces() {
         return vanilla::outline(batch, atlas, rect);
     }
@@ -225,6 +277,9 @@ pub fn lit(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4]) {
 /// The open page in the page list: a plate with the accent's bar beside it, or vanilla's
 /// selection-list entry (a grey outline round black; the focus ring makes it white).
 pub fn open_page(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4]) {
+    if ui::skinned(batch, "widget/page", rect, u32::MAX) {
+        return;
+    }
     if vanilla_surfaces() {
         return vanilla::selected(batch, atlas, rect);
     }
@@ -244,8 +299,12 @@ pub fn value_w(atlas: &HudAtlas, value: &str) -> f32 {
 /// Where a value's control sits in the row at `y`, from `x` to `right`: a well 14 high, or a
 /// vanilla button as tall as the row's other controls.
 pub fn value_rect(x: f32, right: f32, y: f32) -> [f32; 4] {
-    let h = if vanilla_surfaces() { CONTROL_H } else { 14.0 };
-    [x, y + ((ROW - h) / 2.0).floor(), right - x, h]
+    let h = if vanilla_surfaces() {
+        control_h()
+    } else {
+        14.0
+    };
+    [x, y + ((row_h() - h) / 2.0).floor(), right - x, h]
 }
 /// A sunk well: the search field, the value stepper.
 pub fn well(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4]) {
@@ -275,6 +334,11 @@ pub fn checkbox(
     on: bool,
     (lit, live): (bool, bool),
 ) {
+    let h = control_h();
+    let area = [right - 40.0, y + ((row_h() - h) / 2.0).floor(), 40.0, h];
+    if skinned(batch, ui::Look::Switch(on), area, ["", ""], (lit, live)) {
+        return;
+    }
     if vanilla_surfaces() {
         return vanilla::checkbox(batch, atlas, [right, y], on, (lit, live));
     }
@@ -333,6 +397,14 @@ pub fn button_with_room(
     (hover, live, primary): (bool, bool, bool),
     room: f32,
 ) {
+    let look = if primary {
+        ui::Look::Main
+    } else {
+        ui::Look::Button
+    };
+    if room == 0.0 && skinned(batch, look, rect, [&label.plain(), ""], (hover, live)) {
+        return;
+    }
     if vanilla_surfaces() {
         return vanilla::button(batch, atlas, rect, label, (hover, live), room);
     }
@@ -391,6 +463,10 @@ pub fn slider(
     position: f32,
     (hover, live): (bool, bool),
 ) {
+    let look = ui::Look::Slider(position.clamp(0.0, 1.0));
+    if skinned(batch, look, rect, ["", &value.plain()], (hover, live)) {
+        return;
+    }
     if vanilla_surfaces() {
         return vanilla::slider(batch, atlas, rect, value, position, (hover, live));
     }
@@ -432,6 +508,15 @@ pub fn cycler(
     value: &Text,
     (hover, live): (bool, bool),
 ) {
+    if skinned(
+        batch,
+        ui::Look::Step,
+        rect,
+        ["", &value.plain()],
+        (hover, live),
+    ) {
+        return;
+    }
     if vanilla_surfaces() {
         return vanilla::cycler(batch, atlas, rect, value, (hover, live));
     }

@@ -102,6 +102,12 @@ impl Look {
 pub struct Picture {
     /// How much of the frames before stays, 0 to 1 at 60 frames a second.
     pub blur: f32,
+    /// The hand leaves a trail too.
+    pub blur_hand: bool,
+    /// Blur along the way the camera went in this many seconds; 0 for none.
+    pub smear: f32,
+    /// Samples of that blur at most.
+    pub smear_samples: u32,
     /// 0 for none.
     pub sharpness: f32,
     /// 1 as it is, 0 grey.
@@ -115,6 +121,9 @@ impl Default for Picture {
     fn default() -> Self {
         Self {
             blur: 0.0,
+            blur_hand: false,
+            smear: 0.0,
+            smear_samples: 24,
             sharpness: 0.0,
             saturation: 1.0,
             contrast: 1.0,

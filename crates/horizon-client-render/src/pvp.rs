@@ -583,7 +583,14 @@ impl Pvp {
         look.hide_attack_particles = c.legacy && c.particles;
         look.frame.outline = self.outline.stroke();
         let (p, part) = (self.picture, |v: u8| f32::from(v) / 100.0);
-        look.frame.picture.blur = part(p.blur);
+        let blur = part(p.blur);
+        (look.frame.picture.blur, look.frame.picture.smear) = match p.blur_kind {
+            BlurKind::Smooth => (blur * 0.6, blur / 25.0),
+            BlurKind::Camera => (0.0, blur / 20.0),
+            BlurKind::Trail => (blur, 0.0),
+        };
+        look.frame.picture.blur_hand = p.blur_hand;
+        look.frame.picture.smear_samples = u32::from(p.blur_samples);
         look.frame.picture.sharpness = part(p.sharpness);
         look.frame.picture.saturation = part(p.saturation);
         look.frame.picture.contrast = part(p.contrast);
@@ -1036,10 +1043,33 @@ impl HandView {
     }
 }
 
+/// What motion blur is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlurKind {
+    /// Both of the others.
+    Smooth,
+    /// Along the way the camera went.
+    Camera,
+    /// The frames before.
+    Trail,
+}
+impl BlurKind {
+    const ALL: [(Self, &str); 3] = [
+        (Self::Smooth, "smooth"),
+        (Self::Camera, "camera"),
+        (Self::Trail, "trail"),
+    ];
+}
+
 /// The world's picture (`horizon_hooks::look::Picture`), in percent, and what vanilla lays over it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PictureOptions {
+    /// How strong motion blur is, and what it is made of.
     pub blur: u8,
+    pub blur_kind: BlurKind,
+    pub blur_hand: bool,
+    /// Samples at most.
+    pub blur_samples: u8,
     pub sharpness: u8,
     pub saturation: u8,
     pub contrast: u8,
@@ -1054,6 +1084,9 @@ impl Default for PictureOptions {
     fn default() -> Self {
         Self {
             blur: 0,
+            blur_kind: BlurKind::Smooth,
+            blur_hand: false,
+            blur_samples: 24,
             sharpness: 0,
             saturation: 100,
             contrast: 100,
@@ -1254,6 +1287,14 @@ impl Pvp {
             },
             key if self.hand.set(key, value) => {}
             "motionBlur" => self.picture.blur = num(value, (0, 90), self.picture.blur),
+            "motionBlurKind" => {
+                let kind = BlurKind::ALL.iter().find(|(_, name)| *name == value);
+                self.picture.blur_kind = kind.map_or(self.picture.blur_kind, |(kind, _)| *kind);
+            }
+            "motionBlurHand" => self.picture.blur_hand = flag(value, self.picture.blur_hand),
+            "motionBlurSamples" => {
+                self.picture.blur_samples = num(value, (8, 64), self.picture.blur_samples);
+            }
             "sharpness" => self.picture.sharpness = num(value, (0, 100), self.picture.sharpness),
             "saturation" => self.picture.saturation = num(value, (0, 200), self.picture.saturation),
             "contrast" => self.picture.contrast = num(value, (80, 130), self.picture.contrast),
@@ -1402,6 +1443,14 @@ impl Pvp {
         );
         self.hand.write(out);
         let p = &self.picture;
+        let kind = BlurKind::ALL.iter().find(|(kind, _)| *kind == p.blur_kind);
+        let _ = write!(
+            out,
+            "motionBlurKind:{}\nmotionBlurHand:{}\nmotionBlurSamples:{}\n",
+            kind.map_or("smooth", |(_, name)| name),
+            p.blur_hand,
+            p.blur_samples,
+        );
         let _ = write!(
             out,
             "motionBlur:{}\nsharpness:{}\nsaturation:{}\ncontrast:{}\nwarmth:{}\nhurtTilt:{}\nnoVignette:{}\n",

@@ -2010,7 +2010,12 @@ mod tests {
         ui.show(items().into_iter().find(|(_, i)| *i == item).unwrap().0);
         let (_, y) = ui.point_at(s, SIZE, item);
         let cols = Columns::of(SIZE.0, SIZE.1);
-        [cols.list_x, y - style::ROW / 2.0, cols.list_w, style::ROW]
+        [
+            cols.list_x,
+            y - style::row_h() / 2.0,
+            cols.list_w,
+            style::row_h(),
+        ]
     }
     pub(super) fn press(ui: &mut Ui, s: &mut Settings, at: (f32, f32)) -> Vec<Output> {
         ui.click(s, at, SIZE, false, false, false)
@@ -2113,7 +2118,7 @@ mod tests {
             .into(),
         );
         let cols = Columns::of(size.0, size.1);
-        assert!((cols.bottom - cols.top) / style::ROW >= 5.0);
+        assert!((cols.bottom - cols.top) / style::row_h() >= 5.0);
         let [x, y, w, h] = cols.page(Page::ALL.len() - 1);
         assert!(y >= 0.0 && x + w <= size.0);
         // Undo, over Done, stays clear of the page list.

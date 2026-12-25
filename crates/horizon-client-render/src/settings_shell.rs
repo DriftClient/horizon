@@ -54,8 +54,6 @@ const COST_NAME_X: f32 = 8.0;
 const COST_LINE_SLACK: f32 = 32.0;
 /// A taller strip leaves the list at least this high.
 const MIN_LIST_H: f32 = 60.0;
-/// From one place in the page list to the next.
-const PAGE_STEP: f32 = 18.0;
 /// Between the foot's buttons, over and beside one another, and over them.
 const FOOT_GAP: f32 = 4.0;
 impl Columns {
@@ -101,7 +99,7 @@ impl Columns {
             self.side_x,
             self.side_y + 26.0,
             style::CONTROL_W,
-            style::SEARCH_H,
+            style::search_h(),
         ]
     }
     /// The search field's clear button, at its right end.
@@ -121,39 +119,48 @@ impl Columns {
     pub(crate) fn page(&self, i: usize) -> [f32; 4] {
         [
             self.side_x,
-            self.side_y + 56.0 + i as f32 * PAGE_STEP,
+            self.side_y + 40.0 + style::search_h() + i as f32 * style::page_h()[1],
             style::CONTROL_W,
-            16.0,
+            style::page_h()[0],
         ]
     }
     /// How many places the page list has room for, from its first down to above Undo.
     pub(crate) fn page_room(&self) -> usize {
         let room = self.button(1)[1] - FOOT_GAP - self.page(0)[1];
-        (room / PAGE_STEP).floor().max(0.0) as usize
+        (room / style::page_h()[1]).floor().max(0.0) as usize
     }
     /// Done (`0`), and Undo over it (`1`): under the page list, level with the strip.
     pub(crate) fn button(&self, i: usize) -> [f32; 4] {
-        let foot = self.dock[1] + self.dock[3] - style::BUTTON_H;
+        let foot = self.dock[1] + self.dock[3] - style::button_h();
         let y = if i == 0 {
             foot
         } else {
-            foot - FOOT_GAP - style::BUTTON_H
+            foot - FOOT_GAP - style::button_h()
         };
-        [self.side_x, y, style::CONTROL_W, style::BUTTON_H]
+        [self.side_x, y, style::CONTROL_W, style::button_h()]
     }
     /// A row's control column: its button, tick box or slider.
     pub(crate) fn track(&self) -> (f32, f32) {
         let x = self.list_x + self.list_w - style::INSET - style::CONTROL_W;
         (x, style::CONTROL_W)
     }
+    /// Where a slider's value goes from 0 to 1. A skin writes the value beside it.
+    pub(crate) fn groove(&self) -> [f32; 2] {
+        let (x, w) = self.track();
+        if ui::sizes().is_some() {
+            [x + 4.0, w - 50.0]
+        } else {
+            [x + 5.0, w - 10.0]
+        }
+    }
     /// A slider's value for the pointer at `x`: the handle's middle follows it.
     pub(crate) fn slider_at(&self, x: f32) -> f32 {
-        let (tx, tw) = self.track();
-        ((x - tx - 5.0) / (tw - 10.0)).clamp(0.0, 1.0)
+        let [from, wide] = self.groove();
+        ((x - from) / wide).clamp(0.0, 1.0)
     }
     /// A row's whole width at `y`.
     pub(crate) fn row(&self, y: f32) -> [f32; 4] {
-        [self.list_x, y, self.list_w, style::ROW]
+        [self.list_x, y, self.list_w, style::row_h()]
     }
 }
 
@@ -170,7 +177,7 @@ pub(crate) struct Line<P, S> {
 impl<P, S> Line<P, S> {
     pub(crate) fn h(&self) -> f32 {
         match (&self.setting, self.group) {
-            (Some(_), _) => style::ROW,
+            (Some(_), _) => style::row_h(),
             (None, Some(_)) => style::GROUP_ROW,
             (None, None) => style::PAGE_ROW,
         }
@@ -207,7 +214,7 @@ impl<P: Copy, S: Copy> Lines<P, S> {
         self.lines.push(Line {
             y: self.y,
             page,
-            group: Some((name, rows.len() as f32 * style::ROW)),
+            group: Some((name, rows.len() as f32 * style::row_h())),
             setting: None,
         });
         self.y += style::GROUP_ROW;
@@ -218,7 +225,7 @@ impl<P: Copy, S: Copy> Lines<P, S> {
                 group: None,
                 setting: Some(setting),
             });
-            self.y += style::ROW;
+            self.y += style::row_h();
         }
         self.y += style::GROUP_GAP;
     }
@@ -238,6 +245,10 @@ pub(crate) fn backdrop(batch: &mut HudBatch, atlas: &HudAtlas, in_world: bool) {
 /// The mark and the screen's name over the search field.
 pub(crate) fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title: &str) {
     let (x, y) = (cols.side_x, cols.side_y);
+    let area = [x, y, style::CONTROL_W, 20.0];
+    if style::skinned(batch, ui::Look::Heading, area, [title, ""], (false, true)) {
+        return;
+    }
     style::fill(batch, atlas, [x, y + 2.0, 6.0, 6.0], style::accent());
     let product = Text::literal(horizon_client_input::window::window_title());
     batch.text_styled(atlas, &product, x + 10.0, y, style::WHITE, true);
@@ -494,13 +505,13 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
     let right = tx + tw;
     let control = [
         tx,
-        y + (style::ROW - style::CONTROL_H) / 2.0,
+        y + (style::row_h() - style::control_h()) / 2.0,
         tw,
-        style::CONTROL_H,
+        style::control_h(),
     ];
     let active = live && (hover || focused || held);
     if active {
-        let lit = [rect[0] + 2.0, y + 1.0, rect[2] - 4.0, style::ROW - 2.0];
+        let lit = [rect[0] + 2.0, y + 1.0, rect[2] - 4.0, style::row_h() - 2.0];
         style::lit(batch, atlas, lit);
     }
     // AbstractSliderButton.handleCursor: a dragged slider resizes, buttons point.
@@ -513,7 +524,7 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
     let kind = match slider {
         Some(value) => crate::widgets::Kind::Slider {
             value,
-            track: [tx + 5.0, tw - 10.0],
+            track: cols.groove(),
         },
         None => crate::widgets::Kind::Button,
     };
@@ -532,12 +543,12 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
     }
     let color = if live { style::WHITE } else { style::muted() };
     let soft = if live { style::soft() } else { style::muted() };
-    let ty = y + ((style::ROW - 8.0) / 2.0).floor();
+    let ty = y + ((style::row_h() - 8.0) / 2.0).floor();
     let lit = live && (hover || held);
     let left = rect[0] + style::INSET;
     // An action (Calibrate...) is a button across the row, as vanilla's lists have them.
     if switch.is_none() && slider.is_none() && value.is_none() {
-        let wide = [left, control[1], right - left, style::CONTROL_H];
+        let wide = [left, control[1], right - left, style::control_h()];
         style::button(batch, atlas, wide, &Text::literal(name), (lit, live, false));
     } else {
         let value = value.unwrap_or_default();
@@ -547,7 +558,7 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
         let tag_w = tag.map_or(0.0, |tag| atlas.font.width(tag) + 6.0);
         // Where the control starts, and the value's text for a slider at rest.
         let start = match (switch, slider) {
-            (Some(_), _) => right - style::CONTROL_H,
+            (Some(_), _) => right - style::control_h(),
             (None, Some(_)) if active || style::vanilla_surfaces() => tx,
             (None, Some(_)) => right - vw,
             (None, None) => right - style::value_w(atlas, value),
@@ -570,6 +581,11 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
                     _ => value,
                 };
                 let chip = style::value_rect(start, right, y);
+                let look = ui::Look::Key(key == Some(true));
+                let words = ["", &*value.plain()];
+                if style::skinned(batch, look, chip, words, (lit, live)) {
+                    return;
+                }
                 style::button(batch, atlas, chip, &value, (lit, live, false));
             }
             (None, None) => {
@@ -602,7 +618,7 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
         style::ring(
             batch,
             atlas,
-            [rect[0] + 1.0, y, rect[2] - 2.0, style::ROW],
+            [rect[0] + 1.0, y, rect[2] - 2.0, style::row_h()],
             style::WHITE,
         );
     }
@@ -611,7 +627,12 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
 /// A binding's reset button, at the end of its row at `y`.
 fn reset_rect(cols: &Columns, y: f32) -> [f32; 4] {
     let right = cols.list_x + cols.list_w - RESET_INSET;
-    [right - RESET_W, y + RESET_INSET, RESET_W, style::CONTROL_H]
+    [
+        right - RESET_W,
+        y + RESET_INSET,
+        RESET_W,
+        style::control_h(),
+    ]
 }
 
 /// What a row takes the focus and a press on: all of it but a binding's reset.
@@ -628,7 +649,11 @@ fn short_of_reset(cols: &Columns, y: f32, resets: bool) -> [f32; 4] {
 
 /// A row's lit background while it is pointed at or focused.
 fn lit(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, _]: [f32; 4]) {
-    style::lit(batch, atlas, [x + 2.0, y + 1.0, w - 4.0, style::ROW - 2.0]);
+    style::lit(
+        batch,
+        atlas,
+        [x + 2.0, y + 1.0, w - 4.0, style::row_h() - 2.0],
+    );
 }
 
 /// A value to read ([`Value::Read`]) at `y`: its name, and the value at the right, cut short to
@@ -652,7 +677,7 @@ fn read_row(
     if hover || focused {
         lit(batch, atlas, rect);
     }
-    let ty = y + ((style::ROW - 8.0) / 2.0).floor();
+    let ty = y + ((style::row_h() - 8.0) / 2.0).floor();
     let left = rect[0] + style::INSET;
     let name_w = atlas.font.width(name);
     let shown = Text::literal(name.to_owned());
@@ -665,7 +690,7 @@ fn read_row(
         style::ring(
             batch,
             atlas,
-            [rect[0] + 1.0, y, rect[2] - 2.0, style::ROW],
+            [rect[0] + 1.0, y, rect[2] - 2.0, style::row_h()],
             style::WHITE,
         );
     }
@@ -741,9 +766,9 @@ fn pad_row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32, view:
     let chip_w = (inner + mark_w + PAD_CHIP_PAD).max(PAD_CHIP_W);
     let chip = [
         rect[0] + rect[2] - chip_w - 2.0,
-        y + (style::ROW - style::CONTROL_H) / 2.0,
+        y + (style::row_h() - style::control_h()) / 2.0,
         chip_w,
-        style::CONTROL_H,
+        style::control_h(),
     ];
     // Text in the chip only where there is no art, yellow with its marks.
     let face = match (art, marks) {
@@ -752,7 +777,7 @@ fn pad_row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32, view:
         (None, None) => Text::literal(text),
     };
     style::button(batch, atlas, chip, &face, (live && hover, live, false));
-    let ty = y + ((style::ROW - 8.0) / 2.0).floor();
+    let ty = y + ((style::row_h() - 8.0) / 2.0).floor();
     let middle = chip[0] + chip[2] / 2.0;
     if let Some(g) = art {
         pad_glyph::draw(batch, atlas, g, (middle - inner / 2.0 + 1.0).floor(), ty);
@@ -1010,7 +1035,7 @@ pub(crate) fn reach<T>(
     cols: &Columns,
     near: bool,
 ) -> std::ops::Range<usize> {
-    let in_view = |y: f32| y + style::ROW > cols.top && y < cols.bottom;
+    let in_view = |y: f32| y + style::row_h() > cols.top && y < cols.bottom;
     match rows.iter().position(|r| in_view(r.1)) {
         Some(first) if near => {
             let last = rows.iter().rposition(|r| in_view(r.1)).unwrap_or(first);
@@ -1062,7 +1087,7 @@ pub(crate) fn arrow_step<T: Copy>(
         None => {
             let mut rows = controls.iter().enumerate().filter(|(_, (t, _))| is_row(*t));
             let pick = if key == K::ArrowUp {
-                rows.rfind(|(_, (_, [_, y, ..]))| *y + style::ROW <= cols.bottom)
+                rows.rfind(|(_, (_, [_, y, ..]))| *y + style::row_h() <= cols.bottom)
             } else {
                 rows.find(|(_, (_, [_, y, ..]))| *y >= cols.top)
             };
@@ -2225,7 +2250,10 @@ impl<S: Screen> Shell<S> {
         let cols = &view.cols;
         let mut placed = self.placed(view);
         let first = placed.find(|&(row, y)| {
-            row.live && row.value != Value::Note && y >= cols.top && y + style::ROW <= cols.bottom
+            row.live
+                && row.value != Value::Note
+                && y >= cols.top
+                && y + style::row_h() <= cols.bottom
         });
         first.map(|(row, y)| (Target::Row(row.id), cols.row(y)))
     }
@@ -2295,7 +2323,7 @@ impl<S: Screen> Shell<S> {
             let rect = cols.row(y);
             crate::widgets::record(&row.name, rect, false);
             crate::widgets::narratable(|| crate::widgets::Narratable::text(row.name.clone(), rect));
-            let ty = y + ((style::ROW - 8.0) / 2.0).floor();
+            let ty = y + ((style::row_h() - 8.0) / 2.0).floor();
             let name = Text::literal(style::fit(atlas, &row.name, rect[2] - 2.0 * style::INSET));
             batch.text_styled(
                 atlas,
@@ -2893,7 +2921,7 @@ impl<S: Screen> Shell<S> {
         scroll_into_view(&mut self.scroll, rect, &view.cols, view.content);
         (
             view.cols.list_x + 4.0,
-            place(self, &view) + style::ROW / 2.0,
+            place(self, &view) + style::row_h() / 2.0,
         )
     }
     pub(crate) fn scroll_amount(&self) -> f32 {
@@ -2956,7 +2984,7 @@ impl<S: Screen> Shell<S> {
         let view = self.view(s, size);
         let cols = view.cols;
         let mut placed = self.placed(&view);
-        placed.any(|(r, y)| r.id == row && y >= cols.top && y + style::ROW <= cols.bottom)
+        placed.any(|(r, y)| r.id == row && y >= cols.top && y + style::row_h() <= cols.bottom)
     }
     /// Whether Tab reaches `row` now.
     pub(crate) fn tab_reaches(&mut self, s: &Settings, size: (f32, f32), row: S::Row) -> bool {

@@ -1997,6 +1997,8 @@ pub struct OptionsUi {
     /// (the page, the scroll, the search text, a setting's shown value) bumps
     /// it, so the layout is made again once and not on every draw or click.
     rev: u64,
+    /// The skin's sizes the kept layout was made with.
+    sizes: Option<ui::Sizes>,
     /// The page's layout at `layout_key`: shared by the drawing, the hit
     /// tests and the scroll, so all three read the same rectangles.
     layout_cache: Option<((f32, f32, u64, u32), std::sync::Arc<OptionsLayout>)>,
@@ -2079,6 +2081,7 @@ impl Default for OptionsUi {
             row_bands: Vec::new(),
             wide_extras: Vec::new(),
             rev: 0,
+            sizes: None,
             layout_cache: None,
             #[cfg(test)]
             layouts_built: 0,
@@ -2659,12 +2662,13 @@ impl OptionsUi {
         }
     }
     fn scrollbar_x(&self, width: f32) -> f32 {
-        (width / 2.0).floor()
-            + match self.page() {
-                Page::KeyBinds => 178.0,
-                Page::Language => 118.0,
-                _ => 163.0,
-            }
+        let half = match self.page() {
+            Page::KeyBinds => 178.0,
+            Page::Language => return (width / 2.0).floor() + 118.0,
+            _ => 163.0,
+        };
+        let wider = ui::sizes().map_or(1.0, |sizes| layout::wider(sizes, width));
+        ((width / 2.0).floor() + half * wider).round()
     }
     fn filter_option_rows(&self, rows: Vec<Row>) -> Vec<Row> {
         let query = self.settings_search.value.to_lowercase();

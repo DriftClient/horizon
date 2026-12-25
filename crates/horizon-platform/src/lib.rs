@@ -145,7 +145,7 @@ pub mod letters {
 }
 /// Who draws the shared widgets (`horizon_hooks::widgets`).
 pub mod widgets {
-    pub use horizon_hooks::widgets::{Skin, Stage, register};
+    pub use horizon_hooks::widgets::{Control, Look, Sizes, Skin, Stage, register};
 }
 
 /// Resources an executable brings, under the player's packs (`horizon_hooks::resources`).

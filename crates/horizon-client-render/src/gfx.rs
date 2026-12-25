@@ -2465,6 +2465,7 @@ pub struct Renderer {
     menu_blur: Option<crate::menu_blur::MenuBlur>,
     /// Sharpness, colours and motion blur of the world, made on first use.
     picture: Option<crate::picture::PicturePass>,
+    motion_blur: Option<crate::motion_blur::MotionBlur>,
     /// `post_effect` chains, made on first use.
     post_effects: Option<crate::post_chain::PostEffects>,
     /// Where a screenshot's frame is drawn when the swapchain cannot be read back.
@@ -5892,6 +5893,7 @@ impl Renderer {
             hud,
             menu_blur: None,
             picture: None,
+            motion_blur: None,
             post_effects: None,
             readback: readback::Readback::default(),
             info,
@@ -13152,6 +13154,7 @@ impl Renderer {
             || (taa && self.world_post.taa)
             || oit_on
             || native_render::needs().world_depth
+            || self.smears(frame)
             || fg;
         // The pack's program reads the vertices this frame's draws bind.
         let matching_layout = flat_frame == self.pack_terrain_flat;
@@ -13200,6 +13203,15 @@ impl Renderer {
         {
             cull.bind_depth(&self.device, world_depth);
         }
+        if self.blurs_motion(frame) {
+            let depth = keep_depth.then(|| world_depth.clone());
+            let format = self.output.frame.overlay_format;
+            self.motion_blur
+                .get_or_insert_with(|| crate::motion_blur::MotionBlur::new(&self.device, format))
+                .step(view_proj, frame.camera, depth);
+        } else {
+            self.motion_blur = None;
+        }
         // The hand draws at the end of the world pass, after a depth reset, when nothing runs
         // between them (a scaled world's post pass, HDR's world copy, a native mod's
         // `world_drawn`): one render pass fewer, ~10 µs of wgpu's encoding a frame.
@@ -13209,6 +13221,8 @@ impl Renderer {
             && self.hdr.is_none()
             // Frame generation draws the hand over the real and the made frame after the world.
             && fg_frames.is_none()
+            // Motion blur goes between them.
+            && !self.blurs_motion(frame)
             && !native_render::world_drawn_hooked();
         if oit_on && let Some(oit) = &mut self.oit {
             oit.prepare(
@@ -15664,6 +15678,7 @@ impl Renderer {
                 world_depth: false,
                 msaa_depth: false,
                 real: false,
+                share: 0.5,
                 hand_drawn: !pack_draws_hand,
                 hand_view_proj,
             };
@@ -15737,6 +15752,7 @@ impl Renderer {
             world_depth: scaled.is_none(),
             msaa_depth: !fg && self.msaa_samples() > 1,
             real: true,
+            share: if fg_made { 0.5 } else { 1.0 },
             hand_drawn: !pack_draws_hand,
             hand_view_proj,
         };
@@ -16159,6 +16175,54 @@ impl Renderer {
     }
 }
 impl Renderer {
+    /// Motion blur is wanted on this frame, and can be drawn: not on HDR's layers, a menu or the
+    /// title.
+    fn blurs_motion(&self, frame: &Frame) -> bool {
+        let picture = frame.look.picture;
+        (picture.blur > 0.0 || picture.smear > 0.0)
+            && self.config.usage.contains(wgpu::TextureUsages::COPY_SRC)
+            && !self.hdr.as_ref().is_some_and(|h| h.layered())
+            && !frame.title
+            && !frame.gui_only
+            && frame.menu_blur.is_none()
+    }
+    /// It reads the world's depth.
+    fn smears(&self, frame: &Frame) -> bool {
+        self.blurs_motion(frame) && frame.look.picture.smear > 0.0
+    }
+    /// The motion blur that goes under the hand, or over it.
+    fn blur_motion(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        target: &wgpu::TextureView,
+        texture: &wgpu::Texture,
+        overlay: &Overlay,
+        over_hand: bool,
+    ) {
+        if !self.blurs_motion(frame) {
+            return;
+        }
+        let Some(blur) = &mut self.motion_blur else {
+            return;
+        };
+        let mut onto = crate::motion_blur::Onto {
+            device: &self.device,
+            queue: &self.queue,
+            encoder,
+            frame: texture,
+            target,
+            size: [self.config.width, self.config.height],
+        };
+        let picture = frame.look.picture;
+        if !over_hand {
+            blur.smear(&mut onto, picture);
+        }
+        if over_hand == picture.blur_hand {
+            blur.trail(&mut onto, picture, overlay.share);
+        }
+    }
+
     /// What draws over the world, on the real frame and frame generation's made one:
     /// the hand, entity outlines, post effects, screen effects, the debug crosshair and
     /// the HUD. Returns the world icon's readback, taken on the real frame.
@@ -16184,6 +16248,7 @@ impl Renderer {
         if let Some(hdr) = &self.hdr {
             hdr.begin_staged(&mut self.uploads, encoder, world);
         }
+        self.blur_motion(encoder, frame, view_target, target_texture, overlay, false);
         if overlay.hand_quads > 0 {
             let attachments = [Some(wgpu::RenderPassColorAttachment {
                 view: view_target,
@@ -16392,16 +16457,16 @@ impl Renderer {
         }
         // The world as the player wants it, under the HUD. Not over HDR's layers, which are put
         // together later, nor on a menu or the title.
-        let wanted = frame.look.picture;
+        self.blur_motion(encoder, frame, view_target, target_texture, overlay, true);
+        let plain = horizon_hooks::look::Picture::default();
+        let mut wanted = frame.look.picture;
+        (wanted.blur, wanted.blur_hand) = (plain.blur, plain.blur_hand);
+        (wanted.smear, wanted.smear_samples) = (plain.smear, plain.smear_samples);
         let can =
             self.config.usage.contains(wgpu::TextureUsages::COPY_SRC) && !layered && !frame.title;
-        if can && wanted != horizon_hooks::look::Picture::default() {
+        if can && wanted != plain {
             let format = self.output.frame.overlay_format;
             let device = &self.device;
-            let mut wanted = wanted;
-            if frame.menu_blur.is_some() {
-                wanted.blur = 0.0;
-            }
             self.picture
                 .get_or_insert_with(|| crate::picture::PicturePass::new(device, format))
                 .apply(
@@ -16717,6 +16782,8 @@ struct Overlay {
     msaa_depth: bool,
     /// The real frame, not frame generation's made one: the world icon grabs it.
     real: bool,
+    /// The part of the time since the last real frame that it shows.
+    share: f32,
     /// The game drew the first-person hand, in its own pass or at the end of the world's
     /// (`hand_in_world`), not a shader pack.
     hand_drawn: bool,
