@@ -40,6 +40,14 @@ struct PageFonts {
 
 /// `FontDescription.DEFAULT`.
 pub const DEFAULT: &str = "minecraft:default";
+/// The font of text that asks for none: a menu's may be the skin's (`horizon_hooks::widgets`).
+fn face() -> &'static str {
+    let menu = crate::hud::PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed);
+    menu.then(horizon_hooks::widgets::engine::skin)
+        .flatten()
+        .and_then(|skin| skin.font())
+        .unwrap_or(DEFAULT)
+}
 
 /// A glyph ready to draw: atlas UVs and its box relative to the pen
 /// position (GlyphBitmap left/top/right/bottom), in GUI pixels.
@@ -1612,16 +1620,20 @@ impl Font {
     /// cache reset (glyphs move in the atlas) or other font options. Text laid
     /// out under one epoch can be kept until it changes.
     pub fn epoch(&self) -> u64 {
-        self.generation.get() << 2 | u64::from(self.uniform) << 1 | u64::from(self.japanese)
+        let menu = face() != DEFAULT;
+        self.generation.get() << 3
+            | u64::from(menu) << 2
+            | u64::from(self.uniform) << 1
+            | u64::from(self.japanese)
     }
     /// The glyph for a character in the default font (FontSet.getGlyph).
     pub fn glyph(&self, c: char) -> Glyph {
-        self.glyph_of(DEFAULT, c)
+        self.glyph_of(face(), c)
     }
     /// The glyph for a character drawn in `style`'s font (its id is
     /// already complete, see `text::font_id`).
     pub fn glyph_styled(&self, c: char, style: &Style) -> Glyph {
-        self.glyph_of(style.font.as_deref().unwrap_or(DEFAULT), c)
+        self.glyph_of(style.font.as_deref().unwrap_or_else(|| face()), c)
     }
     /// The glyph for a character in the font `id` (`alt` is `minecraft:alt`).
     pub fn glyph_in(&self, id: &str, c: char) -> Glyph {
@@ -1683,7 +1695,7 @@ impl Font {
     }
 
     pub(crate) fn page_glyph(&self, c: char, style: &Style) -> Option<PageGlyph> {
-        self.request_page(style.font.as_deref().unwrap_or(DEFAULT), c, false)
+        self.request_page(style.font.as_deref().unwrap_or_else(|| face()), c, false)
     }
 
     pub(crate) fn page_white(&self) -> Option<PageGlyph> {
@@ -1711,9 +1723,10 @@ impl Font {
     }
 
     pub(crate) fn page_metric(&self, c: char, style: &Style) -> Option<Glyph> {
-        self.with_page_set(style.font.as_deref().unwrap_or(DEFAULT), |set, cache| {
-            set.metric(self, cache, c)
-        })
+        self.with_page_set(
+            style.font.as_deref().unwrap_or_else(|| face()),
+            |set, cache| set.metric(self, cache, c),
+        )
     }
 
     fn glyph_metric(&self, id: &str, c: char) -> Glyph {
@@ -1918,7 +1931,7 @@ impl Font {
         advance: f32,
         paged: bool,
     ) -> (Glyph, Option<PageGlyph>) {
-        let id = style.font.as_deref().unwrap_or(DEFAULT);
+        let id = style.font.as_deref().unwrap_or_else(|| face());
         let pick = self.pick_obfuscated(id, advance);
         let page = if paged {
             self.with_page_set(id, |set, cache| {
@@ -2041,7 +2054,7 @@ impl Font {
         if c == '\u{fffc}' && style.inline_object.is_some() {
             return 8.0;
         }
-        let g = self.glyph_metric(style.font.as_deref().unwrap_or(DEFAULT), c);
+        let g = self.glyph_metric(style.font.as_deref().unwrap_or_else(|| face()), c);
         g.advance + if style.is_bold() { g.offset } else { 0.0 }
     }
     /// Font.width of plain text (legacy codes are formatting, not glyphs).
@@ -2054,13 +2067,13 @@ impl Font {
         if self.uses_gui_page_metrics() {
             return s
                 .chars()
-                .map(|c| self.glyph_metric(DEFAULT, c).advance)
+                .map(|c| self.glyph_metric(face(), c).advance)
                 .sum::<f32>()
                 .ceil();
         }
         crate::bidi::visual_str(s)
             .chars()
-            .map(|c| self.glyph_metric(DEFAULT, c).advance)
+            .map(|c| self.glyph_metric(face(), c).advance)
             .sum::<f32>()
             .ceil()
     }
@@ -2302,7 +2315,7 @@ impl Font {
     pub fn fit(&self, s: &str, width: f32) -> usize {
         let mut w = 0.0;
         for (i, c) in s.chars().enumerate() {
-            w += self.glyph_metric(DEFAULT, c).advance;
+            w += self.glyph_metric(face(), c).advance;
             if w > width {
                 return i;
             }
@@ -2313,7 +2326,7 @@ impl Font {
     pub fn fit_reverse(&self, s: &str, width: f32) -> usize {
         let mut w = 0.0;
         for (i, c) in s.chars().rev().enumerate() {
-            w += self.glyph_metric(DEFAULT, c).advance;
+            w += self.glyph_metric(face(), c).advance;
             if w > width {
                 return i;
             }

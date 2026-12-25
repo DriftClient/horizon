@@ -142,9 +142,13 @@ impl StartupMenu {
         additional_data: Arc<[Arc<horizon_client::datapack::DataPack>]>,
         splashes: &str,
     ) {
-        horizon_client::ui::load_metadata(
-            &horizon_assets::resource_source::ResourceSource::directory(root.to_path_buf()),
-        );
+        // What this executable brings has its own scaling beside its sprites.
+        match horizon_client::packs::built_in_layer() {
+            Some(_) => horizon_client::ui::load_metadata(&source),
+            None => horizon_client::ui::load_metadata(
+                &horizon_assets::resource_source::ResourceSource::directory(root.to_path_buf()),
+            ),
+        }
         self.source = Some(source);
         horizon_client::lang::set(self.load_language(&settings.language));
         self.root = root;
@@ -1425,6 +1429,10 @@ impl Loading {
     }
 
     pub(super) fn draw_menu(&mut self, batch: &mut HudBatch) {
+        horizon_client::hud::PLAIN_TEXT.store(
+            horizon_hooks::widgets::engine::skin().is_some(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let logs = horizon_client::logging::recent_lines();
         let Some(gui) = &self.gui else {
             // The pack's screens do not exist yet: the boot screen holds the

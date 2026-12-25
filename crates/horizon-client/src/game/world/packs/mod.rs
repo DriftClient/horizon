@@ -64,6 +64,9 @@ pub fn startup_root(
     ));
     let mut enabled = packs::enabled(&all, selected);
     enabled.extend_from_slice(server);
+    if let Some(look) = packs::built_in_layer() {
+        enabled.insert(0, look);
+    }
     let base = super::mods::content_root(vanilla, mod_sources)?;
     compose_root(base, &enabled)
 }

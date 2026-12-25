@@ -414,7 +414,7 @@ impl Game<'_> {
     }
     /// `pause_layout` from inputs already read, as the build compares them.
     pub(super) fn pause_layout_for(&self, inputs: &PauseInputs, w: f32, h: f32) -> PauseLayout {
-        PauseLayout {
+        let mut layout = PauseLayout {
             inputs: inputs.clone(),
             buttons: pause_buttons(
                 w,
@@ -425,7 +425,40 @@ impl Game<'_> {
                 &inputs.rows,
             ),
             icons: pause_icons(w, h, inputs.links, inputs.additions, &inputs.rows),
+        };
+        if let Some(front) = horizon_hooks::title::engine::front() {
+            let button = |id: &'static str, icon, x, y, w| horizon_hooks::title::FrontButton {
+                id,
+                label: String::new(),
+                icon,
+                enabled: true,
+                hover: false,
+                x,
+                y,
+                w,
+            };
+            let words = layout.buttons.iter().map(|&(x, y, w, key, id, _)| {
+                button(
+                    pause_button_agent_id(key, id).unwrap_or_default(),
+                    false,
+                    x,
+                    y,
+                    w,
+                )
+            });
+            let icons = layout.icons.iter().zip(ICON_IDS);
+            let icons = icons.map(|(&(x, y, _), id)| button(id, true, x, y, 20.0));
+            let mut placed: Vec<_> = words.chain(icons).collect();
+            front.place("pause", &mut placed, (w.ceil(), h.ceil()));
+            let count = layout.buttons.len();
+            for (button, at) in layout.buttons.iter_mut().zip(&placed) {
+                (button.0, button.1, button.2) = (at.x, at.y, at.w);
+            }
+            for (icon, at) in layout.icons.iter_mut().zip(&placed[count..]) {
+                (icon.0, icon.1) = (at.x, at.y);
+            }
         }
+        layout
     }
 
     /// The pause screen's built controls in `PauseScreen.init` order, for
@@ -498,15 +531,27 @@ impl Game<'_> {
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
         let title = Text::translate("menu.game", &[]);
         widgets::begin_screen(|| ScreenInfo::new("pause", title.plain()));
-        let tw = atlas.font.width_text(&title);
-        batch.text_styled(
-            atlas,
-            &title,
-            ((w - tw) / 2.0).floor(),
-            40.0,
-            u32::MAX,
-            true,
-        );
+        if let Some(front) = horizon_hooks::title::engine::front() {
+            let scene = horizon_hooks::title::Scene {
+                screen: "pause",
+                heading: &title.plain(),
+                buttons: &[],
+                rows: &[],
+            };
+            let mut image = self.front_image.take();
+            horizon_client::title::draw_scene(front, &scene, batch, atlas, &mut image);
+            self.front_image.replace(image);
+        } else {
+            let tw = atlas.font.width_text(&title);
+            batch.text_styled(
+                atlas,
+                &title,
+                ((w - tw) / 2.0).floor(),
+                40.0,
+                u32::MAX,
+                true,
+            );
+        }
         let additions = self.pause_screen_additions();
         let fallback;
         let layout = match self.built_pause(w, h) {

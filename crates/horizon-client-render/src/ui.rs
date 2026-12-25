@@ -206,6 +206,63 @@ fn tile(batch: &mut HudBatch, r: Rect, size: [f32; 2], src: [f32; 4], dst: [f32;
         y += sh;
     }
 }
+/// The registered skin's colours (`horizon_hooks::widgets::Skin::accents`).
+pub fn skin_accents() -> Option<[u32; 2]> {
+    horizon_hooks::widgets::engine::skin()?.accents()
+}
+/// Lets the registered skin (`horizon_hooks::widgets`) draw a shared widget's sprite.
+fn skinned(batch: &mut HudBatch, sprite: &str, area: [f32; 4], color: u32) -> bool {
+    use crate::hud::pictures::Picture;
+    use std::sync::Arc;
+    thread_local! {
+        static IMAGE: std::cell::RefCell<Option<Arc<Picture>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    struct Stage<'a> {
+        batch: &'a mut HudBatch,
+        image: Option<Arc<Picture>>,
+    }
+    impl horizon_hooks::widgets::Stage for Stage<'_> {
+        fn scale(&self) -> f32 {
+            self.batch.scale
+        }
+        fn set_image(&mut self, width: u32, height: u32, pixels: &[u8]) {
+            if let Some(image) = Picture::from_rgba(width, height, pixels.to_vec()) {
+                self.image = Some(image);
+            }
+        }
+        fn has_image(&self) -> bool {
+            self.image.is_some()
+        }
+        fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32) {
+            if let Some(image) = &self.image {
+                let [a, r, g, b] = argb.to_be_bytes();
+                let tint = crate::hud::rgba(r, g, b, a);
+                self.batch.picture_quad(image, points, uv, tint);
+            }
+        }
+    }
+    let Some(name) = sprite
+        .strip_prefix("gui/sprites/")
+        .unwrap_or(sprite)
+        .strip_prefix("widget/")
+    else {
+        return false;
+    };
+    if !crate::hud::PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    let Some(skin) = horizon_hooks::widgets::engine::skin() else {
+        return false;
+    };
+    let mut stage = Stage {
+        batch,
+        image: IMAGE.take(),
+    };
+    let drawn = skin.draw(name, area, (color >> 24) as f32 / 255.0, &mut stage);
+    IMAGE.set(stage.image);
+    drawn
+}
 /// `GuiGraphicsExtractor.blitNineSlicedSprite`: the corners at their size,
 /// the edges and centre tiled (or stretched with `stretch_inner`), all in
 /// the sprite's `gui.scaling` units, so a high-resolution pack's sprite draws
@@ -220,6 +277,9 @@ pub fn nine_slice(
     h: f32,
     color: u32,
 ) {
+    if skinned(batch, sprite, [x, y, w, h], color) {
+        return;
+    }
     if let Some(r) = atlas.sprites.get(sprite) {
         match crate::hud::sprite_modifiers::draws(atlas, sprite, *r, [x, y, w, h], color) {
             Some(draws) => {
@@ -244,6 +304,9 @@ pub fn blit_sprite(
     h: f32,
     color: u32,
 ) {
+    if skinned(batch, sprite, [x, y, w, h], color) {
+        return;
+    }
     if let Some(r) = atlas.sprites.get(sprite) {
         match crate::hud::sprite_modifiers::draws(atlas, sprite, *r, [x, y, w, h], color) {
             Some(draws) => {

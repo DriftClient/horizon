@@ -129,6 +129,15 @@ impl Game<'_> {
         )
     }
     pub(super) fn hud_layers_into(&mut self, size: [u32; 2], batch: &mut HudBatch) {
+        let game = matches!(
+            self.screen,
+            Screen::Playing | Screen::Chat | Screen::Inventory | Screen::Creative
+        );
+        let menu = self.title.is_some() || !game;
+        horizon_client::hud::PLAIN_TEXT.store(
+            menu && horizon_hooks::widgets::engine::skin().is_some(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         self.input_hud_begin();
         if self.title.is_some() {
             self.flush_skin_atlas();

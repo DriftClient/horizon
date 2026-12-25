@@ -111,6 +111,12 @@ impl Game<'_> {
                 false
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(key) = event.physical_key
+                    && let Some(name) = horizon_client::keybinds::key_name(key)
+                    && screen.pressed(name)
+                {
+                    return true;
+                }
                 if event.physical_key == PhysicalKey::Code(KeyCode::Backspace) {
                     screen.key(Key::Backspace, self);
                     return true;

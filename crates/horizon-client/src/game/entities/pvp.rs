@@ -82,11 +82,37 @@ impl Game<'_> {
     /// Whether the custom crosshair replaces vanilla's sprite.
     pub(in crate::game) fn custom_crosshair(&self) -> bool {
         self.settings.extras.pvp.crosshair.custom
+            || horizon_hooks::look::engine::crosshair().is_some()
     }
     /// The custom crosshair, centred where vanilla's 15x15 sprite is (`Hud.extractCrosshair`):
     /// its outline in black, then the shape, inverting what is under it when its colour is
     /// `Inverted`. The runs are cached, so a frame only adds their quads.
     pub(in crate::game) fn draw_custom_crosshair(&mut self, batch: &mut HudBatch, w: i32, h: i32) {
+        if let Some(drawn) = horizon_hooks::look::engine::crosshair() {
+            let half = drawn.side as f32 * drawn.unit / 2.0;
+            // Around the middle of vanilla's sprite.
+            let (left, top) = (
+                ((w - 15) / 2) as f32 + 7.5 - half,
+                ((h - 15) / 2) as f32 + 7.5 - half,
+            );
+            for (i, &argb) in drawn.pixels.iter().enumerate() {
+                let [a, r, g, b] = argb.to_be_bytes();
+                if a == 0 {
+                    continue;
+                }
+                let x = left + (i % drawn.side) as f32 * drawn.unit;
+                let y = top + (i / drawn.side) as f32 * drawn.unit;
+                let area = [x, y, drawn.unit, drawn.unit];
+                if argb == horizon_hooks::look::INVERT {
+                    let blend = horizon_client::hud::Blend::Invert;
+                    batch.fill_native(&self.gui.atlas, area, u32::MAX, blend);
+                } else {
+                    let colour = rgba(r, g, b, a);
+                    batch.fill(&self.gui.atlas, x, y, drawn.unit, drawn.unit, colour);
+                }
+            }
+            return;
+        }
         let mut c = self.settings.extras.pvp.crosshair;
         if let Some(hover) = c.hover
             && self.crosshair_living() == Some(true)

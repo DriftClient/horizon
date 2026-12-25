@@ -600,6 +600,27 @@ const FOOTER: f32 = 60.0;
 /// ServerSelectionList: rows 305 wide and 36 high.
 const ROW_WIDTH: f32 = 305.0;
 const ROW_HEIGHT: f32 = 36.0;
+/// Where the list goes: vanilla's place unless a front has another.
+fn list_shape(w: f32, h: f32) -> horizon_hooks::title::List {
+    horizon_hooks::title::engine::front().map_or(
+        horizon_hooks::title::List {
+            top: HEADER,
+            bottom: h - FOOTER,
+            width: ROW_WIDTH,
+            row: ROW_HEIGHT,
+        },
+        |front| front.list("servers", (w.ceil(), h.ceil())),
+    )
+}
+/// A row's height, which no window size changes.
+fn row_height() -> f32 {
+    horizon_hooks::title::engine::front()
+        .map_or(ROW_HEIGHT, |f| f.list("servers", (640.0, 360.0)).row)
+}
+/// How far a row's content sits below its top in a row higher than vanilla's.
+fn row_inset() -> f32 {
+    (row_height() - ROW_HEIGHT) / 2.0
+}
 
 /// One saved server at its actual position in this frame's list.
 #[doc(hidden)]
@@ -645,11 +666,9 @@ enum Row {
 }
 /// The list's top and bottom and its rows' left edge (`getRowLeft`).
 fn list_area(w: f32, h: f32) -> (f32, f32, f32) {
-    (
-        HEADER,
-        h - FOOTER,
-        (w / 2.0).floor() - (ROW_WIDTH / 2.0).floor(),
-    )
+    let shape = list_shape(w, h);
+    let left = (w / 2.0).floor() - (shape.width / 2.0).floor();
+    (shape.top, shape.bottom, left)
 }
 /// `NetworkServerEntry.getServerNarration`: "LAN World" and the MOTD.
 fn lan_narration(motd: &str) -> Text {
@@ -666,7 +685,7 @@ fn rows(servers: usize, lan: usize) -> impl Iterator<Item = Row> {
 }
 /// `contentHeight`: the rows and 4 pixels of padding.
 fn content_height(servers: usize, lan: usize) -> f32 {
-    (servers + 1 + lan) as f32 * ROW_HEIGHT + 4.0
+    (servers + 1 + lan) as f32 * row_height() + 4.0
 }
 /// The row under `(x, y)` (`getEntryAtPosition`), scrolled by `scroll`.
 fn row_at(
@@ -677,10 +696,10 @@ fn row_at(
     scroll: f32,
 ) -> Option<Row> {
     let (top, bottom, left) = list_area(size.0, size.1);
-    if y < top || y >= bottom || x < left || x >= left + ROW_WIDTH {
+    if y < top || y >= bottom || x < left || x >= left + list_shape(size.0, size.1).width {
         return None;
     }
-    let index = ((y - top - 2.0 + scroll.trunc()) / ROW_HEIGHT).floor();
+    let index = ((y - top - 2.0 + scroll.trunc()) / row_height()).floor();
     if index < 0.0 {
         return None;
     }
@@ -737,8 +756,8 @@ fn ping_tooltip(
         return None;
     };
     let (top, _, left) = list_area(size.0, size.1);
-    let x = left + 2.0 + ROW_WIDTH - 4.0 - 15.0;
-    let y = top + 4.0 - scroll.trunc() + i as f32 * ROW_HEIGHT;
+    let x = left + 2.0 + list_shape(size.0, size.1).width - 4.0 - 15.0;
+    let y = top + 4.0 + row_inset() - scroll.trunc() + i as f32 * row_height();
     if cursor.0 < x || cursor.0 >= x + 10.0 || cursor.1 < y || cursor.1 >= y + 8.0 {
         return None;
     }
@@ -788,8 +807,8 @@ fn player_list_tooltip(
         _ => return None,
     };
     let (top, _, left) = list_area(size.0, size.1);
-    let icon_x = left + 2.0 + ROW_WIDTH - 4.0 - 15.0;
-    let y = top + 4.0 - scroll.trunc() + i as f32 * ROW_HEIGHT;
+    let icon_x = left + 2.0 + list_shape(size.0, size.1).width - 4.0 - 15.0;
+    let y = top + 4.0 + row_inset() - scroll.trunc() + i as f32 * row_height();
     let w = width(&status).ceil();
     let x = icon_x - w - 5.0;
     if cursor.0 < x || cursor.0 >= x + w || cursor.1 < y || cursor.1 >= y + 8.0 {
@@ -1258,6 +1277,52 @@ impl Screen {
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
         crate::widgets::join_for_narration(&parts)
     }
+    /// The list's heading and rows for a front; `None` off the list.
+    pub(crate) fn front_rows(
+        &self,
+        (w, h): (f32, f32),
+        cursor: (f32, f32),
+    ) -> Option<(String, Vec<horizon_hooks::title::FrontRow>)> {
+        let Self::List {
+            servers,
+            selected,
+            lan,
+            scroll,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let (w, h) = (w.ceil(), h.ceil());
+        let games = lan.games();
+        let (top, bottom, left) = list_area(w, h);
+        let shape = list_shape(w, h);
+        let mut scroll = *scroll;
+        scroll.clamp(top, bottom, content_height(servers.len(), games.len()));
+        let under = row_at(servers.len(), games.len(), cursor, (w, h), scroll.amount);
+        let shown = rows(servers.len(), games.len())
+            .enumerate()
+            .map(|(i, row)| {
+                let index = match row {
+                    Row::Server(k) => Some(k),
+                    Row::Lan(k) => Some(servers.len() + k),
+                    Row::LanHeader => None,
+                };
+                let y = top + 2.0 - scroll.amount.trunc() + i as f32 * shape.row;
+                horizon_hooks::title::FrontRow {
+                    area: [left, y, shape.width, shape.row],
+                    selected: index.is_some() && *selected == index,
+                    hover: under == Some(row),
+                    entry: index.is_some(),
+                }
+            })
+            .filter(|row| row.area[1] + row.area[3] > top && row.area[1] < bottom)
+            .collect();
+        Some((
+            crate::lang::get_or("multiplayer.title", "Play Multiplayer"),
+            shown,
+        ))
+    }
     #[allow(clippy::too_many_arguments)]
     #[horizon_mod_api_macros::replaceable]
     pub fn draw(
@@ -1275,7 +1340,9 @@ impl Screen {
         let (w, h) = (batch.width, batch.height);
         let max = self.max_length();
         crate::widgets::begin_screen(|| self.narration());
-        crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
+        if !matches!(self, Self::List { .. }) || horizon_hooks::title::engine::front().is_none() {
+            crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
+        }
         phases(crate::screen_draw::RenderPhase::Background, batch);
         // GuiGraphicsExtractor.centeredText at width / 2: x - width(text) / 2.
         let centered = |batch: &mut HudBatch, text: &str, y: f32, color: u32| {
@@ -1293,18 +1360,23 @@ impl Screen {
                 ..
             } => {
                 let (w, h) = (w.ceil(), h.ceil());
+                // A front has drawn the heading and the rows' cards already.
+                let front = horizon_hooks::title::engine::front().is_some();
+                let row_w = list_shape(w, h).width;
                 let title = crate::lang::get_or("multiplayer.title", "Play Multiplayer");
                 // The header's StringWidget, centred in its 33 pixels.
                 let tw = HudBatch::text_width(atlas, &title);
                 let tx = ((w - tw.ceil()) / 2.0).floor();
-                batch.text(
-                    atlas,
-                    &title,
-                    tx,
-                    ((HEADER - 9.0) / 2.0).floor(),
-                    u32::MAX,
-                    true,
-                );
+                if !front {
+                    batch.text(
+                        atlas,
+                        &title,
+                        tx,
+                        ((HEADER - 9.0) / 2.0).floor(),
+                        u32::MAX,
+                        true,
+                    );
+                }
                 let games = lan.games();
                 let (top, bottom, left) = list_area(w, h);
                 let content = content_height(servers.len(), games.len());
@@ -1312,7 +1384,9 @@ impl Screen {
                 scroll.clamp(top, bottom, content);
                 // AbstractSelectionList.extractWidgetRenderState: background,
                 // the rows clipped to the list, separators, scrollbar.
-                crate::ui::list_background(batch, atlas, top, bottom, false);
+                if !front {
+                    crate::ui::list_background(batch, atlas, top, bottom, false);
+                }
                 let first = batch.vertices.len();
                 let pings = pings.lock().unwrap();
                 let icons = icons.lock().unwrap();
@@ -1367,8 +1441,8 @@ impl Screen {
                     rows(servers.len(), games.len())
                         .enumerate()
                         .map(move |(i, row)| {
-                            let y = start + i as f32 * ROW_HEIGHT;
-                            (i, row, [left, y, ROW_WIDTH, ROW_HEIGHT])
+                            let y = start + i as f32 * row_height();
+                            (i, row, [left, y, row_w, row_height()])
                         })
                         .skip_while(move |&(_, _, [_, y, _, h])| y + h < top)
                         .take_while(move |&(_, _, [_, y, _, _])| y <= bottom)
@@ -1381,8 +1455,8 @@ impl Screen {
                         Row::LanHeader => None,
                     };
                     if index.is_some()
-                        && y + ROW_HEIGHT / 2.0 > top
-                        && y + ROW_HEIGHT / 2.0 < bottom
+                        && y + row_height() / 2.0 > top
+                        && y + row_height() / 2.0 < bottom
                     {
                         // The control socket's widget tree names the row.
                         let name = match row {
@@ -1395,19 +1469,19 @@ impl Screen {
                     }
                     // extractSelection: a white outline round black (the list
                     // has focus once a row is clicked).
-                    if index.is_some() && *selected == index {
-                        batch.fill(atlas, left, y, ROW_WIDTH, ROW_HEIGHT, u32::MAX);
+                    if !front && index.is_some() && *selected == index {
+                        batch.fill(atlas, left, y, row_w, row_height(), u32::MAX);
                         batch.fill(
                             atlas,
                             left + 1.0,
                             y + 1.0,
-                            ROW_WIDTH - 2.0,
-                            ROW_HEIGHT - 2.0,
+                            row_w - 2.0,
+                            row_height() - 2.0,
                             rgba(0, 0, 0, 255),
                         );
                     }
                     // Entry content: 2 pixels in from the row.
-                    let (cx, cy) = (left + 2.0, y + 2.0);
+                    let (cx, cy) = (left + 2.0, y + 2.0 + row_inset());
                     match row {
                         Row::Server(k) => {
                             let server = &servers[k];
@@ -1458,7 +1532,7 @@ impl Screen {
                             };
                             for (n, line) in atlas
                                 .font
-                                .split(&motd, ROW_WIDTH - 4.0 - 32.0 - 2.0)
+                                .split(&motd, row_w - 4.0 - 32.0 - 2.0)
                                 .iter()
                                 .take(2)
                                 .enumerate()
@@ -1472,7 +1546,7 @@ impl Screen {
                                     true,
                                 );
                             }
-                            let icon_x = cx + ROW_WIDTH - 4.0 - 15.0;
+                            let icon_x = cx + row_w - 4.0 - 15.0;
                             batch.sprite_scaled(atlas, &sprite, icon_x, cy, 10.0, 8.0, u32::MAX);
                             let sw = atlas.font.width_text(&status).ceil();
                             batch.text_styled(
@@ -1516,7 +1590,7 @@ impl Screen {
                                 "lanServer.scanning",
                                 "Scanning for games on your local network",
                             );
-                            let middle = cx + ((ROW_WIDTH - 4.0) / 2.0).floor();
+                            let middle = cx + ((row_w - 4.0) / 2.0).floor();
                             let lw = HudBatch::text_width(atlas, &label).ceil();
                             let lx = middle - (lw / 2.0).floor();
                             let centre = lx + (lw / 2.0).floor();
@@ -1567,11 +1641,13 @@ impl Screen {
                         }
                     }
                 }
-                crate::ui::separators(batch, atlas, top, bottom, false);
+                if !front {
+                    crate::ui::separators(batch, atlas, top, bottom, false);
+                }
                 crate::ui::scrollbar(
                     batch,
                     atlas,
-                    left + ROW_WIDTH + 8.0,
+                    left + row_w + 8.0,
                     top,
                     bottom,
                     content,
@@ -1912,7 +1988,13 @@ impl Screen {
                 let games = lan.games().len();
                 let (top, bottom, left) = list_area(w, h);
                 let content = content_height(servers.len(), games);
-                if scroll.press((x, y), left + ROW_WIDTH + 8.0, top, bottom, content) {
+                if scroll.press(
+                    (x, y),
+                    left + list_shape(w, h).width + 8.0,
+                    top,
+                    bottom,
+                    content,
+                ) {
                     return Outcome::None;
                 }
                 let row = row_at(servers.len(), games, (x, y), (w, h), scroll.amount);
@@ -1920,7 +2002,7 @@ impl Screen {
                 // its left quarters move the server up or down (and keep it
                 // selected).
                 if let Some(Row::Server(k)) = row {
-                    let row_top = top + 2.0 - scroll.amount.trunc() + k as f32 * ROW_HEIGHT;
+                    let row_top = top + 2.0 - scroll.amount.trunc() + k as f32 * row_height();
                     let (rx, ry) = ((x - left - 2.0).floor(), (y - row_top - 2.0).floor());
                     if over_right_half(rx, ry) {
                         *selected = Some(k);
@@ -2150,11 +2232,11 @@ impl Screen {
             let row = if k < servers.len() { k } else { k + 1 };
             let (top, bottom, _) = list_area(size.0.ceil(), size.1.ceil());
             let content = content_height(servers.len(), lan.games().len());
-            let (row_top, view) = (2.0 + row as f32 * ROW_HEIGHT, bottom - top);
+            let (row_top, view) = (2.0 + row as f32 * row_height(), bottom - top);
             if row_top < scroll.amount {
                 scroll.amount = row_top;
-            } else if row_top + ROW_HEIGHT > scroll.amount + view {
-                scroll.amount = row_top + ROW_HEIGHT - view;
+            } else if row_top + row_height() > scroll.amount + view {
+                scroll.amount = row_top + row_height() - view;
             }
             scroll.clamp(top, bottom, content);
         }
@@ -2171,7 +2253,7 @@ impl Screen {
             let (top, bottom, _) = list_area(size.0.ceil(), size.1.ceil());
             if cursor.1 >= top && cursor.1 < bottom {
                 let content = content_height(servers.len(), lan.games().len());
-                scroll.wheel(delta, ROW_HEIGHT / 2.0, top, bottom, content);
+                scroll.wheel(delta, row_height() / 2.0, top, bottom, content);
             }
         }
     }
@@ -2319,8 +2401,8 @@ impl Screen {
                 // getRowTop / getRowBottom of the entry after the servers and
                 // the LAN header.
                 let row = (servers.len() + 1 + k) as f32;
-                let row_top = top + 2.0 - scroll.amount.trunc() + row * ROW_HEIGHT;
-                row_top + ROW_HEIGHT >= top && row_top <= bottom
+                let row_top = top + 2.0 - scroll.amount.trunc() + row * row_height();
+                row_top + row_height() >= top && row_top <= bottom
             })
             .map(|(_, game)| {
                 Text::translate("multiplayer.lan.server_found", &[lan_narration(&game.motd)])

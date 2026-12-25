@@ -99,6 +99,11 @@ pub trait OverlayScreen: Sync {
             self.click(host);
         }
     }
+    /// A key went down (`key.keyboard.k`), before anything else hears of it; whether the screen
+    /// took it, for one that is choosing a key.
+    fn pressed(&self, _key: &'static str) -> bool {
+        false
+    }
     /// Text typed while the screen is open; whether the screen took it. A screen that doesn't
     /// leaves its keys to [`Self::key`].
     fn typed(&self, _text: &str, _host: &mut dyn Host) -> bool {

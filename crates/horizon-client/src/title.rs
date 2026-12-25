@@ -24,6 +24,7 @@ mod buffet;
 mod confirm_experiments;
 mod create_world;
 mod draw;
+pub use draw::draw_scene;
 mod edit_world;
 mod experiments;
 mod flat;
@@ -49,6 +50,26 @@ use world_toast::WorldToast;
 
 /// SelectWorldScreen's `HeaderAndFooterLayout(8 + 9 + 8 + 20 + 4, 60)`.
 const LIST_TOP: f32 = 49.0;
+/// Where the world list goes: vanilla's place unless a front has another.
+fn list_shape(size: (f32, f32)) -> horizon_hooks::title::List {
+    horizon_hooks::title::engine::front().map_or(
+        horizon_hooks::title::List {
+            top: LIST_TOP,
+            bottom: size.1 - LIST_BOTTOM,
+            width: ROW_WIDTH,
+            row: ROW_HEIGHT,
+        },
+        |front| front.list("worlds", size),
+    )
+}
+/// The search field over it.
+fn search_rect((w, h): (f32, f32)) -> [f32; 4] {
+    let [x, y, w] = horizon_hooks::title::engine::front()
+        .map_or([(w / 2.0).floor() - 100.0, 21.0, 200.0], |front| {
+            front.search((w, h))
+        });
+    [x, y, w, 20.0]
+}
 const LIST_BOTTOM: f32 = 60.0;
 const ROW_HEIGHT: f32 = 36.0;
 const ROW_WIDTH: f32 = 270.0;
@@ -655,6 +676,8 @@ pub struct Title {
     /// title initialization; cleared on every re-init (mode change, reopen, or
     /// resize).
     removed_children: std::collections::HashSet<String>,
+    /// The picture of the front that draws this screen (`horizon_hooks::title::Front`).
+    front_image: std::cell::RefCell<Option<Arc<crate::hud::pictures::Picture>>>,
 }
 /// First button id reserved for buttons registered through `horizon_hooks::title`.
 const ADDED_BUTTON_BASE: u8 = 128;
@@ -1409,6 +1432,7 @@ impl Title {
             #[cfg(test)]
             added_buttons_override: None,
             removed_children: std::collections::HashSet::new(),
+            front_image: Default::default(),
         }
     }
     /// Gate idle 3D cursor parallax on the off-by-default `titleBannerParallax` Extra.
@@ -1932,9 +1956,10 @@ impl Title {
     /// The world list's top, bottom, rows' left edge and content height.
     fn world_list(&self, worlds: &[WorldEntry], (w, h): (f32, f32)) -> (f32, f32, f32, f32) {
         let (w, h) = (w.ceil(), h.ceil());
-        let content = self.visible_worlds(worlds).count() as f32 * ROW_HEIGHT + 4.0;
-        let left = (w / 2.0).floor() - ROW_WIDTH / 2.0;
-        (LIST_TOP, h - LIST_BOTTOM, left, content)
+        let shape = list_shape((w, h));
+        let content = self.visible_worlds(worlds).count() as f32 * shape.row + 4.0;
+        let left = (w / 2.0).floor() - (shape.width / 2.0).floor();
+        (shape.top, shape.bottom, left, content)
     }
     /// The visible row under the pointer and the pointer relative to its
     /// content (`AbstractSelectionList.getEntryAtPosition`).
@@ -1945,15 +1970,16 @@ impl Title {
         size: (f32, f32),
     ) -> Option<(usize, (f32, f32))> {
         let (top, bottom, left, _) = self.world_list(worlds, size);
-        if y < top || y >= bottom || x < left || x >= left + ROW_WIDTH {
+        let shape = list_shape((size.0.ceil(), size.1.ceil()));
+        if y < top || y >= bottom || x < left || x >= left + shape.width {
             return None;
         }
         let offset = self.scroll.get().amount.trunc();
-        let row = ((y - top - 2.0 + offset) / ROW_HEIGHT).floor();
+        let row = ((y - top - 2.0 + offset) / shape.row).floor();
         if row < 0.0 || row as usize >= self.visible_worlds(worlds).count() {
             return None;
         }
-        let content_y = top + 4.0 + row * ROW_HEIGHT - offset;
+        let content_y = top + 4.0 + row * shape.row + (shape.row - ROW_HEIGHT) / 2.0 - offset;
         Some((row as usize, (x - left - 2.0, y - content_y)))
     }
     /// The pointer moved with the button held (`mouseDragged`).
@@ -2083,7 +2109,7 @@ impl Title {
             return false;
         }
         let mut scroll = self.scroll.get();
-        scroll.wheel(delta, ROW_HEIGHT / 2.0, top, bottom, content);
+        scroll.wheel(delta, list_shape(size).row / 2.0, top, bottom, content);
         self.scroll.set(scroll);
         false
     }
@@ -3625,17 +3651,19 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 self.press_missing_mods((x, y), (w, h))
             }
             (Mode::Select { .. }, None) => {
-                self.search_focused =
-                    (21.0..41.0).contains(&y) && (x - (w / 2.0).floor()).abs() < 100.0;
+                let [sx, sy, sw, sh] = search_rect((w, h));
+                self.search_focused = (sy..sy + sh).contains(&y) && (sx..sx + sw).contains(&x);
                 let Mode::Select { worlds, .. } = &self.mode else {
                     unreachable!()
                 };
                 let (top, bottom, left, content) = self.world_list(worlds, (w, h));
-                if self
-                    .scroll
-                    .get_mut()
-                    .press((x, y), left + ROW_WIDTH + 8.0, top, bottom, content)
-                {
+                if self.scroll.get_mut().press(
+                    (x, y),
+                    left + list_shape((w, h)).width + 8.0,
+                    top,
+                    bottom,
+                    content,
+                ) {
                     return Action::None;
                 }
                 let Mode::Select { worlds, selected } = &self.mode else {
@@ -3925,7 +3953,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     fn focused_rect(&self, (w, h): (f32, f32)) -> Option<[f32; 4]> {
         let x = (w / 2.0).floor() - 100.0;
         match &self.mode {
-            Mode::Select { .. } if self.search_focused => Some([x, 21.0, 200.0, 20.0]),
+            Mode::Select { .. } if self.search_focused => Some(search_rect((w, h))),
             Mode::Edit { focused: true, .. } => Some([x, edit_top(h) + 39.0, 200.0, 20.0]),
             Mode::Create { focus, options, .. } => create_world::field_rect(w, h, options.tab)
                 .filter(|(id, _)| id == focus)

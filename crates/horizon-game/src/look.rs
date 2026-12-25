@@ -16,7 +16,12 @@ pub(crate) fn give_menus() {
     if std::env::var(STYLE_VAR).is_ok_and(|v| v.eq_ignore_ascii_case("vanilla")) {
         return;
     }
-    let (blocks, dark) = (theme::BLOCKS_DARK, theme::DARK);
+    let (mut blocks, dark) = (theme::BLOCKS_DARK, theme::DARK);
+    // A skin's widgets are on the settings pages too, in its colours.
+    let skin = horizon_client::ui::skin_accents();
+    if let Some([face, accent]) = skin {
+        (blocks.accent, blocks.face) = (accent, face);
+    }
     horizon_client::menu_style::install(MenuStyle {
         settings: SettingsColours {
             page: blocks.page,
@@ -27,7 +32,7 @@ pub(crate) fn give_menus() {
             accent: blocks.accent,
             face: blocks.face,
             // The face's hover, lighter than `face`: the settings screen's own shade.
-            face_hover: 0x6a50e6,
+            face_hover: skin.map_or(0x6a50e6, |[_, accent]| accent),
             success: blocks.success,
             warn: blocks.warn,
             danger: blocks.danger,
@@ -61,7 +66,11 @@ pub(crate) fn give_menus() {
             semibold: theme::fonts::GEIST_SEMIBOLD,
             mono: theme::fonts::GEIST_MONO,
         }),
-        surfaces: Surfaces::Flat,
+        surfaces: if skin.is_some() {
+            Surfaces::Vanilla
+        } else {
+            Surfaces::Flat
+        },
         motion: Motion {
             ms: theme::MOVE.ms,
             curve: theme::MOVE.curve,

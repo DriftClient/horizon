@@ -105,6 +105,39 @@ pub struct Chat {
     pub search: bool,
 }
 
+/// A pixel of a [`Drawn`] crosshair that inverts what is under it.
+pub const INVERT: u32 = 0x01ff_ffff;
+
+/// A crosshair drawn pixel by pixel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drawn {
+    /// Pixels to a side.
+    pub side: usize,
+    /// GUI pixels to one of its pixels.
+    pub unit: f32,
+    /// `side` times `side` colours (`0xAARRGGBB`) from the top left; clear ones draw nothing.
+    pub pixels: Vec<u32>,
+}
+
+static CROSSHAIRS: Mutex<Vec<Option<std::sync::Arc<Drawn>>>> = Mutex::new(Vec::new());
+
+/// The crosshair of the player whose turn it is, in place of any other; `None` to go back.
+/// One whose pixels don't fill its square is refused.
+pub fn set_crosshair(drawn: Option<Drawn>) {
+    let fits = |d: &Drawn| {
+        (1..=64).contains(&d.side)
+            && d.pixels.len() == d.side * d.side
+            && d.unit.is_finite()
+            && d.unit > 0.0
+    };
+    let seat = crate::seat();
+    let mut all = CROSSHAIRS.lock().unwrap_or_else(|e| e.into_inner());
+    if all.len() <= seat {
+        all.resize(seat + 1, None);
+    }
+    all[seat] = drawn.filter(fits).map(std::sync::Arc::new);
+}
+
 /// Each seat's look; a seat that never set one has vanilla's.
 static LOOKS: Mutex<Vec<Look>> = Mutex::new(Vec::new());
 
@@ -197,6 +230,12 @@ pub mod engine {
     pub fn get() -> Look {
         let looks = LOOKS.lock().unwrap_or_else(|e| e.into_inner());
         looks.get(crate::seat()).copied().unwrap_or_default()
+    }
+
+    /// The drawn crosshair of the player whose turn it is.
+    pub fn crosshair() -> Option<std::sync::Arc<Drawn>> {
+        let all = CROSSHAIRS.lock().unwrap_or_else(|e| e.into_inner());
+        all.get(crate::seat()).cloned().flatten()
     }
 
     /// Seat `seat` goes back to vanilla's look, as if nothing had set one: the engine calls it

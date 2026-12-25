@@ -1,6 +1,27 @@
 use super::*;
 
 impl Title {
+    /// Lets `front` draw what is its own on a screen the engine writes the words of.
+    fn draw_front(
+        &self,
+        front: &dyn horizon_hooks::title::Front,
+        screen: &'static str,
+        heading: &str,
+        rows: &[horizon_hooks::title::FrontRow],
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+    ) {
+        let scene = horizon_hooks::title::Scene {
+            screen,
+            heading,
+            buttons: &[],
+            rows,
+        };
+        let mut image = self.front_image.take();
+        draw_scene(front, &scene, batch, atlas, &mut image);
+        self.front_image.replace(image);
+    }
+
     fn delete_lines(&self, atlas: &HudAtlas, w: f32, world: &WorldEntry) -> Vec<String> {
         let message = translate(
             "selectWorld.deleteWarning",
@@ -359,7 +380,32 @@ impl Title {
                 // takes the fade as its widget alpha.
                 let fade = self.title_fade(self.fade_now());
                 let logo_tint = self.logo_tint(fade);
-                if self.title_banner_parallax.get()
+                let front = horizon_hooks::title::engine::front();
+                if let Some(front) = front {
+                    let buttons = self.buttons(w, h);
+                    let shown = preset_buttons::front_buttons(&buttons, |b| {
+                        self.focused_button == Some(b.id)
+                            || (cursor.0 >= b.x
+                                && cursor.0 < b.x + b.w
+                                && cursor.1 >= b.y
+                                && cursor.1 < b.y + 20.0)
+                    });
+                    let mut stage = FrontStage {
+                        batch,
+                        atlas,
+                        fade,
+                        icons: buttons.iter().map(|b| b.icon).collect(),
+                        image: self.front_image.take(),
+                    };
+                    let scene = horizon_hooks::title::Scene {
+                        screen: "title",
+                        heading: "",
+                        buttons: &shown,
+                        rows: &[],
+                    };
+                    front.draw(&scene, &mut stage);
+                    self.front_image.replace(stage.image);
+                } else if self.title_banner_parallax.get()
                     && crate::options_ui::HORIZON_EXTRAS.load(std::sync::atomic::Ordering::Relaxed)
                 {
                     self.draw_main_logo(atlas, batch, w, h, cursor, logo_tint);
@@ -367,7 +413,7 @@ impl Title {
                     draw_logo(atlas, batch, w, logo_tint);
                 }
                 main_fade = Some((batch.vertices.len(), fade));
-                if let Some(splash) = self.splash_text(hide_splash) {
+                if let Some(splash) = self.splash_text(hide_splash).filter(|_| front.is_none()) {
                     let tw = HudBatch::text_width(atlas, splash);
                     let start = batch.vertices.len();
                     batch.text(
@@ -439,14 +485,13 @@ impl Title {
             Mode::Select { worlds, selected } => {
                 crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
                 phases(crate::screen_draw::RenderPhase::Background, batch);
-                centered(
-                    atlas,
-                    batch,
-                    &lang::get_or("selectWorld.title", "Select World"),
-                    8.0,
-                    u32::MAX,
-                );
-                let rect = [(w / 2.0).floor() - 100.0, 21.0, 200.0, 20.0];
+                let front = horizon_hooks::title::engine::front();
+                let heading = lang::get_or("selectWorld.title", "Select World");
+                if front.is_none() {
+                    centered(atlas, batch, &heading, 8.0, u32::MAX);
+                }
+                let shape = list_shape((w, h));
+                let rect = search_rect((w, h));
                 let hovered = crate::ui::hovered(cursor, rect[0], rect[1], rect[2], rect[3]);
                 self.caret.borrow_mut().draw_hovered(
                     batch,
@@ -464,8 +509,8 @@ impl Title {
                         &Text::literal(lang::get_or("gui.selectWorld.search", "Search..."))
                             .italic()
                             .with_color(crate::text::GRAY),
-                        (w / 2.0).floor() - 96.0,
-                        27.0,
+                        rect[0] + 4.0,
+                        rect[1] + 6.0,
                         u32::MAX,
                         true,
                     );
@@ -477,7 +522,28 @@ impl Title {
                 let offset = scroll.amount.trunc();
                 // AbstractSelectionList: background, rows clipped to the
                 // list, separators, scrollbar.
-                crate::ui::list_background(batch, atlas, top, bottom, false);
+                if let Some(front) = front {
+                    let under = self.world_row_at(worlds, cursor, (w, h)).map(|(r, _)| r);
+                    let rows: Vec<_> = self
+                        .visible_worlds(worlds)
+                        .enumerate()
+                        .map(|(row, (i, _))| horizon_hooks::title::FrontRow {
+                            area: [
+                                left,
+                                top + 2.0 + row as f32 * shape.row - offset,
+                                shape.width,
+                                shape.row,
+                            ],
+                            selected: *selected == Some(i),
+                            hover: under == Some(row),
+                            entry: true,
+                        })
+                        .filter(|r| r.area[1] + r.area[3] > top && r.area[1] < bottom)
+                        .collect();
+                    self.draw_front(front, "worlds", &heading, &rows, batch, atlas);
+                } else {
+                    crate::ui::list_background(batch, atlas, top, bottom, false);
+                }
                 let first = batch.vertices.len();
                 // Entry content sits 2 pixels inside its row.
                 let x = left + 2.0;
@@ -503,13 +569,14 @@ impl Title {
                     .key(crate::widgets::key_of(&"select_world/worlds"))
                 });
                 for (row, (i, world)) in self.visible_worlds(worlds).enumerate() {
-                    let y = top + 4.0 + row as f32 * ROW_HEIGHT - offset;
+                    let y = top + 4.0 + row as f32 * shape.row + (shape.row - ROW_HEIGHT) / 2.0
+                        - offset;
                     if y + 32.0 <= top || y >= bottom {
                         continue;
                     }
                     let mid = y - 2.0 + ROW_HEIGHT / 2.0;
                     if mid > top && mid < bottom {
-                        let rect = [x - 2.0, y - 2.0, ROW_WIDTH, ROW_HEIGHT];
+                        let rect = [x - 2.0, y - 2.0, shape.width, ROW_HEIGHT];
                         // The control socket's widget tree names the row.
                         crate::widgets::record_as(
                             &world.name,
@@ -520,7 +587,7 @@ impl Title {
                         crate::widgets::target_as(rect, crate::widgets::Kind::Row);
                     }
                     // extractSelection: white once the list has focus.
-                    if *selected == Some(i) {
+                    if front.is_none() && *selected == Some(i) {
                         batch.fill(atlas, x - 2.0, y - 2.0, ROW_WIDTH, ROW_HEIGHT, u32::MAX);
                         batch.fill(
                             atlas,
@@ -596,11 +663,13 @@ impl Title {
                         }
                     }
                 }
-                crate::ui::separators(batch, atlas, top, bottom, false);
+                if front.is_none() {
+                    crate::ui::separators(batch, atlas, top, bottom, false);
+                }
                 crate::ui::scrollbar(
                     batch,
                     atlas,
-                    left + ROW_WIDTH + 8.0,
+                    left + shape.width + 8.0,
                     top,
                     bottom,
                     content,
@@ -965,6 +1034,13 @@ impl Title {
                 }
             }
             Mode::Multiplayer(screen) => {
+                let front = horizon_hooks::title::engine::front();
+                if let (Some(front), Some((heading, rows))) =
+                    (front, screen.front_rows((w, h), cursor))
+                {
+                    crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
+                    self.draw_front(front, "servers", &heading, &rows, batch, atlas);
+                }
                 row_tooltip = screen.draw(
                     atlas,
                     batch,
@@ -1011,6 +1087,9 @@ impl Title {
             crate::widgets::widget_cursor(inside, b.enabled);
             if inside && let Some(key) = self.button_tooltip(b.id) {
                 button_tooltip = Some((key, [b.x, b.y, b.w, 20.0]));
+            }
+            if main_fade.is_some() && horizon_hooks::title::engine::front().is_some() {
+                continue;
             }
             let is_focused = self.focused_button == Some(b.id);
             let hover = b.enabled && (inside || is_focused);
@@ -1097,6 +1176,70 @@ impl Title {
         }
         if let Some(toast) = &self.toast {
             toast.draw(atlas, batch, 0.0);
+        }
+    }
+}
+
+/// Draws a front's scene that has no icon buttons of its own.
+pub fn draw_scene(
+    front: &dyn horizon_hooks::title::Front,
+    scene: &horizon_hooks::title::Scene<'_>,
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    image: &mut Option<Arc<crate::hud::pictures::Picture>>,
+) {
+    let mut stage = FrontStage {
+        batch,
+        atlas,
+        fade: 1.0,
+        icons: Vec::new(),
+        image: image.take(),
+    };
+    front.draw(scene, &mut stage);
+    *image = stage.image;
+}
+
+/// What a title front draws with.
+struct FrontStage<'a> {
+    batch: &'a mut HudBatch,
+    atlas: &'a HudAtlas,
+    fade: f32,
+    icons: Vec<Option<(&'static str, f32)>>,
+    image: Option<Arc<crate::hud::pictures::Picture>>,
+}
+
+impl horizon_hooks::title::Stage for FrontStage<'_> {
+    fn size(&self) -> (f32, f32) {
+        (self.batch.width, self.batch.height)
+    }
+    fn scale(&self) -> f32 {
+        self.batch.scale
+    }
+    fn fade(&self) -> f32 {
+        self.fade
+    }
+    fn set_image(&mut self, width: u32, height: u32, pixels: &[u8]) {
+        if let Some(image) =
+            crate::hud::pictures::Picture::from_rgba(width, height, pixels.to_vec())
+        {
+            self.image = Some(image);
+        }
+    }
+    fn has_image(&self) -> bool {
+        self.image.is_some()
+    }
+    fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32) {
+        if let Some(image) = &self.image {
+            let [a, r, g, b] = argb.to_be_bytes();
+            self.batch.picture_quad(image, points, uv, rgba(r, g, b, a));
+        }
+    }
+    fn icon(&mut self, button: usize, x: f32, y: f32, size: f32) {
+        if let Some(Some((icon, _))) = self.icons.get(button) {
+            let tint = argb_white(self.fade);
+            let sprite = format!("gui/sprites/{icon}");
+            self.batch
+                .sprite_scaled(self.atlas, &sprite, x, y, size, size, tint);
         }
     }
 }

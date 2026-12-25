@@ -225,6 +225,16 @@ impl Game<'_> {
                 match key.as_str() {
                     "toggleSprint" => self.settings.toggle_sprint = on,
                     "toggleCrouch" => self.settings.toggle_crouch = on,
+                    // A key mapping by its own name; the controls check what it may be.
+                    name if name.starts_with("key.") => {
+                        let known = value == "key.keyboard.unknown"
+                            || horizon_client::keybinds::key_code(value).is_some();
+                        if known {
+                            self.settings.keys.set(name, value);
+                            self.settings.keys.sync_action_bindings();
+                            self.extras.published = None;
+                        }
+                    }
                     _ => {
                         text.push_str(key);
                         text.push(':');
@@ -253,6 +263,12 @@ impl Game<'_> {
             "toggleSprint:{}\ntoggleCrouch:{}\n",
             self.settings.toggle_sprint, self.settings.toggle_crouch
         ));
+        for (name, ..) in horizon_hooks::actions::engine::all()
+            .iter()
+            .flat_map(|m| m.iter())
+        {
+            text.push_str(&format!("{name}:{}\n", self.settings.keys.get(name)));
+        }
         engine::publish(text);
     }
     /// The field-of-view modifier target, divided by a smooth zoom.

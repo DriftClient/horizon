@@ -110,7 +110,7 @@ pub mod lang {
 /// How the game draws a few things a crate may change, per player (`horizon_hooks::look`):
 /// vanilla's until set.
 pub mod look {
-    pub use horizon_hooks::look::{Chat, Frame, Look, update};
+    pub use horizon_hooks::look::{Chat, Drawn, Frame, INVERT, Look, set_crosshair, update};
 }
 
 /// The game's extra options for an executable that shows them itself (`horizon_hooks::options`).
@@ -131,9 +131,22 @@ pub mod screens {
     pub use horizon_hooks::screens::{Canvas, Entry, Host, Key, OverlayScreen, Pointer, register};
 }
 
-/// Buttons a crate adds to the title screen (docs/layers.md, "Platform registries").
+/// Buttons a crate adds to the title screen (docs/layers.md, "Platform registries"), and a front
+/// that lays out and draws it.
 pub mod title {
-    pub use horizon_hooks::title::{Button, Opens, Title, register};
+    pub use horizon_hooks::title::{
+        Button, Front, FrontButton, FrontRow, List, Opens, Scene, Stage, Title, register, set_front,
+    };
+}
+
+/// Who draws the shared widgets (`horizon_hooks::widgets`).
+pub mod widgets {
+    pub use horizon_hooks::widgets::{Skin, Stage, register};
+}
+
+/// Resources an executable brings, under the player's packs (`horizon_hooks::resources`).
+pub mod resources {
+    pub use horizon_hooks::resources::{Files, register};
 }
 
 /// The multiplayer server list as vanilla stores it (`servers.dat`): read, write, add, remove,
