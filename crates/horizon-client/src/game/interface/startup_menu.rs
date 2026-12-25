@@ -1429,6 +1429,7 @@ impl Loading {
     }
 
     pub(super) fn draw_menu(&mut self, batch: &mut HudBatch) {
+        horizon_client::ui::menu_frame();
         horizon_client::hud::PLAIN_TEXT.store(
             horizon_hooks::widgets::engine::skin()
                 .map_or(0, |_| batch.scale.round().max(1.0) as u32),

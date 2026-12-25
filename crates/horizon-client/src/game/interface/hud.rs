@@ -63,6 +63,7 @@ impl Game<'_> {
             batch.reset_with_gui_size(gui.gui);
         } else {
             self.hud_layers_into(size, batch);
+            horizon_client::ui::menu_done(batch);
         }
         // Vanilla's confirmation replaces the dialog as the screen.
         if self.command_prompt.is_none() {
@@ -89,6 +90,7 @@ impl Game<'_> {
     pub(super) fn hud_layers(&mut self, size: [u32; 2]) -> HudBatch {
         let mut batch = HudBatch::new(size, self.settings.gui_scale_inputs());
         self.hud_layers_into(size, &mut batch);
+        horizon_client::ui::menu_done(&mut batch);
         batch
     }
     /// The `hud_status_layout` facts for this frame: the inputs of
@@ -139,6 +141,7 @@ impl Game<'_> {
             self.flush_skin_atlas();
         }
         batch.reset(size, self.settings.gui_scale_inputs());
+        horizon_client::ui::menu_frame();
         let skin = horizon_hooks::widgets::engine::skin().filter(|_| menu);
         horizon_client::hud::PLAIN_TEXT.store(
             skin.map_or(0, |_| batch.scale.round().max(1.0) as u32),

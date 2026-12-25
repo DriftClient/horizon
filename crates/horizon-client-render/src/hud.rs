@@ -98,6 +98,10 @@ impl TextureFlags {
     }
 }
 
+/// A vertex colour as `0xAARRGGBB`, or back.
+fn swapped(color: u32) -> u32 {
+    color & 0xff00_ff00 | (color & 0xff) << 16 | (color >> 16) & 0xff
+}
 /// A menu is open and a skin draws its widgets (`horizon_hooks::widgets`): text has the skin's
 /// font and no shadow. Inventories and other containers are not menus.
 /// It holds the window pixels to a GUI pixel then, and 0 otherwise.
@@ -3149,12 +3153,42 @@ impl HudBatch {
             self.rect_uv(x, y, w, h, r, color);
         }
     }
+    /// Text drawn since `start` at `at` in the skin's colours, on a menu it draws.
+    fn menu_ink(&mut self, start: usize, at: [f32; 2]) {
+        if PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0 || !crate::ui::menu_inked() {
+            return;
+        }
+        let Some(skin) = horizon_hooks::widgets::engine::skin() else {
+            return;
+        };
+        let mut last = None;
+        for vertex in &mut self.vertices[start..] {
+            let from = vertex.color;
+            let to = match last {
+                Some((known, to)) if known == from => to,
+                _ => swapped(skin.ink(swapped(from), at)),
+            };
+            last = Some((from, to));
+            vertex.color = to;
+        }
+    }
     /// `GuiGraphicsExtractor.fill`: a solid rectangle on `RenderPipelines.GUI`.
     pub fn fill(&mut self, atlas: &HudAtlas, x: f32, y: f32, w: f32, h: f32, color: u32) {
         self.fill_with(atlas, [x, y, w, h], color, GuiFill::Alpha);
     }
 
     fn fill_with(&mut self, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], color: u32, mode: GuiFill) {
+        let menu = PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) != 0
+            && matches!(mode, GuiFill::Alpha)
+            && crate::ui::menu_inked();
+        let color = if menu {
+            swapped(crate::ui::menu_fill(self, swapped(color), [x, y, w, h]))
+        } else {
+            color
+        };
+        if menu && color >> 24 == 0 {
+            return;
+        }
         let start = self.vertices.len();
         let r = atlas.white;
         if atlas.gui_shader.is_some() {
@@ -3288,7 +3322,13 @@ impl HudBatch {
                 atlas.text_shaders.has_gui(),
                 &mut scratch.0,
             );
+            if crate::ui::menu_title(self, || text.to_owned(), [x, y, cursor - x, 9.0]) {
+                scratch.0.clear();
+                return cursor - x;
+            }
+            let start = self.vertices.len();
             self.emit_prepared_glyphs(atlas, &scratch.0, y, shadow, false, None);
+            self.menu_ink(start, [x, y]);
             scratch.0.clear();
             return cursor - x;
         }
@@ -3311,7 +3351,14 @@ impl HudBatch {
         shadow: bool,
     ) -> f32 {
         let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
-        self.styled_text(
+        if crate::ui::menu_inked() {
+            let area = [x, y, atlas.font.width_text(text), 9.0];
+            if crate::ui::menu_title(self, || text.plain(), area) {
+                return area[2];
+            }
+        }
+        let start = self.vertices.len();
+        let width = self.styled_text(
             atlas,
             text,
             x,
@@ -3321,7 +3368,9 @@ impl HudBatch {
             false,
             None,
             atlas.text_shaders.has_gui(),
-        )
+        );
+        self.menu_ink(start, [x, y]);
+        width
     }
     /// [`Self::text_styled`] scaled by `scale` about `(x, y)`, as a pose scale
     /// about that point draws it: the glyphs and their shadow grow from the
@@ -3361,7 +3410,8 @@ impl HudBatch {
         scratch: &mut HudGlyphScratch,
     ) -> f32 {
         let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
-        self.styled_text_into(
+        let start = self.vertices.len();
+        let width = self.styled_text_into(
             atlas,
             text,
             x,
@@ -3372,7 +3422,9 @@ impl HudBatch {
             None,
             atlas.text_shaders.has_gui(),
             scratch,
-        )
+        );
+        self.menu_ink(start, [x, y]);
+        width
     }
     /// `text_styled` for text drawn in the world (`TextRenderable.render`
     /// with `flat` false): each quad's `depth` is its z in text units, the

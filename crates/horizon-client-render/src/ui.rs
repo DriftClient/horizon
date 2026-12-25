@@ -206,12 +206,173 @@ fn tile(batch: &mut HudBatch, r: Rect, size: [f32; 2], src: [f32; 4], dst: [f32;
         y += sh;
     }
 }
+/// The menu being drawn, for a skin that draws more of it than its widgets.
+#[derive(Default)]
+struct Menu {
+    /// Which screen, its title, and since when it is open.
+    id: String,
+    title: String,
+    /// The one drawn in the last frame.
+    last: (String, String),
+    since: Option<std::time::Instant>,
+    /// Where its own drawing begins, once the skin drew its background.
+    from: Option<usize>,
+    /// Where a tooltip begins, which is no part of it.
+    until: Option<usize>,
+    /// It has a list, so it is no dialog; and its title has been written.
+    list: bool,
+    titled: bool,
+    /// What it filled in the last frame.
+    bounds: Option<[f32; 4]>,
+}
+thread_local! {
+    static MENU: std::cell::RefCell<Menu> = std::cell::RefCell::default();
+}
+/// A menu's parts besides its widgets, by the end of their texture's name.
+const PARTS: [&str; 9] = [
+    "tab_header_background",
+    "menu_background",
+    "inworld_menu_background",
+    "menu_list_background",
+    "inworld_menu_list_background",
+    "header_separator",
+    "inworld_header_separator",
+    "footer_separator",
+    "inworld_footer_separator",
+];
+/// Lets the skin draw a part of a menu.
+pub(crate) fn skinned_part(batch: &mut HudBatch, sprite: &str, area: [f32; 4]) -> bool {
+    let name = sprite.strip_prefix("textures/").unwrap_or(sprite);
+    let name = name.strip_prefix("gui/").unwrap_or(name);
+    let name = name.strip_suffix(".png").unwrap_or(name);
+    if !PARTS.contains(&name) {
+        return false;
+    }
+    let drawn = with_skin(batch, |skin, stage| skin.draw(name, area, 1.0, stage));
+    if drawn && name.ends_with("list_background") {
+        MENU.with_borrow_mut(|menu| menu.list = true);
+    }
+    drawn
+}
+/// A new frame begins.
+pub fn menu_frame() {
+    MENU.with_borrow_mut(|menu| {
+        (menu.from, menu.until) = (None, None);
+        (menu.list, menu.titled) = (false, false);
+    });
+    if let Some(skin) = horizon_hooks::widgets::engine::skin() {
+        skin.frame();
+    }
+}
+/// The screen being drawn says which it is. A page inside another speaks last and counts.
+pub(crate) fn menu_named(id: &str, title: &str) {
+    MENU.with_borrow_mut(|menu| {
+        id.clone_into(&mut menu.id);
+        title.clone_into(&mut menu.title);
+    });
+}
+/// Somebody else draws this screen whole.
+pub fn menu_taken() {
+    MENU.with_borrow_mut(|menu| menu.from = None);
+}
+/// The skin drew this menu's background, so its text and fills are the skin's to colour.
+pub(crate) fn menu_inked() -> bool {
+    MENU.with_borrow(|menu| menu.from.is_some())
+}
+/// Lets the skin write the menu's title when `text` is it. Answers whether it did.
+pub(crate) fn menu_title(
+    batch: &mut HudBatch,
+    text: impl FnOnce() -> String,
+    area: [f32; 4],
+) -> bool {
+    let due = MENU.with_borrow(|m| m.from.is_some() && !m.titled && !m.title.is_empty());
+    if !due {
+        return false;
+    }
+    let text = text();
+    // A question's title is narrated together with its message.
+    let is = |m: &Menu| {
+        let rest = m.title.strip_prefix(text.as_str());
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', ',', '\n']))
+    };
+    if text.is_empty() || !MENU.with_borrow(is) {
+        return false;
+    }
+    MENU.with_borrow_mut(|menu| menu.titled = true);
+    with_skin(batch, |skin, stage| skin.title(&text, area, stage))
+}
+/// The colour the skin gives a plain rectangle of a menu, after drawing what it likes there.
+pub(crate) fn menu_fill(batch: &mut HudBatch, argb: u32, area: [f32; 4]) -> u32 {
+    let mut colour = argb;
+    with_skin(batch, |skin, stage| {
+        colour = skin.fill(argb, area, stage);
+        true
+    });
+    colour
+}
+/// The menu is drawn: lets the skin move it into place. More than one call is the same as one.
+pub fn menu_done(batch: &mut HudBatch) {
+    let Some((from, until, age)) = MENU.with_borrow_mut(|menu| {
+        let from = menu.from.take()?;
+        // A title that counts something up is still the same screen.
+        let counts = menu.title.contains(|c: char| c.is_ascii_digit());
+        if menu.last.0 != menu.id || (menu.last.1 != menu.title && !counts) {
+            menu.since = Some(std::time::Instant::now());
+            menu.last = (menu.id.clone(), menu.title.clone());
+        }
+        let until = menu.until.unwrap_or(batch.vertices.len());
+        let age = menu.since.map_or(f32::MAX, |at| at.elapsed().as_secs_f32());
+        Some((from, until, age))
+    }) else {
+        return;
+    };
+    let Some(skin) = horizon_hooks::widgets::engine::skin() else {
+        return;
+    };
+    let until = until.min(batch.vertices.len()).max(from);
+    let seen = batch.vertices[from..until].iter();
+    let seen = seen.filter(|v| v.color >> 24 != 0).map(|v| v.pos);
+    let bounds = seen.fold(None, |all: Option<[f32; 4]>, [x, y]| {
+        Some(all.map_or([x, y, x, y], |[l, t, r, b]| {
+            [l.min(x), t.min(y), r.max(x), b.max(y)]
+        }))
+    });
+    MENU.with_borrow_mut(|menu| {
+        menu.bounds = bounds
+            .filter(|_| !menu.list)
+            .map(|[l, t, r, b]| [l, t, r - l, b - t]);
+    });
+    let [down, strength] = skin.enter(age);
+    if down == 0.0 && strength >= 1.0 {
+        return;
+    }
+    for vertex in &mut batch.vertices[from..until] {
+        vertex.pos[1] += down;
+        let alpha = (f32::from((vertex.color >> 24) as u8) * strength).round() as u32;
+        vertex.color = vertex.color & 0x00ff_ffff | alpha << 24;
+    }
+}
 /// The registered skin's colours (`horizon_hooks::widgets::Skin::accents`).
 pub fn skin_accents() -> Option<[u32; 2]> {
     horizon_hooks::widgets::engine::skin()?.accents()
 }
 /// Lets the registered skin (`horizon_hooks::widgets`) draw a shared widget's sprite.
 fn skinned(batch: &mut HudBatch, sprite: &str, area: [f32; 4], color: u32) -> bool {
+    let Some(name) = sprite
+        .strip_prefix("gui/sprites/")
+        .unwrap_or(sprite)
+        .strip_prefix("widget/")
+    else {
+        return false;
+    };
+    let alpha = (color >> 24) as f32 / 255.0;
+    with_skin(batch, |skin, stage| skin.draw(name, area, alpha, stage))
+}
+/// Lets the registered skin draw, when a menu is being drawn; false without one.
+fn with_skin(
+    batch: &mut HudBatch,
+    draw: impl FnOnce(&dyn horizon_hooks::widgets::Skin, &mut dyn horizon_hooks::widgets::Stage) -> bool,
+) -> bool {
     use crate::hud::pictures::Picture;
     use std::sync::Arc;
     thread_local! {
@@ -242,13 +403,6 @@ fn skinned(batch: &mut HudBatch, sprite: &str, area: [f32; 4], color: u32) -> bo
             }
         }
     }
-    let Some(name) = sprite
-        .strip_prefix("gui/sprites/")
-        .unwrap_or(sprite)
-        .strip_prefix("widget/")
-    else {
-        return false;
-    };
     if crate::hud::PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0 {
         return false;
     }
@@ -259,7 +413,7 @@ fn skinned(batch: &mut HudBatch, sprite: &str, area: [f32; 4], color: u32) -> bo
         batch,
         image: IMAGE.take(),
     };
-    let drawn = skin.draw(name, area, (color >> 24) as f32 / 255.0, &mut stage);
+    let drawn = draw(skin, &mut stage);
     IMAGE.set(stage.image);
     drawn
 }
@@ -459,6 +613,9 @@ pub fn tiled_sized(
     size: [f32; 2],
     color: u32,
 ) {
+    if skinned_part(batch, sprite, [x, y, w, h]) {
+        return;
+    }
     let Some(r) = atlas.sprites.get(sprite).copied() else {
         return;
     };
@@ -1091,6 +1248,29 @@ pub fn menu_background(
     } else {
         "gui/menu_background"
     };
+    // Below a strip of tabs it is still the whole menu's; elsewhere only a part's.
+    let whole = x <= 0.0 && w >= batch.width && y + h >= batch.height;
+    let area = if whole {
+        [0.0, 0.0, batch.width, batch.height]
+    } else {
+        [x, y, w, h]
+    };
+    if skinned_part(batch, sprite, area) {
+        if whole {
+            let (bounds, age) = MENU.with_borrow_mut(|menu| {
+                let age = menu.since.map_or(f32::MAX, |at| at.elapsed().as_secs_f32());
+                (menu.bounds, age)
+            });
+            if let Some(area) = bounds {
+                with_skin(batch, |skin, stage| {
+                    skin.draw("panel", area, skin.enter(age)[1], stage)
+                });
+            }
+            let from = batch.vertices.len();
+            MENU.with_borrow_mut(|menu| menu.from = Some(from));
+        }
+        return;
+    }
     if atlas.sprites.contains_key(sprite) {
         // Screen.extractMenuBackgroundTexture: u and v 0.
         batch.pack_blit(
@@ -1125,6 +1305,9 @@ pub fn separators(
     let w = batch.width;
     // AbstractSelectionList.extractListSeparators: u and v 0, a 32 x 2 texture.
     for (sprite, y) in [(header, header_bottom - 2.0), (footer, footer_top)] {
+        if skinned_part(batch, sprite, [0.0, y, w, 2.0]) {
+            continue;
+        }
         batch.pack_blit(
             atlas,
             sprite,
@@ -1150,6 +1333,9 @@ pub fn list_background(
         "gui/menu_list_background"
     };
     let (w, h) = (batch.width, bottom - top);
+    if skinned_part(batch, sprite, [0.0, top, w, h]) {
+        return;
+    }
     // AbstractSelectionList.extractListBackground: u the list's right edge, v its bottom plus the
     // scroll amount, which these lists don't pass (their native tiles start at 0 too).
     batch.pack_blit(
@@ -1512,7 +1698,15 @@ fn tooltip_box(
     h: f32,
 ) {
     crate::widgets::frame_tooltip(lines);
-    tooltip_panel(batch, atlas, [x, y, w, h]);
+    let from = batch.vertices.len();
+    MENU.with_borrow_mut(|menu| menu.until = menu.until.or(Some(from)));
+    let own = menu_inked()
+        && with_skin(batch, |skin, stage| {
+            skin.draw("tooltip", [x, y, w, h], 1.0, stage)
+        });
+    if !own {
+        tooltip_panel(batch, atlas, [x, y, w, h]);
+    }
     let mut ly = y;
     for (i, line) in lines.iter().enumerate() {
         batch.text_styled(atlas, line, x, ly, u32::MAX, true);

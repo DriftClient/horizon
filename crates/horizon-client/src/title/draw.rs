@@ -839,7 +839,7 @@ impl Title {
                     (false, true) => "gui/sprites/widget/checkbox_highlighted",
                     (false, false) => "gui/sprites/widget/checkbox",
                 };
-                batch.sprite_scaled(atlas, sprite, x, y, BOX, BOX, u32::MAX);
+                crate::ui::blit_sprite(batch, atlas, sprite, x, y, BOX, BOX, u32::MAX);
                 batch.text(
                     atlas,
                     &label,
@@ -1047,7 +1047,7 @@ impl Title {
                     (false, true) => "gui/sprites/widget/checkbox_highlighted",
                     (false, false) => "gui/sprites/widget/checkbox",
                 };
-                batch.sprite_scaled(atlas, sprite, x, y, BOX, BOX, u32::MAX);
+                crate::ui::blit_sprite(batch, atlas, sprite, x, y, BOX, BOX, u32::MAX);
                 batch.text(
                     atlas,
                     &label,
@@ -1246,6 +1246,7 @@ pub fn draw_scene(
     image: &mut Option<Arc<crate::hud::pictures::Picture>>,
     pictures: &[String],
 ) {
+    crate::ui::menu_taken();
     let mut stage = FrontStage {
         batch,
         atlas,

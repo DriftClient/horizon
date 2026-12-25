@@ -1103,6 +1103,10 @@ pub fn paint(batch: &mut HudBatch, atlas: &HudAtlas, draws: &[Draw]) -> Option<u
                 let texture = texture
                     .trim_start_matches("textures/")
                     .trim_end_matches(".png");
+                let area = [*x as f32, *y as f32, *w as f32, *h as f32];
+                if crate::ui::skinned_part(batch, texture, area) {
+                    continue;
+                }
                 let key = if atlas.sprites.contains_key(texture) {
                     texture
                 } else {

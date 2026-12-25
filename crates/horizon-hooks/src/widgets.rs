@@ -20,13 +20,37 @@ pub trait Stage {
 pub trait Skin: Sync {
     /// Draw the widget whose sprite is `name` (`button`, `button_highlighted`,
     /// `slider_handle`...) over `area` (x, y, width, height) at `alpha`, or answer false to
-    /// leave it to the engine.
+    /// leave it to the engine. Besides the sprites these parts of a menu are asked for:
+    /// `menu_background` and `inworld_menu_background` (behind everything), `panel` (around what
+    /// a dialog holds, once that is known), `menu_list_background`, `header_separator`,
+    /// `footer_separator` with their `inworld_` twins, `tab_header_background` and `tooltip`.
     fn draw(&self, name: &str, area: [f32; 4], alpha: f32, stage: &mut dyn Stage) -> bool;
     /// The font menus are written in where a text asks for none (`namespace:name`), at
     /// `scale` window pixels to a GUI pixel. A TrueType font whose `oversample` is `scale` is
     /// drawn pixel for pixel.
     fn font(&self, _scale: u32) -> Option<&'static str> {
         None
+    }
+    /// A new frame begins.
+    fn frame(&self) {}
+    /// Write a menu's title in the engine's place, whose own would fill `area`, or answer false.
+    fn title(&self, _text: &str, _area: [f32; 4], _stage: &mut dyn Stage) -> bool {
+        false
+    }
+    /// The colour, `0xAARRGGBB`, for text at `at` that the engine would write in `argb`, on a
+    /// menu whose background the skin has drawn.
+    fn ink(&self, argb: u32, _at: [f32; 2]) -> u32 {
+        argb
+    }
+    /// The same for a plain rectangle; a clear colour draws none. The skin may draw something
+    /// of its own there.
+    fn fill(&self, argb: u32, _area: [f32; 4], _stage: &mut dyn Stage) -> u32 {
+        argb
+    }
+    /// How a menu that opened `age` seconds ago stands: how far below its place and how strong,
+    /// from 0 to 1. Its background is not moved.
+    fn enter(&self, _age: f32) -> [f32; 2] {
+        [0.0, 1.0]
     }
     /// A pressed control's colour and the accent, `0xRRGGBB`, for what the engine draws itself.
     fn accents(&self) -> Option<[u32; 2]> {

@@ -290,11 +290,10 @@ impl adv::World for View<'_, '_> {
     fn entity_view(&self, who: Who) -> Option<EntityView> {
         use super::commands::Target;
         match who {
-            Who::Player => self
-                .0
-                .player
-                .as_ref()
-                .map(|_| self.0.entity_view_asking(Target::Player, adv::FactsAsked::ALL)),
+            Who::Player => self.0.player.as_ref().map(|_| {
+                self.0
+                    .entity_view_asking(Target::Player, adv::FactsAsked::ALL)
+            }),
             Who::Mob(id) => self
                 .0
                 .mobs
@@ -3108,6 +3107,8 @@ impl Game<'_> {
     /// `RecipeToast`s: up to five stack in 32-pixel slots, the rest queue. `hidden` (F1)
     /// keeps them timing out without drawing them.
     pub(super) fn draw_toasts(&mut self, batch: &mut HudBatch, hidden: bool) {
+        // Toasts lie over whatever screen is open.
+        horizon_client::ui::menu_done(batch);
         let multiplier = f64::from(self.settings.notification_display_time);
         let mut sound_played = false;
         let mut i = 0;
