@@ -27,11 +27,12 @@ pub enum Opens {
     Mods,
 }
 
-/// A button of the title screen as a [`Front`] gets it. Its height is always 20 GUI pixels.
+/// A button of a screen a [`Front`] draws, in GUI pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrontButton {
     /// `singleplayer`, `multiplayer`, `minecraft-realms`, `friends`, `language`,
-    /// `accessibility-settings`, `options`, `quit-game`; empty for one a crate added.
+    /// `accessibility-settings`, `options`, `quit-game` on the title screen; empty for one a
+    /// crate added. In the lists buttons come in a fixed order and may have no id.
     pub id: &'static str,
     pub label: String,
     /// It shows a picture instead of its label.
@@ -42,10 +43,10 @@ pub struct FrontButton {
     pub x: f32,
     pub y: f32,
     pub w: f32,
+    pub h: f32,
 }
 
-/// Where a front puts a screen's list. Rows are `row` high; the engine writes each one's text
-/// and 32 pixel picture into its middle.
+/// Where a front puts a screen's list. Rows are `row` high.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct List {
     pub top: f32,
@@ -54,14 +55,23 @@ pub struct List {
     pub row: f32,
 }
 
-/// A row of the list that is on screen, as x, y, width and height.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A row of the list that is on screen.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FrontRow {
+    /// Its place as x, y, width and height.
     pub area: [f32; 4],
     pub selected: bool,
     pub hover: bool,
     /// Something to choose, rather than a heading between the rows.
     pub entry: bool,
+    pub name: String,
+    pub about: String,
+    /// Short text for its far end: a date, or how many play.
+    pub status: String,
+    /// Something is wrong with it, and `about` says what.
+    pub trouble: bool,
+    /// A server's connection: 1 to 5 bars, 0 for none, -1 while asking. `None` for a world.
+    pub bars: Option<i8>,
 }
 
 /// One frame of a screen.
@@ -70,9 +80,12 @@ pub struct Scene<'a> {
     pub screen: &'static str,
     /// Its heading in the player's language.
     pub heading: &'a str,
-    /// The title screen's buttons. The other screens draw their own over the front.
     pub buttons: &'a [FrontButton],
     pub rows: &'a [FrontRow],
+    /// The search field's text, and whether it is being typed in.
+    pub search: Option<(&'a str, bool)>,
+    /// How far the list is scrolled, and the height of all its rows.
+    pub scroll: [f32; 2],
 }
 
 /// What a [`Front`] draws with, in GUI pixels.
@@ -88,10 +101,12 @@ pub trait Stage {
     fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32);
     /// The picture of an icon button, by its place in the list, `size` GUI pixels wide.
     fn icon(&mut self, button: usize, x: f32, y: f32, size: f32);
+    /// A row's picture, by its place in the list, cut off at the list's `top` and `bottom`.
+    fn picture(&mut self, row: usize, x: f32, y: f32, size: f32, cut: [f32; 2], alpha: f32);
 }
 
-/// Lays out the title screen, the world list, the server list and the pause menu, and draws
-/// what is theirs alone. The engine keeps the background, the words in lists and what buttons do.
+/// Lays out and draws the title screen, the world list, the server list and the pause menu. The
+/// engine keeps what they do: clicks, keys, narration and tooltips.
 pub trait Front: Sync {
     /// Move and size a screen's buttons for a window of `size`; it must answer the same for the
     /// same size, since clicks ask again. The pause menu's `save-and-quit-to-title` may also be
@@ -99,8 +114,12 @@ pub trait Front: Sync {
     fn place(&self, screen: &str, buttons: &mut [FrontButton], size: (f32, f32));
     /// Where a screen's list goes, by the same rule.
     fn list(&self, screen: &str, size: (f32, f32)) -> List;
-    /// Where the world list's search field goes: x, y and width.
-    fn search(&self, size: (f32, f32)) -> [f32; 3];
+    /// Where the world list's search field goes: x, y, width and height.
+    fn search(&self, size: (f32, f32)) -> [f32; 4];
+    /// The colour of the few words the engine writes over the front, `0xAARRGGBB`.
+    fn ink(&self) -> u32 {
+        u32::MAX
+    }
     fn draw(&self, scene: &Scene<'_>, stage: &mut dyn Stage);
 }
 

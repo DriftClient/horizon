@@ -24,7 +24,8 @@ mod buffet;
 mod confirm_experiments;
 mod create_world;
 mod draw;
-pub use draw::draw_scene;
+pub(crate) use draw::FrontList;
+pub use draw::{draw_scene, hide_vertices_since};
 mod edit_world;
 mod experiments;
 mod flat;
@@ -64,11 +65,10 @@ fn list_shape(size: (f32, f32)) -> horizon_hooks::title::List {
 }
 /// The search field over it.
 fn search_rect((w, h): (f32, f32)) -> [f32; 4] {
-    let [x, y, w] = horizon_hooks::title::engine::front()
-        .map_or([(w / 2.0).floor() - 100.0, 21.0, 200.0], |front| {
+    horizon_hooks::title::engine::front()
+        .map_or([(w / 2.0).floor() - 100.0, 21.0, 200.0, 20.0], |front| {
             front.search((w, h))
-        });
-    [x, y, w, 20.0]
+        })
 }
 const LIST_BOTTOM: f32 = 60.0;
 const ROW_HEIGHT: f32 = 36.0;
@@ -685,6 +685,8 @@ pub(crate) struct Button {
     x: f32,
     y: f32,
     w: f32,
+    /// Vanilla's 20, unless a front asks for another.
+    h: f32,
     label: String,
     label_key: Option<&'static str>,
     enabled: bool,
@@ -1198,7 +1200,7 @@ impl Title {
                 mod_api::ScreenChild::new(
                     self.child_id(&b),
                     b.label_key.map_or(b.label, str::to_owned),
-                    [b.x, b.y, b.w, 20.0],
+                    [b.x, b.y, b.w, b.h],
                     b.enabled,
                 )
             })
@@ -2634,6 +2636,7 @@ impl Title {
         self.backup = Some(receive);
         self.set_mode(Mode::Backup { world });
     }
+    /// Draws a world's picture and says which sprite it is.
     fn icon(
         &self,
         atlas: &HudAtlas,
@@ -2642,7 +2645,7 @@ impl Title {
         slot: usize,
         x: f32,
         y: f32,
-    ) {
+    ) -> String {
         let path = self.saves.join(&world.folder).join("icon.png");
         let mut icons = self.icons.borrow_mut();
         let pixels = if let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) {
@@ -2674,8 +2677,10 @@ impl Title {
                 rgba: pixels.clone(),
             });
             batch.sprite_scaled(atlas, &sprite, x, y, 32.0, 32.0, u32::MAX);
+            sprite
         } else {
             batch.sprite_scaled(atlas, "misc/unknown_server", x, y, 32.0, 32.0, u32::MAX);
+            "misc/unknown_server".to_owned()
         }
     }
     /// The worlds, newest first, cached for two seconds (drawn every frame).
@@ -3067,7 +3072,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     /// buttons' own message and tooltip, in the order the screen adds them.
     fn button_narration(&self, b: &Button) -> crate::widgets::Narratable {
         use crate::widgets::Narratable;
-        let rect = [b.x, b.y, b.w, 20.0];
+        let rect = [b.x, b.y, b.w, b.h];
         match &self.mode {
             Mode::Main => {}
             Mode::Create {
@@ -3178,7 +3183,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         let hovered = self
             .buttons(size.0, size.1)
             .into_iter()
-            .find(|b| x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + 20.0);
+            .find(|b| x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h);
         let key = match hovered.map(|b| b.id) {
             Some(10) => "selectWorld.requiresFileFixingTooltip.play",
             Some(13) => "selectWorld.requiresFileFixingTooltip.edit",
@@ -3298,7 +3303,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         let hit = self
             .buttons(w, h)
             .into_iter()
-            .find(|b| b.enabled && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + 20.0)
+            .find(|b| b.enabled && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)
             .map(|b| b.id);
         // Buttons retain focus; clicking a multiplayer text field drops it.
         if hit.is_some() || matches!(&self.mode, Mode::Multiplayer(screen) if screen.has_fields()) {
@@ -3677,7 +3682,10 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                     });
                 if let Some((index, world, (rx, ry))) = chosen {
                     // WorldListEntry.mouseClicked: the icon joins at once.
-                    let on_icon = (0.0..32.0).contains(&rx) && (0.0..32.0).contains(&ry);
+                    // A front shows no arrow on it, so there the picture is part of the row.
+                    let on_icon = horizon_hooks::title::engine::front().is_none()
+                        && (0.0..32.0).contains(&rx)
+                        && (0.0..32.0).contains(&ry);
                     // WorldListEntry.canInteract: only a world that can be played joins.
                     if (on_icon || *selected == Some(index)) && world.can_play() {
                         return self.play(world);

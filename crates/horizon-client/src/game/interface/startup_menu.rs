@@ -1430,7 +1430,8 @@ impl Loading {
 
     pub(super) fn draw_menu(&mut self, batch: &mut HudBatch) {
         horizon_client::hud::PLAIN_TEXT.store(
-            horizon_hooks::widgets::engine::skin().is_some(),
+            horizon_hooks::widgets::engine::skin()
+                .map_or(0, |_| batch.scale.round().max(1.0) as u32),
             std::sync::atomic::Ordering::Relaxed,
         );
         let logs = horizon_client::logging::recent_lines();

@@ -752,6 +752,10 @@ fn ping_tooltip(
     scroll: f32,
     cursor: (f32, f32),
 ) -> Option<Text> {
+    // Their places are where vanilla draws them.
+    if horizon_hooks::title::engine::front().is_some() {
+        return None;
+    }
     let Row::Server(i) = row_at(servers.len(), 0, cursor, size, scroll)? else {
         return None;
     };
@@ -790,6 +794,10 @@ fn player_list_tooltip(
     cursor: (f32, f32),
     width: impl Fn(&Text) -> f32,
 ) -> Option<Vec<Text>> {
+    // Their places are where vanilla draws them.
+    if horizon_hooks::title::engine::front().is_some() {
+        return None;
+    }
     let Row::Server(i) = row_at(servers.len(), 0, cursor, size, scroll)? else {
         return None;
     };
@@ -1277,17 +1285,20 @@ impl Screen {
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
         crate::widgets::join_for_narration(&parts)
     }
-    /// The list's heading and rows for a front; `None` off the list.
-    pub(crate) fn front_rows(
+    /// The list for a front; `None` off the list.
+    pub(crate) fn front_list(
         &self,
         (w, h): (f32, f32),
         cursor: (f32, f32),
-    ) -> Option<(String, Vec<horizon_hooks::title::FrontRow>)> {
+        atlas: &HudAtlas,
+    ) -> Option<crate::title::FrontList> {
         let Self::List {
             servers,
             selected,
             lan,
             scroll,
+            pings,
+            icons,
             ..
         } = self
         else {
@@ -1297,31 +1308,94 @@ impl Screen {
         let games = lan.games();
         let (top, bottom, left) = list_area(w, h);
         let shape = list_shape(w, h);
+        let content = content_height(servers.len(), games.len());
         let mut scroll = *scroll;
-        scroll.clamp(top, bottom, content_height(servers.len(), games.len()));
+        scroll.clamp(top, bottom, content);
         let under = row_at(servers.len(), games.len(), cursor, (w, h), scroll.amount);
-        let shown = rows(servers.len(), games.len())
-            .enumerate()
-            .map(|(i, row)| {
-                let index = match row {
-                    Row::Server(k) => Some(k),
-                    Row::Lan(k) => Some(servers.len() + k),
-                    Row::LanHeader => None,
-                };
-                let y = top + 2.0 - scroll.amount.trunc() + i as f32 * shape.row;
-                horizon_hooks::title::FrontRow {
-                    area: [left, y, shape.width, shape.row],
-                    selected: index.is_some() && *selected == index,
-                    hover: under == Some(row),
-                    entry: index.is_some(),
+        let (pings, icons) = (pings.lock().unwrap(), icons.lock().unwrap());
+        let (mut shown, mut pictures) = (Vec::new(), Vec::new());
+        for (i, row) in rows(servers.len(), games.len()).enumerate() {
+            let y = top + 2.0 - scroll.amount.trunc() + i as f32 * shape.row;
+            if y + shape.row <= top || y >= bottom {
+                continue;
+            }
+            let index = match row {
+                Row::Server(k) => Some(k),
+                Row::Lan(k) => Some(servers.len() + k),
+                Row::LanHeader => None,
+            };
+            let mut line = horizon_hooks::title::FrontRow {
+                area: [left, y, shape.width, shape.row],
+                selected: index.is_some() && *selected == index,
+                hover: under == Some(row),
+                entry: index.is_some(),
+                ..Default::default()
+            };
+            let mut picture = "misc/unknown_server".to_owned();
+            match row {
+                Row::Server(k) => {
+                    let server = &servers[k];
+                    let own = format!("horizon/world-icon{}", i % crate::hud::WORLD_ICON_SLOTS);
+                    if icons.contains_key(&server.ip) && atlas.sprites.contains_key(&own) {
+                        picture = own;
+                    }
+                    line.name.clone_from(&server.name);
+                    let (about, status, bars, trouble) = match pings.get(&server.ip) {
+                        Some(Ping::Ok {
+                            motd, players, ms, ..
+                        }) => {
+                            let bars = match ms {
+                                0..150 => 5,
+                                150..300 => 4,
+                                300..600 => 3,
+                                600..1000 => 2,
+                                _ => 1,
+                            };
+                            (motd.clone(), Ping::player_count(*players), bars, false)
+                        }
+                        Some(Ping::Incompatible { motd, version, .. }) => {
+                            (motd.clone(), version.clone(), 0, true)
+                        }
+                        Some(Ping::Failed(_) | Ping::Unresolved) => (
+                            Text::translate("multiplayer.status.cannot_connect", &[]),
+                            Text::empty(),
+                            0,
+                            true,
+                        ),
+                        _ => (
+                            Text::translate("multiplayer.status.pinging", &[]),
+                            Text::empty(),
+                            -1,
+                            false,
+                        ),
+                    };
+                    line.about = about.resolve_legacy().plain();
+                    line.status = status.plain();
+                    (line.bars, line.trouble) = (Some(bars), trouble);
                 }
-            })
-            .filter(|row| row.area[1] + row.area[3] > top && row.area[1] < bottom)
-            .collect();
-        Some((
-            crate::lang::get_or("multiplayer.title", "Play Multiplayer"),
-            shown,
-        ))
+                Row::LanHeader => {
+                    line.name = crate::lang::get_or(
+                        "lanServer.scanning",
+                        "Scanning for games on your local network",
+                    );
+                }
+                Row::Lan(k) => {
+                    line.name.clone_from(&games[k].motd);
+                    line.about = crate::lang::get_or("lanServer.title", "LAN World");
+                }
+            }
+            shown.push(line);
+            pictures.push(picture);
+        }
+        Some(crate::title::FrontList {
+            screen: "servers",
+            heading: crate::lang::get_or("multiplayer.title", "Play Multiplayer"),
+            rows: shown,
+            pictures,
+            searchable: false,
+            scroll: [scroll.amount, content],
+            hidden: 0,
+        })
     }
     #[allow(clippy::too_many_arguments)]
     #[horizon_mod_api_macros::replaceable]
@@ -2001,7 +2075,10 @@ impl Screen {
                 // OnlineServerEntry.mouseClicked: the icon's right half joins,
                 // its left quarters move the server up or down (and keep it
                 // selected).
-                if let Some(Row::Server(k)) = row {
+                // A front shows no arrows, so there the picture is part of the row.
+                if let Some(Row::Server(k)) = row
+                    && horizon_hooks::title::engine::front().is_none()
+                {
                     let row_top = top + 2.0 - scroll.amount.trunc() + k as f32 * row_height();
                     let (rx, ry) = ((x - left - 2.0).floor(), (y - row_top - 2.0).floor());
                     if over_right_half(rx, ry) {

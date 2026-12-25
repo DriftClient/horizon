@@ -22,8 +22,10 @@ pub trait Skin: Sync {
     /// `slider_handle`...) over `area` (x, y, width, height) at `alpha`, or answer false to
     /// leave it to the engine.
     fn draw(&self, name: &str, area: [f32; 4], alpha: f32, stage: &mut dyn Stage) -> bool;
-    /// The font menus are written in where a text asks for none (`namespace:name`).
-    fn font(&self) -> Option<&'static str> {
+    /// The font menus are written in where a text asks for none (`namespace:name`), at
+    /// `scale` window pixels to a GUI pixel. A TrueType font whose `oversample` is `scale` is
+    /// drawn pixel for pixel.
+    fn font(&self, _scale: u32) -> Option<&'static str> {
         None
     }
     /// A pressed control's colour and the accent, `0xRRGGBB`, for what the engine draws itself.

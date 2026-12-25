@@ -249,7 +249,7 @@ fn skinned(batch: &mut HudBatch, sprite: &str, area: [f32; 4], color: u32) -> bo
     else {
         return false;
     };
-    if !crate::hud::PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) {
+    if crate::hud::PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0 {
         return false;
     }
     let Some(skin) = horizon_hooks::widgets::engine::skin() else {

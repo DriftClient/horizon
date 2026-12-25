@@ -100,7 +100,8 @@ impl TextureFlags {
 
 /// A menu is open and a skin draws its widgets (`horizon_hooks::widgets`): text has the skin's
 /// font and no shadow. Inventories and other containers are not menus.
-pub static PLAIN_TEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// It holds the window pixels to a GUI pixel then, and 0 otherwise.
+pub static PLAIN_TEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// `MissingTextureAtlasSprite.generateMissingImage` / `TextureContents.createMissing`:
 /// 16x16 RGBA8, magenta and black quarters.
@@ -3261,7 +3262,7 @@ impl HudBatch {
         color: u32,
         shadow: bool,
     ) -> f32 {
-        let shadow = shadow && !PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed);
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
         let mut scratch = HudGlyphScratch::new();
         self.text_with_scratch(atlas, text, x, y, color, shadow, &mut scratch)
     }
@@ -3276,7 +3277,7 @@ impl HudBatch {
         shadow: bool,
         scratch: &mut HudGlyphScratch,
     ) -> f32 {
-        let shadow = shadow && !PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed);
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
         if !crate::lang::bidirectional() && text.is_ascii() {
             scratch.0.clear();
             let cursor = prepare_glyphs_plain_ascii(
@@ -3309,7 +3310,7 @@ impl HudBatch {
         color: u32,
         shadow: bool,
     ) -> f32 {
-        let shadow = shadow && !PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed);
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
         self.styled_text(
             atlas,
             text,
@@ -3337,7 +3338,7 @@ impl HudBatch {
         shadow: bool,
         scale: f32,
     ) -> f32 {
-        let shadow = shadow && !PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed);
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
         if !scale.is_finite() || scale <= 0.0 {
             return 0.0;
         }
@@ -3359,7 +3360,7 @@ impl HudBatch {
         shadow: bool,
         scratch: &mut HudGlyphScratch,
     ) -> f32 {
-        let shadow = shadow && !PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed);
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
         self.styled_text_into(
             atlas,
             text,
@@ -3387,7 +3388,7 @@ impl HudBatch {
         color: u32,
         shadow: bool,
     ) -> f32 {
-        let shadow = shadow && !PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed);
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
         self.styled_text(
             atlas,
             text,

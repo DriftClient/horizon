@@ -16,6 +16,7 @@ pub(super) fn front_buttons(
             x: b.x,
             y: b.y,
             w: b.w,
+            h: b.h,
         })
         .collect()
 }
@@ -35,7 +36,7 @@ impl Title {
             let mut placed = front_buttons(&buttons, |_| false);
             front.place(screen, &mut placed, (w.ceil(), h.ceil()));
             for (button, at) in buttons.iter_mut().zip(placed) {
-                (button.x, button.y, button.w) = (at.x, at.y, at.w);
+                (button.x, button.y, button.w, button.h) = (at.x, at.y, at.w, at.h);
             }
         }
         if !self.removed_children.is_empty() {
@@ -51,6 +52,7 @@ impl Title {
         }
         let (w, h) = (w.ceil(), h.ceil());
         let b = |x: f32, y: f32, w: f32, label: &str, enabled: bool, id: u8| Button {
+            h: 20.0,
             x,
             y,
             w,

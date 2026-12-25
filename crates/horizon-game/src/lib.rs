@@ -57,6 +57,19 @@ pub fn main() {
     main_with_args(std::env::args_os().skip(1));
 }
 
+/// Play as a signed-in Microsoft account the executable already verified, for servers in online
+/// mode. Call it once, before [`main_with_args`], with the same name in `--name`. The token stays
+/// in memory. An empty name, a name over 16 characters or an empty token is refused.
+pub fn sign_in(name: &str, uuid: u128, access_token: &str) -> Result<(), &'static str> {
+    if name.is_empty() || name.chars().count() > 16 || access_token.is_empty() {
+        return Err("not a usable session");
+    }
+    let session = horizon_client::auth::AuthSession::new(name, uuid, access_token);
+    horizon_client::auth::set_current(session);
+    horizon_client::auth::prepare_chat_keys(true);
+    Ok(())
+}
+
 /// Run with game arguments supplied by the executable. Do not pass credentials here.
 pub fn main_with_args(args: impl IntoIterator<Item = std::ffi::OsString>) {
     give_menu_look();

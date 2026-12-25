@@ -2869,6 +2869,7 @@ fn a_button_label_wider_than_its_button_stays_inside_it() {
     ))
     .unwrap();
     let mut b = Button {
+        h: 20.0,
         x: 100.0,
         y: 40.0,
         w: 100.0,
@@ -3087,6 +3088,7 @@ mod text_and_icon {
     }
     fn button(label: &str, icon: Option<(&'static str, f32)>) -> Button {
         Button {
+            h: 20.0,
             x: 30.0,
             y: 40.0,
             w: 150.0,

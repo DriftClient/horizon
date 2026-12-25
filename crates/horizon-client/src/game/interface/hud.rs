@@ -134,15 +134,16 @@ impl Game<'_> {
             Screen::Playing | Screen::Chat | Screen::Inventory | Screen::Creative
         );
         let menu = self.title.is_some() || !game;
-        horizon_client::hud::PLAIN_TEXT.store(
-            menu && horizon_hooks::widgets::engine::skin().is_some(),
-            std::sync::atomic::Ordering::Relaxed,
-        );
         self.input_hud_begin();
         if self.title.is_some() {
             self.flush_skin_atlas();
         }
         batch.reset(size, self.settings.gui_scale_inputs());
+        let skin = horizon_hooks::widgets::engine::skin().filter(|_| menu);
+        horizon_client::hud::PLAIN_TEXT.store(
+            skin.map_or(0, |_| batch.scale.round().max(1.0) as u32),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         batch.glint_colour = self.pvp_glint_texel();
         batch.game_time = horizon_client::gfx::shader_game_time(
             self.world.game_time,

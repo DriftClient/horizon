@@ -42,10 +42,11 @@ struct PageFonts {
 pub const DEFAULT: &str = "minecraft:default";
 /// The font of text that asks for none: a menu's may be the skin's (`horizon_hooks::widgets`).
 fn face() -> &'static str {
-    let menu = crate::hud::PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed);
-    menu.then(horizon_hooks::widgets::engine::skin)
+    let scale = crate::hud::PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed);
+    (scale > 0)
+        .then(horizon_hooks::widgets::engine::skin)
         .flatten()
-        .and_then(|skin| skin.font())
+        .and_then(|skin| skin.font(scale))
         .unwrap_or(DEFAULT)
 }
 
@@ -1620,8 +1621,14 @@ impl Font {
     /// cache reset (glyphs move in the atlas) or other font options. Text laid
     /// out under one epoch can be kept until it changes.
     pub fn epoch(&self) -> u64 {
-        let menu = face() != DEFAULT;
-        self.generation.get() << 3
+        // The menus' font may differ with the scale.
+        let menu = match face() {
+            DEFAULT => 0,
+            _ => crate::hud::PLAIN_TEXT
+                .load(std::sync::atomic::Ordering::Relaxed)
+                .min(63),
+        };
+        self.generation.get() << 8
             | u64::from(menu) << 2
             | u64::from(self.uniform) << 1
             | u64::from(self.japanese)
