@@ -2394,6 +2394,10 @@ pub(super) struct DetachedMenu {
 }
 
 impl Remote {
+    /// The name the player list has for a player.
+    pub(in crate::game) fn tab_name(&self, uuid: &u128) -> Option<String> {
+        Some(self.tab_players.get(uuid)?.name.to_string())
+    }
     pub(in crate::game) fn state_id_for(&self, container: i32) -> i32 {
         if container == 0 {
             self.inventory_state_id

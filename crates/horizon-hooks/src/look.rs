@@ -12,8 +12,12 @@ use std::sync::Mutex;
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
-    /// 1.8.9's pictures of a fight: the sword block, the flat item pose and the hand swing.
+    /// 1.8.9's pose of a flat item in the hand.
     pub legacy_pose: bool,
+    /// 1.8.9's sword block: a sword is held up while use is held.
+    pub legacy_block: bool,
+    /// The hand doesn't dip after a hit, as in 1.8.9.
+    pub legacy_swing: bool,
     /// No attack indicator under the crosshair or beside the hotbar.
     pub hide_attack_indicator: bool,
     /// The `entity.player.attack.*` sounds a server sends are left out (1.9 added them with the
@@ -33,6 +37,12 @@ pub struct Look {
     pub clear_lava: bool,
     /// Water's fog as after 30 seconds under water, from the first moment.
     pub clear_water: bool,
+    /// How far one sees under water, in blocks; 0 leaves it to the game.
+    pub water_sight: f32,
+    /// The same in lava.
+    pub lava_sight: f32,
+    /// Dropped items lie on the ground instead of floating and turning.
+    pub items_lie: bool,
     pub chat: Chat,
     /// The status effect icons at the top right are left out (a crate shows the effects itself).
     pub hide_effect_icons: bool,
@@ -46,6 +56,8 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             legacy_pose: false,
+            legacy_block: false,
+            legacy_swing: false,
             hide_attack_indicator: false,
             mute_attack_sounds: false,
             hide_attack_particles: false,
@@ -55,6 +67,9 @@ impl Default for Look {
             fire_lower: 0.0,
             clear_lava: false,
             clear_water: false,
+            water_sight: 0.0,
+            lava_sight: 0.0,
+            items_lie: false,
             chat: Chat::default(),
             hide_effect_icons: false,
             time_of_day: None,
@@ -84,6 +99,8 @@ impl Look {
 pub struct Frame {
     /// The block outline's colour (`0xAARRGGBB`) and its stroke's scale; `None` for vanilla's.
     pub outline: Option<(u32, f32)>,
+    /// That outline's edges join in round corners and never add up where they cross.
+    pub outline_joined: bool,
     /// The hurt overlay's texel, 0 for vanilla's.
     pub hurt_texel: u32,
     /// The enchantment glint's texel (RGB bytes then 0xFF, `unpack4x8unorm`'s order), 0 for
@@ -183,6 +200,24 @@ pub fn update(change: impl FnOnce(&mut Look)) {
     }
     if next.frame.glint != before.frame.glint {
         cur.frame.glint = next.frame.glint;
+    }
+    if next.legacy_block != before.legacy_block {
+        cur.legacy_block = next.legacy_block;
+    }
+    if next.legacy_swing != before.legacy_swing {
+        cur.legacy_swing = next.legacy_swing;
+    }
+    if next.water_sight != before.water_sight {
+        cur.water_sight = next.water_sight;
+    }
+    if next.lava_sight != before.lava_sight {
+        cur.lava_sight = next.lava_sight;
+    }
+    if next.items_lie != before.items_lie {
+        cur.items_lie = next.items_lie;
+    }
+    if next.frame.outline_joined != before.frame.outline_joined {
+        cur.frame.outline_joined = next.frame.outline_joined;
     }
     if next.shield_size != before.shield_size {
         cur.shield_size = next.shield_size;

@@ -142,6 +142,7 @@ impl Game<'_> {
         }
         batch.reset(size, self.settings.gui_scale_inputs());
         horizon_client::ui::menu_frame();
+        horizon_hooks::letters::engine::set_scale(batch.scale.round().max(1.0) as u32);
         let skin = horizon_hooks::widgets::engine::skin().filter(|_| menu);
         horizon_client::hud::PLAIN_TEXT.store(
             skin.map_or(0, |_| batch.scale.round().max(1.0) as u32),

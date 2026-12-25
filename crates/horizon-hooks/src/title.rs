@@ -60,6 +60,8 @@ pub struct List {
 pub struct FrontRow {
     /// Its place as x, y, width and height.
     pub area: [f32; 4],
+    /// `about` is what a server says of itself, for [`Stage::motd`].
+    pub motd: bool,
     pub selected: bool,
     pub hover: bool,
     /// Something to choose, rather than a heading between the rows.
@@ -101,8 +103,12 @@ pub trait Stage {
     fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32);
     /// The picture of an icon button, by its place in the list, `size` GUI pixels wide.
     fn icon(&mut self, button: usize, x: f32, y: f32, size: f32);
-    /// A row's picture, by its place in the list, cut off at the list's `top` and `bottom`.
-    fn picture(&mut self, row: usize, x: f32, y: f32, size: f32, cut: [f32; 2], alpha: f32);
+    /// A row's picture, by its place in the list, cut off at the list's `top` and `bottom`, its
+    /// corners `round` GUI pixels.
+    fn picture(&mut self, row: usize, at: [f32; 3], round: f32, cut: [f32; 2], alpha: f32);
+    /// What a server says of itself, by its row, in the game's own font and colours: two lines at
+    /// most, from `x` and `y`, `width` GUI pixels wide and `size` times as large as in the game.
+    fn motd(&mut self, row: usize, at: [f32; 3], size: f32, cut: [f32; 2], alpha: f32);
 }
 
 /// Lays out and draws the title screen, the world list, the server list and the pause menu. The

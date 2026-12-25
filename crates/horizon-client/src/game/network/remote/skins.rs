@@ -240,7 +240,9 @@ impl Game<'_> {
             .layer(model_key)
             .cloned()
             .unwrap_or_else(|| kind.model.clone());
-        let image = self.skin_downloads.borrow().image(skin)?.to_vec();
+        // The game's own skins never went through the downloader: they are in the packs.
+        let held = self.skin_downloads.borrow().image(skin).map(<[u8]>::to_vec);
+        let image = held.or_else(|| self.skin_downloads.borrow().packed(skin))?;
         let model = std::sync::Arc::new(skin_layers::extrude(
             &base,
             &image,

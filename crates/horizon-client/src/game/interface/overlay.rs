@@ -284,6 +284,17 @@ impl Canvas for OverlayCanvas<'_, '_> {
         }
     }
 
+    fn item(&mut self, id: &str, x: f32, y: f32, size: f32) {
+        if self.game.items().get(id).is_none() {
+            return;
+        }
+        let start = self.batch.vertices.len();
+        let stack = horizon_client::items::ItemStack::new(id, 1);
+        self.game.draw_item_model(self.batch, &stack, x, y);
+        self.batch
+            .scale_since(start, x, y, size / 16.0, size / 16.0);
+    }
+
     fn background(&mut self) {
         self.game.draw_screen_phase(
             self.batch,

@@ -2019,6 +2019,9 @@ pub struct Renderer {
     depth_reset: wgpu::RenderPipeline,
     lines: wgpu::RenderPipeline,
     lines_secondary: wgpu::RenderPipeline,
+    /// The outline's depth alone, before its colour: of edges that cross only the nearest is
+    /// drawn, so a translucent outline is even.
+    lines_depth: wgpu::RenderPipeline,
     /// A resource pack's `core/rendertype_lines`, which draws the block outline in their place.
     core_lines: Option<core_lines::CoreLines>,
     core_text: Option<core_text::CoreText>,
@@ -3887,6 +3890,25 @@ impl Renderer {
             true,
             Some(alpha_blend),
         );
+        let unseen = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let lines_depth = pipeline(
+            "Block outline depth",
+            "vs_line",
+            "fs_line",
+            &debug_line_buffers,
+            wgpu::PrimitiveTopology::TriangleStrip,
+            None,
+            true,
+            true,
+            Some(wgpu::BlendState {
+                color: unseen,
+                alpha: unseen,
+            }),
+        );
         // RenderPipelines.LINES: DepthStencilState.DEFAULT, so an opaque hitbox or
         // chunk border keeps the water and clouds drawn after it behind it.
         let debug_lines_opaque = pipeline(
@@ -5612,6 +5634,7 @@ impl Renderer {
             depth_reset,
             lines,
             lines_secondary,
+            lines_depth,
             core_lines: None,
             core_text: None,
             core_models: None,
@@ -6062,7 +6085,13 @@ impl Renderer {
     /// LevelRenderer.submitBlockOutline: the buffer holds `edges` per stroke, the black
     /// secondary stroke first when high contrast is on.
     #[horizon_mod_api_macros::replaceable]
-    fn draw_outline(&self, pass: &mut wgpu::RenderPass<'_>, edges: u32, high_contrast: bool) {
+    fn draw_outline(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        edges: u32,
+        high_contrast: bool,
+        joined: bool,
+    ) {
         pass.set_vertex_buffer(0, self.outline.slice(..));
         // Both strokes are LINES: a pack's rendertype_lines draws them.
         if let Some(lines) = &self.core_lines {
@@ -6077,6 +6106,12 @@ impl Renderer {
         if high_contrast {
             pass.set_pipeline(&self.lines_secondary);
             pass.draw(0..4, 0..edges);
+        } else if joined {
+            pass.set_pipeline(&self.lines_depth);
+            pass.draw(0..4, 0..edges);
+            pass.set_pipeline(&self.lines_secondary);
+            pass.draw(0..4, 0..edges);
+            return;
         }
         pass.set_pipeline(&self.lines);
         let first = if high_contrast { edges } else { 0 };
@@ -11748,7 +11783,13 @@ impl Renderer {
             )
         };
         self.write_core_text(&pack, frame.hud, views.primary(), pose, jitter, fog_color);
-        let outline_edges = frame.outline.len().min(MAX_OUTLINE_EDGES as usize);
+        // A custom outline without edges (`Look::outline`'s clear colour) shows only its fill.
+        let edgeless = frame.look.outline.is_some_and(|(argb, _)| argb >> 24 == 0);
+        let outline_edges = if edgeless {
+            0
+        } else {
+            frame.outline.len().min(MAX_OUTLINE_EDGES as usize)
+        };
         if outline_edges > 0 {
             // The same per-line colour and pixel width layout as the gizmo lines. A high
             // contrast outline is two strokes: the black one first, the bright one after it.
@@ -11776,7 +11817,10 @@ impl Renderer {
                 stroke(0xff00_0000, 7.0 * scale, lines);
                 stroke(custom.unwrap_or(0xff57_ffe1), width * scale, lines);
             } else {
-                stroke(custom.unwrap_or(0x6600_0000), width * scale, lines);
+                // A width below zero asks the shader for round, joined ends.
+                let joined = frame.look.outline.is_some() && frame.look.outline_joined;
+                let width = width * scale * if joined { -1.0 } else { 1.0 };
+                stroke(custom.unwrap_or(0x6600_0000), width, lines);
             }
             self.uploads
                 .buffer(&mut encoder, &self.outline, 0, bytemuck::cast_slice(lines));
@@ -14681,7 +14725,12 @@ impl Renderer {
             }
             if outline_edges > 0 && !frame.outline_after_terrain && !pack_draws_outline {
                 pass.stage(self.own_timing.as_mut(), "block outline");
-                self.draw_outline(&mut pass, outline_edges as u32, frame.outline_high_contrast);
+                self.draw_outline(
+                    &mut pass,
+                    outline_edges as u32,
+                    frame.outline_high_contrast,
+                    frame.look.outline.is_some() && frame.look.outline_joined,
+                );
             }
             // DrawableGizmoPrimitives' opaque group writes depth, the translucent one does not.
             if debug_opaque > 0 {
@@ -15114,7 +15163,12 @@ impl Renderer {
             // outlines follow terrain, so its blending cannot wash them out.
             if outline_edges > 0 && frame.outline_after_terrain && !pack_draws_outline {
                 pass.stage(self.own_timing.as_mut(), "block outline");
-                self.draw_outline(&mut pass, outline_edges as u32, frame.outline_high_contrast);
+                self.draw_outline(
+                    &mut pass,
+                    outline_edges as u32,
+                    frame.outline_high_contrast,
+                    frame.look.outline.is_some() && frame.look.outline_joined,
+                );
             }
             // Cracks multiply the existing light; scalar OIT coverage cannot carry that factor.
             if translucent_crumbling_quads > 0 && (!oit_on || hdr_gain) {

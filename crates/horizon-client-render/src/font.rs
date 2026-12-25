@@ -40,8 +40,16 @@ struct PageFonts {
 
 /// `FontDescription.DEFAULT`.
 pub const DEFAULT: &str = "minecraft:default";
+/// The letters an executable makes (`horizon_hooks::letters`).
+const MADE: &str = "horizon:made";
 /// The font of text that asks for none: a menu's may be the skin's (`horizon_hooks::widgets`).
 fn face() -> &'static str {
+    if horizon_hooks::letters::engine::paused() {
+        return DEFAULT;
+    }
+    if horizon_hooks::letters::engine::maker().is_some() {
+        return MADE;
+    }
     let scale = crate::hud::PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed);
     (scale > 0)
         .then(horizon_hooks::widgets::engine::skin)
@@ -467,6 +475,8 @@ pub struct Font {
     metrics_only: bool,
     cache: RefCell<Cache>,
     pages: RefCell<Option<Box<PageFonts>>>,
+    /// Letters an executable made, by their scale.
+    made: RefCell<HashMap<(char, u32), Option<Glyph>>>,
     /// Set anew for each font and each `reset_cache` (see `epoch`).
     generation: std::cell::Cell<u64>,
     /// "Force Unicode Font": the `uniform` filter option.
@@ -1506,6 +1516,7 @@ impl Font {
                 // `Font.random`: `RandomSource.create()`.
                 random: crate::random_source::create(),
             }),
+            made: RefCell::default(),
             pages: RefCell::new(None),
             generation: std::cell::Cell::new(next_generation()),
             uniform: false,
@@ -1592,6 +1603,7 @@ impl Font {
     }
 
     fn reset_native_cache(&self) {
+        self.made.borrow_mut().clear();
         let mut cache = self.cache.borrow_mut();
         for (_, set) in &mut cache.sets {
             set.glyphs.clear();
@@ -1624,9 +1636,10 @@ impl Font {
         // The menus' font may differ with the scale.
         let menu = match face() {
             DEFAULT => 0,
+            MADE => 32 + horizon_hooks::letters::engine::maker().map_or(0, |(_, scale)| scale),
             _ => crate::hud::PLAIN_TEXT
                 .load(std::sync::atomic::Ordering::Relaxed)
-                .min(63),
+                .min(31),
         };
         self.generation.get() << 8
             | u64::from(menu) << 2
@@ -1744,8 +1757,52 @@ impl Font {
         }
         self.glyph_of(id, c)
     }
+    /// The glyph an executable makes, kept by its scale. None for one it leaves to the game.
+    fn made(&self, c: char) -> Option<Glyph> {
+        let (maker, scale) = horizon_hooks::letters::engine::maker()?;
+        if let Some(known) = self.made.borrow().get(&(c, scale)) {
+            return *known;
+        }
+        let glyph = match maker.letter(c, scale) {
+            None => None,
+            Some(letter) => {
+                let k = scale.max(1) as f32;
+                let (w, h) = (letter.width, letter.height);
+                let whole = letter.cover.len() == w as usize * h as usize;
+                let rect = if w == 0 || h == 0 || !whole || self.metrics_only {
+                    None
+                } else {
+                    let rgba = letter
+                        .cover
+                        .iter()
+                        .flat_map(|a| [255, 255, 255, *a])
+                        .collect();
+                    let mut cache = self.cache.borrow_mut();
+                    // No room now: the game's own until the region was emptied.
+                    let (x, y) = cache.region.place(w, h, rgba, self.atlas, self.region)?;
+                    Some(glyph_rect(x, y, w, h, self.atlas))
+                };
+                let (left, up) = (letter.left as f32 / k, letter.up as f32 / k);
+                Some(Glyph {
+                    rect,
+                    left,
+                    // The game's letters stand 7 pixels below the top of their line.
+                    top: 7.0 - up,
+                    right: left + w as f32 / k,
+                    bottom: 7.0 - up + h as f32 / k,
+                    advance: letter.advance,
+                    offset: 1.0,
+                })
+            }
+        };
+        self.made.borrow_mut().insert((c, scale), glyph);
+        glyph
+    }
     /// The first active provider's glyph, else the missing glyph.
     fn glyph_of(&self, id: &str, c: char) -> Glyph {
+        if id == MADE {
+            return self.made(c).unwrap_or_else(|| self.glyph_of(DEFAULT, c));
+        }
         let mut cache = self.cache.borrow_mut();
         let Cache {
             sets,

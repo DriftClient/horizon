@@ -485,6 +485,9 @@ impl Game<'_> {
             {
                 m *= glam::Mat4::from_scale(glam::Vec3::splat(self.pvp_totem_scale()));
             }
+            let size = self.settings.extras.pvp.item_sizes.scale(&stack.item);
+            let sized = glam::Mat4::from_scale(glam::Vec3::splat(size));
+            m *= sized;
             // Seeded by the player id plus the context ordinal.
             let (context, seed) = if left {
                 (
@@ -504,7 +507,8 @@ impl Game<'_> {
             };
             let state = self.resolve_item_in_hand(&stack, context, Some(&owner), seed, cit_hand);
             // Combat feel Legacy: 1.8.9's pose for a flat item drawn with vanilla's display.
-            if self.pvp_legacy_look()
+            if (self.pvp_legacy_look()
+                || self.pvp_legacy_block() && hand == Hand::Main && legacy_block)
                 && !state.layers.is_empty()
                 && state
                     .layers
@@ -518,7 +522,7 @@ impl Game<'_> {
                     hand == Hand::Main && legacy_block,
                 )
             {
-                m = to_world * legacy;
+                m = to_world * legacy * sized;
             }
             runs.push((out.len() as u32, item_id));
             self.mark_hand_material(out.len(), Some(&stack.item));
@@ -555,7 +559,7 @@ impl Game<'_> {
                 .remote
                 .as_ref()
                 .is_some_and(|r| r.input.queued()[1] > 0);
-        self.pvp_legacy_look()
+        self.pvp_legacy_block()
             && self.right
             && !pending_use
             && (self.legacy_block_suppressed != Some(self.selected)

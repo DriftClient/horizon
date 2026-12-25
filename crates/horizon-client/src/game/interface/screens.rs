@@ -686,7 +686,7 @@ impl Game<'_> {
                 scroll: [0.0; 2],
             };
             let mut image = self.front_image.take();
-            horizon_client::title::draw_scene(front, &scene, batch, atlas, &mut image, &[]);
+            horizon_client::title::draw_scene(front, &scene, batch, atlas, &mut image, &[], &[]);
             self.front_image.replace(image);
         }
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);

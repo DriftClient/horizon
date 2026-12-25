@@ -14,6 +14,7 @@ struct Seat {
     asked: Vec<(String, String)>,
     values: HashMap<String, String>,
     text: String,
+    items: Vec<(String, String)>,
 }
 
 static SEATS: Mutex<Vec<Seat>> = Mutex::new(Vec::new());
@@ -47,6 +48,12 @@ pub fn get(key: &str) -> Option<String> {
     with(|seat| seat.values.get(key).cloned())
 }
 
+/// Every item of the game, as its id and its name in the player's language; empty before the first
+/// frame.
+pub fn items() -> Vec<(String, String)> {
+    with(|seat| seat.items.clone())
+}
+
 /// The engine's side. Only the engine calls it.
 pub mod engine {
     use super::*;
@@ -59,6 +66,16 @@ pub mod engine {
     /// The changes asked for since the last call, in order.
     pub fn take() -> Vec<(String, String)> {
         with(|seat| std::mem::take(&mut seat.asked))
+    }
+
+    /// Whether [`super::items`] ends with `last`, so the engine lists them again only on a change.
+    pub fn lists_items(last: &(String, String)) -> bool {
+        with(|seat| seat.items.last() == Some(last))
+    }
+
+    /// What [`super::items`] answers.
+    pub fn publish_items(items: Vec<(String, String)>) {
+        with(|seat| seat.items = items);
     }
 
     /// The options in effect, as the file's text.

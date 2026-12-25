@@ -212,6 +212,7 @@ impl Game<'_> {
             fire_resistance: self.potions.effects.get("fire_resistance").is_some()
                 || self.pvp_clear_fluids().0,
             full_water_vision: self.pvp_clear_fluids().1,
+            fluid_sight: self.fluid_sight(),
             night_vision: self.fog_night_vision(),
             environment: self.pack.polytone_colors.env,
             fluid_fog: self.pack.polytone_colors.fluid_fog,

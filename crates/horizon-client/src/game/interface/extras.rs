@@ -217,6 +217,13 @@ impl Game<'_> {
         if !engine::attached() || self.serving() {
             return;
         }
+        if let Some(last) = self.items().registry_order.last() {
+            let named =
+                |id: &std::sync::Arc<str>| (id.to_string(), self.pack.names.display_item(id));
+            if !engine::lists_items(&named(last)) {
+                engine::publish_items(self.items().registry_order.iter().map(named).collect());
+            }
+        }
         let asked = engine::take();
         if !asked.is_empty() {
             let mut text = self.settings.extras.serialize();

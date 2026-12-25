@@ -24,7 +24,15 @@ impl Title {
             scroll: list.scroll,
         };
         let mut image = self.front_image.take();
-        draw_scene(front, &scene, batch, atlas, &mut image, &list.pictures);
+        draw_scene(
+            front,
+            &scene,
+            batch,
+            atlas,
+            &mut image,
+            &list.pictures,
+            &list.motds,
+        );
         self.front_image.replace(image);
     }
 
@@ -411,6 +419,7 @@ impl Title {
                         icons: buttons.iter().map(|b| b.icon).collect(),
                         image: self.front_image.take(),
                         pictures: &[],
+                        motds: &[],
                     };
                     let scene = horizon_hooks::title::Scene {
                         screen: "title",
@@ -637,6 +646,7 @@ impl Title {
                             hover: hovered.is_some_and(|(r, _)| r == row),
                             entry: true,
                             name: world.name.clone(),
+                            motd: false,
                             about: details.plain(),
                             status: date.format("%d/%m/%Y, %H:%M").to_string(),
                             trouble: world.corrupted || !world.can_play(),
@@ -705,6 +715,7 @@ impl Title {
                         heading,
                         rows: shown,
                         pictures,
+                        motds: Vec::new(),
                         searchable: true,
                         scroll: [scroll.amount, content],
                         hidden,
@@ -1226,6 +1237,8 @@ pub(crate) struct FrontList {
     pub rows: Vec<horizon_hooks::title::FrontRow>,
     /// The sprite of each row's picture.
     pub pictures: Vec<String>,
+    /// What the servers say of themselves.
+    pub motds: Vec<Option<Text>>,
     pub searchable: bool,
     pub scroll: [f32; 2],
     /// Where the engine's own drawing of it begins.
@@ -1245,6 +1258,7 @@ pub fn draw_scene(
     atlas: &HudAtlas,
     image: &mut Option<Arc<crate::hud::pictures::Picture>>,
     pictures: &[String],
+    motds: &[Option<Text>],
 ) {
     crate::ui::menu_taken();
     let mut stage = FrontStage {
@@ -1254,6 +1268,7 @@ pub fn draw_scene(
         icons: Vec::new(),
         image: image.take(),
         pictures,
+        motds,
     };
     front.draw(scene, &mut stage);
     *image = stage.image;
@@ -1267,6 +1282,7 @@ struct FrontStage<'a> {
     icons: Vec<Option<(&'static str, f32)>>,
     image: Option<Arc<crate::hud::pictures::Picture>>,
     pictures: &'a [String],
+    motds: &'a [Option<Text>],
 }
 
 impl horizon_hooks::title::Stage for FrontStage<'_> {
@@ -1303,14 +1319,57 @@ impl horizon_hooks::title::Stage for FrontStage<'_> {
                 .sprite_scaled(self.atlas, &sprite, x, y, size, size, tint);
         }
     }
-    fn picture(&mut self, row: usize, x: f32, y: f32, size: f32, cut: [f32; 2], alpha: f32) {
-        if let Some(sprite) = self.pictures.get(row) {
+    fn picture(&mut self, row: usize, at: [f32; 3], round: f32, cut: [f32; 2], alpha: f32) {
+        let Some(sprite) = self.pictures.get(row) else {
+            return;
+        };
+        let [x, y, size] = at;
+        let tint = argb_white(alpha.clamp(0.0, 1.0));
+        let width = self.batch.width;
+        let step = 1.0 / self.batch.scale.max(1.0);
+        let mut band = |from: f32, to: f32, inset: f32| {
             let first = self.batch.vertices.len();
-            let tint = argb_white(alpha.clamp(0.0, 1.0));
             self.batch
                 .sprite_scaled(self.atlas, sprite, x, y, size, size, tint);
-            let width = self.batch.width;
-            self.batch.clip_since(first, 0.0, cut[0], width, cut[1]);
+            let (top, bottom) = (from.max(cut[0]), to.min(cut[1]));
+            self.batch.clip_since(
+                first,
+                (x + inset).max(0.0),
+                top,
+                (x + size - inset).min(width),
+                bottom,
+            );
+        };
+        // A round corner in bands one window pixel high, each as long as the picture is there.
+        let round = round.clamp(0.0, size / 2.0);
+        band(y + round, y + size - round, 0.0);
+        let mut done = 0.0;
+        while done < round {
+            let next = (done + step).min(round);
+            let up = round - (done + next) / 2.0;
+            let inset = round - (round * round - up * up).max(0.0).sqrt();
+            band(y + done, y + next, inset);
+            band(y + size - next, y + size - done, inset);
+            done = next;
         }
+    }
+    fn motd(&mut self, row: usize, at: [f32; 3], size: f32, cut: [f32; 2], alpha: f32) {
+        let Some(Some(motd)) = self.motds.get(row) else {
+            return;
+        };
+        let [x, y, width] = at;
+        let first = self.batch.vertices.len();
+        horizon_hooks::letters::engine::plain(|| {
+            let lines = self.atlas.font.split(motd, width / size.max(0.01));
+            for (n, line) in lines.iter().take(2).enumerate() {
+                let y = y + 9.0 * n as f32;
+                let grey = rgba(170, 170, 170, 255);
+                self.batch.text_styled(self.atlas, line, x, y, grey, true);
+            }
+        });
+        self.batch.scale_since(first, x, y, size, size);
+        let edge = (x + width).min(self.batch.width);
+        self.batch.clip_since(first, x, cut[0], edge, cut[1]);
+        super::fade_vertices_since(self.batch, first, alpha.clamp(0.0, 1.0));
     }
 }

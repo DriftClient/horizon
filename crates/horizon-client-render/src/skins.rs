@@ -1504,6 +1504,17 @@ impl Downloader {
     pub fn image(&self, location: &str) -> Option<&[u8]> {
         self.images.get(location).map(Vec::as_slice)
     }
+    /// The image of a skin the packs hold (`entity/player/wide/steve`), as [`Self::image`] gives
+    /// a downloaded one.
+    pub fn packed(&self, location: &str) -> Option<Vec<u8>> {
+        if !location.starts_with("entity/player/") {
+            return None;
+        }
+        let file = format!("assets/minecraft/textures/{location}.png");
+        let bytes = self.resource_root.read(&file).ok()?;
+        let (w, h, rgba) = crate::hud::decode_bytes(&bytes).ok()?;
+        resample_64(w, h, &rgba)
+    }
     /// Keeps a decoded image under `location` for the images read back later
     /// (a launcher's offline skin, which skips `queue`).
     pub fn remember_image(&mut self, location: &str, rgba: &[u8]) {

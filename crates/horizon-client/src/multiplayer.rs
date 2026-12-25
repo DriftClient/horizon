@@ -1314,6 +1314,7 @@ impl Screen {
         let under = row_at(servers.len(), games.len(), cursor, (w, h), scroll.amount);
         let (pings, icons) = (pings.lock().unwrap(), icons.lock().unwrap());
         let (mut shown, mut pictures) = (Vec::new(), Vec::new());
+        let mut motds = Vec::new();
         for (i, row) in rows(servers.len(), games.len()).enumerate() {
             let y = top + 2.0 - scroll.amount.trunc() + i as f32 * shape.row;
             if y + shape.row <= top || y >= bottom {
@@ -1332,6 +1333,7 @@ impl Screen {
                 ..Default::default()
             };
             let mut picture = "misc/unknown_server".to_owned();
+            let mut motd = None;
             match row {
                 Row::Server(k) => {
                     let server = &servers[k];
@@ -1370,6 +1372,12 @@ impl Screen {
                         ),
                     };
                     line.about = about.resolve_legacy().plain();
+                    let says = matches!(
+                        pings.get(&server.ip),
+                        Some(Ping::Ok { .. } | Ping::Incompatible { .. })
+                    );
+                    line.motd = says && !line.about.trim().is_empty();
+                    motd = line.motd.then(|| about.resolve_legacy());
                     line.status = status.plain();
                     (line.bars, line.trouble) = (Some(bars), trouble);
                 }
@@ -1386,12 +1394,14 @@ impl Screen {
             }
             shown.push(line);
             pictures.push(picture);
+            motds.push(motd);
         }
         Some(crate::title::FrontList {
             screen: "servers",
             heading: crate::lang::get_or("multiplayer.title", "Play Multiplayer"),
             rows: shown,
             pictures,
+            motds,
             searchable: false,
             scroll: [scroll.amount, content],
             hidden: 0,

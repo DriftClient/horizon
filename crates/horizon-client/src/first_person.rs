@@ -185,7 +185,8 @@ pub fn item_pose(left: bool, inverse_height: f32, attack: f32, pose: ItemPose) -
 /// model. 1.8.9 posed the item (`transformFirstPersonItem`: the arm's place,
 /// 45° about Y, the swing's turns, a 0.4 scale), then applied its own
 /// `firstperson` display (`[0, -135, 25]`, `[0, 4, 2]`, `1.7`, rotated Y, X,
-/// Z) and `RenderItem`'s 0.5 scale. 26.3 applies `firstperson_righthand`
+/// Z) between `RenderItem`'s two scales: `preTransform`'s 2 for a flat item and
+/// `renderItem`'s 0.5. 26.3 applies `firstperson_righthand`
 /// (`[0, -90, 25]`, `[1.13, 3.2, 1.13]`, `0.68`) itself after this pose, so
 /// the pose ends with its inverse ([`MODERN_FLAT_DISPLAY`]). `block` is a
 /// sword held up while use is held: 1.8.9's `doBlockTransformations`, with
@@ -275,7 +276,8 @@ pub fn legacy_item_pose(
         _ => return None,
     };
     // 1.8.9's `firstperson` display and RenderItem's 0.5, then 26.3's display undone.
-    let legacy_display = Mat4::from_translation(Vec3::new(0.0, 4.0, 2.0) / 16.0)
+    let legacy_display = Mat4::from_scale(Vec3::splat(2.0))
+        * Mat4::from_translation(Vec3::new(0.0, 4.0, 2.0) / 16.0)
         * Mat4::from_rotation_y(deg(-135.0))
         * Mat4::from_rotation_z(deg(25.0))
         * Mat4::from_scale(Vec3::splat(1.7))
@@ -1363,14 +1365,17 @@ mod tests {
         use glam::{Mat4, Vec3};
         // At rest, the item's centre (model (0.5, 0.5, 0.5)) ends where 1.8.9's chain puts it:
         // translate(0.56, -0.52, -0.72) . rotY(45) . scale(0.4) . translate((0, 4, 2) / 16)
-        // . ... . scale(0.5) . translate(-0.5): the centre is (0, 0.25, 0.125) scaled by 0.4,
-        // turned 45 degrees about Y.
+        // . ... . scale(0.5) . translate(-0.5), a flat item doubled first (`preTransform`): the
+        // centre is (0, 0.5, 0.25) scaled by 0.4, turned 45 degrees about Y.
         let pose = legacy_item_pose(false, 0.0, 0.0, ItemPose::Swing, false).unwrap();
         let layer = modern_flat_display(false) * Mat4::from_translation(Vec3::splat(-0.5));
         let centre = (pose * layer).transform_point3(Vec3::splat(0.5));
         let c45 = std::f32::consts::FRAC_1_SQRT_2;
-        let expected = Vec3::new(0.56 + 0.05 * c45, -0.52 + 0.1, -0.72 + 0.05 * c45);
+        let expected = Vec3::new(0.56 + 0.1 * c45, -0.52 + 0.2, -0.72 + 0.1 * c45);
         assert!(centre.abs_diff_eq(expected, 1e-4), "{centre} vs {expected}");
+        // As large as the game draws it today.
+        let across = (pose * layer).transform_vector3(Vec3::X).length();
+        assert!((across - 0.68).abs() < 1e-4, "{across}");
         // The left arm mirrors it.
         let left = legacy_item_pose(true, 0.0, 0.0, ItemPose::Swing, false).unwrap();
         let left_layer = modern_flat_display(true) * Mat4::from_translation(Vec3::splat(-0.5));
@@ -1412,7 +1417,8 @@ mod tests {
         let up = Vec3::new(c45 * (x + z), y, c45 * (z - x));
         // The pose ends with 26.3's display undone (`modern_flat_display`), so the block
         // transform itself is the pose with 1.8.9's display and 26.3's taken back off.
-        let legacy_display = glam::Mat4::from_translation(Vec3::new(0.0, 4.0, 2.0) / 16.0)
+        let legacy_display = glam::Mat4::from_scale(Vec3::splat(2.0))
+            * glam::Mat4::from_translation(Vec3::new(0.0, 4.0, 2.0) / 16.0)
             * glam::Mat4::from_rotation_y((-135f32).to_radians())
             * glam::Mat4::from_rotation_z(25f32.to_radians())
             * glam::Mat4::from_scale(Vec3::splat(0.85));

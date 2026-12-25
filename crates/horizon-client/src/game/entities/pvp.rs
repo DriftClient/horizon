@@ -212,16 +212,6 @@ impl Game<'_> {
         let tweaks = self.settings.extras.pvp.tweaks;
         horizon_client::enchant::set_numeric_levels(tweaks.numeric_enchants);
         self.set_look(|look| self.settings.extras.pvp.apply(look));
-        // An executable that offers these itself holds off, on someone else's server, what sees
-        // further than vanilla (`horizon_hooks::options::attach`).
-        if horizon_hooks::options::engine::attached() && !self.has_singleplayer_server() {
-            self.set_look(|look| {
-                look.clear_lava = false;
-                look.clear_water = false;
-                look.time_of_day = None;
-                look.weather = None;
-            });
-        }
     }
     /// Whether this window may draw PvP & HUD's own time and weather: only a client of a server
     /// (single player's included) draws them, never the server that ticks the world.
@@ -268,9 +258,17 @@ impl Game<'_> {
     // keeps working when PvP & HUD leaves it (docs/layers.md, plan M5). The HUD editor
     // (`hud_editor.rs`) reads the widgets.
 
-    /// Combat feel Legacy's pictures: 1.8.9's sword block, flat item pose and hand swing.
+    /// Combat feel Legacy's pictures: 1.8.9's flat item pose.
     pub(in crate::game) fn pvp_legacy_look(&self) -> bool {
-        self.legacy_pose()
+        self.legacy_pose()[0]
+    }
+    /// Its sword block.
+    pub(in crate::game) fn pvp_legacy_block(&self) -> bool {
+        self.legacy_pose()[1]
+    }
+    /// Its hand, which doesn't dip after a hit.
+    pub(in crate::game) fn pvp_legacy_swing(&self) -> bool {
+        self.legacy_pose()[2]
     }
     /// Combat feel Legacy hides the attack indicator unless the player keeps it.
     pub(in crate::game) fn pvp_hides_attack_indicator(&self) -> bool {
@@ -345,7 +343,9 @@ impl Game<'_> {
     /// A mouse press, counted for clicks per second while playing with a widget that shows them.
     pub(in crate::game) fn pvp_click(&mut self, button: MouseButton) {
         let hud = &self.settings.extras.pvp.hud;
-        if !(hud.cps || hud.keys) || self.screen != crate::game::Screen::Playing {
+        // A presenter may show the clicks anywhere.
+        let shown = hud.cps || hud.keys || horizon_hooks::hud::engine::presenter().is_some();
+        if !shown || self.screen != crate::game::Screen::Playing {
             return;
         }
         let i = match button {
@@ -771,6 +771,132 @@ impl Game<'_> {
             .collect()
     }
     /// Lets `presenter` draw the widgets; `icons` are their lines' pictures.
+    /// The living thing under the crosshair within reach: its name, health and most health. One
+    /// that is invisible is left out, so this never tells of what the player can't see.
+    fn target_seen(&self) -> Option<(String, f32, f32)> {
+        if self.crosshair_living() != Some(true) {
+            return None;
+        }
+        let (index, ..) = self.mob_hit()?;
+        let mob = self.mobs.get(index)?;
+        let id = mob.id as i32;
+        if mob.invisible || mob.has_effect("minecraft:invisibility") {
+            return None;
+        }
+        let player = || {
+            let remote = self.remote.as_ref()?;
+            let (_, uuid) = remote
+                .level_players
+                .iter()
+                .find(|(own, _)| **own as i32 == id)?;
+            Some(remote.tab_name(uuid)?)
+        };
+        let own = mob.custom_name_text.as_ref().map(Text::plain);
+        let name = own.or_else(player).unwrap_or_else(|| {
+            let (namespace, path) = mob
+                .kind
+                .id
+                .split_once(':')
+                .unwrap_or(("minecraft", &mob.kind.id));
+            let known = self
+                .pack
+                .names
+                .display_get(&format!("entity.{namespace}.{path}"));
+            known.unwrap_or_else(|| path.replace('_', " "))
+        });
+        let most = horizon_client::mobs::finalize::max_health(mob).max(1.0);
+        Some((name, mob.health.max(0.0), most))
+    }
+    /// Everything a presenter can put in words of its own, as one widget named `readings`: a line
+    /// for each, its name and in `detail` its value. What F3 hides when it is reduced
+    /// (`reducedDebugInfo`) is left out.
+    fn readings(&mut self) -> hooks_hud::Widget {
+        let now = self.started.elapsed().as_secs_f64();
+        let mut lines = Vec::new();
+        let mut add = |name: &str, value: String| {
+            lines.push(hooks_hud::WidgetLine {
+                icon: false,
+                text: name.to_owned(),
+                detail: Some(value),
+                colour: u32::MAX,
+            });
+        };
+        add("fps", format!("{:.0}", self.fps));
+        for (i, name) in ["left", "right"].into_iter().enumerate() {
+            add(name, self.pvp.clicks[i].per_second(now).to_string());
+        }
+        add("combo", self.pvp.combo.count(now).to_string());
+        if let Some(reach) = self.pvp.reach.hundredths(now) {
+            add("reach", pvp_hud::hundredths(reach).to_string());
+        }
+        let multiplayer = self.remote.is_some() && !self.has_singleplayer_server();
+        if let Some(ms) = self.own_latency().filter(|&ms| ms > 0 && multiplayer) {
+            add("ping", ms.to_string());
+        }
+        if let Some(address) = self.last_server.address().filter(|_| multiplayer) {
+            add(
+                "server",
+                horizon_client::net::shown_address(address).to_string(),
+            );
+        }
+        let position = self.player.as_ref().map(|p| p.position);
+        if let Some(at) = position {
+            let speed = if self.settings.extras.pvp.hud.speed {
+                self.pvp.speed_shown.next
+            } else {
+                self.pvp.speed.sample(at.x, at.z, now)
+            };
+            add("speed", pvp_hud::tenths(speed).to_string());
+        }
+        if let Some(at) = position.filter(|_| !self.reduced_debug_info()) {
+            for (name, v) in [("x", at.x), ("y", at.y), ("z", at.z)] {
+                add(name, format!("{:.0}", v.floor()));
+                add(&format!("{name}.1"), format!("{v:.1}"));
+            }
+            let facing = pvp_hud::facing(self.yaw);
+            let key = format!("horizon.pvp.hud.direction.{facing}");
+            add("facing", horizon_client::lang::get_or(&key, facing));
+            add(
+                "yaw",
+                format!("{:.1}", (self.yaw + 180.0).rem_euclid(360.0) - 180.0),
+            );
+            add("pitch", format!("{:.1}", self.pitch));
+            let biome = self.biome_at([at.x, at.y, at.z]);
+            let key = format!("biome.{}", biome.replace(':', "."));
+            let plain = || biome.rsplit(':').next().unwrap_or(biome).replace('_', " ");
+            let name = self.pack.names.display_get(&key).unwrap_or_else(plain);
+            add("biome", name);
+        }
+        if let Some(p) = &self.player {
+            add("health", format!("{:.0}", p.health.health().ceil()));
+            add("food", p.health.food.food.to_string());
+            add("saturation", format!("{:.1}", p.health.food.saturation));
+        }
+        if let Some((name, health, most)) = self.target_seen() {
+            add("target", name);
+            add("target.health", format!("{health:.1}"));
+            add("target.max", format!("{most:.0}"));
+        }
+        add("day", (self.world.day_time.div_euclid(24000)).to_string());
+        // The sun is highest at 6000, noon.
+        let minutes = (self.world.day_time.rem_euclid(24000) + 6000) % 24000 * 60 / 1000;
+        add("time", format!("{:02}:{:02}", minutes / 60, minutes % 60));
+        if let Some(stack) = self.held() {
+            let max = self.items().stack_max_damage(stack);
+            if max > 0 {
+                add("durability", max.saturating_sub(stack.damage).to_string());
+                add("durability.max", max.to_string());
+            }
+        }
+        let clock = chrono::Local::now();
+        add("clock", clock.format("%H:%M").to_string());
+        add("clock.s", clock.format("%H:%M:%S").to_string());
+        hooks_hud::Widget {
+            id: "readings",
+            lines,
+            keys: Vec::new(),
+        }
+    }
     fn present(
         &mut self,
         presenter: &dyn hooks_hud::Presenter,
@@ -778,6 +904,8 @@ impl Game<'_> {
         widgets: &[hooks_hud::Widget],
         icons: Vec<Vec<Icon>>,
     ) {
+        let mut widgets = widgets.to_vec();
+        widgets.push(self.readings());
         let image = self.hud_image.take();
         let mut stage = PresenterStage {
             game: self,
@@ -785,7 +913,7 @@ impl Game<'_> {
             icons,
             image,
         };
-        presenter.draw(widgets, &mut stage);
+        presenter.draw(&widgets, &mut stage);
         self.hud_image = stage.image;
     }
     /// A widget line's picture at `size` GUI pixels.

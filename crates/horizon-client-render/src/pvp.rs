@@ -22,6 +22,17 @@ pub enum Colour {
     Blue,
     Magenta,
     Black,
+    /// Any other, as `0xAARRGGBB`: written `#aarrggbb` in the file. It keeps its own opacity
+    /// where the named ones take the option's.
+    Custom(u32),
+}
+impl std::fmt::Display for Colour {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Colour::Custom(argb) => write!(f, "#{argb:08x}"),
+            named => f.write_str(named.name()),
+        }
+    }
 }
 impl Colour {
     pub const ALL: [Colour; 10] = [
@@ -48,6 +59,7 @@ impl Colour {
             Colour::Blue => "blue",
             Colour::Magenta => "magenta",
             Colour::Black => "black",
+            Colour::Custom(_) => "custom",
         }
     }
     fn english(self) -> &'static str {
@@ -62,6 +74,7 @@ impl Colour {
             Colour::Blue => "Blue",
             Colour::Magenta => "Magenta",
             Colour::Black => "Black",
+            Colour::Custom(_) => "Custom",
         }
     }
     /// The name in the current language.
@@ -83,9 +96,17 @@ impl Colour {
             Colour::Blue => 0xFF40_80FF,
             Colour::Magenta => 0xFFFF_40FF,
             Colour::Black => 0xFF00_0000,
+            Colour::Custom(argb) => argb,
         }
     }
     fn parse(s: &str) -> Option<Colour> {
+        if let Some(hex) = s.strip_prefix('#') {
+            let whole = hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit());
+            return u32::from_str_radix(hex, 16)
+                .ok()
+                .filter(|_| whole)
+                .map(Colour::Custom);
+        }
         Self::ALL.into_iter().find(|c| c.name() == s)
     }
     fn step(self, back: bool) -> Colour {
@@ -97,6 +118,9 @@ impl Colour {
     }
     /// The colour at `percent` opacity, as ARGB.
     pub fn with_opacity(self, percent: u8) -> u32 {
+        if let Colour::Custom(argb) = self {
+            return argb;
+        }
         self.argb() & 0x00FF_FFFF | alpha(percent) << 24
     }
 }
@@ -185,6 +209,16 @@ pub enum ViewTime {
     Noon,
     Sunset,
     Midnight,
+    /// Any other, in ticks of the day: written as the number in the file.
+    At(u16),
+}
+impl std::fmt::Display for ViewTime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ViewTime::At(ticks) => write!(f, "{ticks}"),
+            named => f.write_str(named.name()),
+        }
+    }
 }
 impl ViewTime {
     pub const ALL: [ViewTime; 4] = [
@@ -199,6 +233,7 @@ impl ViewTime {
             ViewTime::Noon => "noon",
             ViewTime::Sunset => "sunset",
             ViewTime::Midnight => "midnight",
+            ViewTime::At(_) => "custom",
         }
     }
     fn english(self) -> &'static str {
@@ -207,6 +242,7 @@ impl ViewTime {
             ViewTime::Noon => "Noon",
             ViewTime::Sunset => "Sunset",
             ViewTime::Midnight => "Midnight",
+            ViewTime::At(_) => "Custom",
         }
     }
     /// The time of day it shows, as `/time set` takes it.
@@ -216,12 +252,16 @@ impl ViewTime {
             ViewTime::Noon => 6000,
             ViewTime::Sunset => 12500,
             ViewTime::Midnight => 18000,
+            ViewTime::At(ticks) => i64::from(ticks % 24000),
         }
     }
     pub fn label(self) -> String {
         crate::lang::get_or(&format!("horizon.pvp.time.{}", self.name()), self.english())
     }
     fn parse(s: &str) -> Option<Self> {
+        if let Ok(ticks) = s.parse::<u16>() {
+            return (ticks < 24000).then_some(ViewTime::At(ticks));
+        }
         Self::ALL.into_iter().find(|c| c.name() == s)
     }
 }
@@ -452,6 +492,10 @@ impl CrosshairCache {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Outline {
     pub custom: bool,
+    /// The edges are drawn; without them only the fill is.
+    pub lines: bool,
+    /// The edges join in round corners and never darken where they cross.
+    pub joined: bool,
     /// A solid colour, at `opacity` percent.
     pub colour: Colour,
     pub opacity: u8,
@@ -461,13 +505,15 @@ pub struct Outline {
     pub fill: Option<Colour>,
 }
 pub const OPACITIES: (u8, u8) = (10, 100);
-pub const OUTLINE_THICKNESSES: (u8, u8) = (1, 4);
+pub const OUTLINE_THICKNESSES: (u8, u8) = (1, 8);
 /// How much the fill covers the block's faces, in percent.
 pub const FILL_OPACITY: u8 = 25;
 impl Default for Outline {
     fn default() -> Self {
         Self {
             custom: false,
+            lines: true,
+            joined: false,
             colour: Colour::Black,
             opacity: 40,
             thickness: 1,
@@ -479,8 +525,9 @@ impl Outline {
     /// The stroke's ARGB and its width as a multiple of vanilla's; none for vanilla's.
     pub fn stroke(&self) -> Option<(u32, f32)> {
         self.custom.then(|| {
+            let colour = self.colour.with_opacity(self.opacity);
             (
-                self.colour.with_opacity(self.opacity),
+                if self.lines { colour } else { 0 },
                 f32::from(self.thickness),
             )
         })
@@ -517,8 +564,8 @@ impl Hit {
         if !self.custom {
             return 0;
         }
-        let [_, r, g, b] = self.colour.argb().to_be_bytes();
-        u32::from_le_bytes([r, g, b, (255 - alpha(self.opacity)) as u8])
+        let [a, r, g, b] = self.colour.with_opacity(self.opacity).to_be_bytes();
+        u32::from_le_bytes([r, g, b, 255 - a])
     }
 }
 
@@ -527,18 +574,24 @@ impl Pvp {
     /// Sets PvP & HUD's fields of `look`, the others' stay.
     pub fn apply(&self, look: &mut Look) {
         let (c, t) = (self.combat, self.tweaks);
-        look.legacy_pose = c.legacy;
+        look.legacy_pose = c.legacy && c.hold;
+        look.legacy_block = c.legacy && c.block;
+        look.legacy_swing = c.legacy && c.swing;
         look.hide_attack_indicator = c.legacy && !c.indicator;
         look.mute_attack_sounds = c.legacy && c.sounds;
-        look.hide_attack_particles = c.legacy;
+        look.hide_attack_particles = c.legacy && c.particles;
         look.frame.outline = self.outline.stroke();
+        look.frame.outline_joined = self.outline.joined;
         look.frame.hurt_texel = self.hit.texel();
         look.frame.glint = t.glint_texel();
         look.shield_size = t.shield_size;
         look.totem_scale = f32::from(t.totem_size) / 100.0;
         look.fire_lower = f32::from(t.fire_lower) / 100.0;
         look.clear_lava = t.clear_lava;
-        look.clear_water = t.clear_water;
+        look.clear_water = t.clear_water || t.water_sight > 0;
+        look.water_sight = f32::from(t.water_sight);
+        look.lava_sight = f32::from(t.lava_sight);
+        look.items_lie = t.items_lie;
         look.chat.timestamps = self.chat.timestamps;
         look.chat.compact = self.chat.compact;
         look.chat.copy = self.chat.copy;
@@ -701,6 +754,12 @@ pub struct Tweaks {
     pub clear_water: bool,
     /// Lava fog as with Fire Resistance (vanilla's clearest), without the effect.
     pub clear_lava: bool,
+    /// How far one sees under water, in blocks; 0 for as far as the options above say.
+    pub water_sight: u8,
+    /// The same in lava.
+    pub lava_sight: u8,
+    /// Dropped items lie on the ground and tumble as they fall instead of floating and turning.
+    pub items_lie: bool,
     /// 1.8.9's sneak camera: the eye height jumps instead of easing halfway.
     pub sneak_snap: bool,
     /// 1.8.9's crouch pose: the legs rise and the head drops only a little
@@ -721,6 +780,9 @@ impl Default for Tweaks {
             glint: None,
             clear_water: false,
             clear_lava: false,
+            water_sight: 0,
+            lava_sight: 0,
+            items_lie: false,
             sneak_snap: false,
             legacy_crouch_pose: false,
             time: None,
@@ -736,8 +798,10 @@ impl Tweaks {
     /// little-endian bytes (`unpack4x8unorm`'s order).
     pub fn glint_texel(&self) -> u32 {
         self.glint.map_or(0, |c| {
-            let [_, r, g, b] = c.argb().to_be_bytes();
-            u32::from_le_bytes([r, g, b, 255])
+            // The glint is added to what is under it: a fainter one is a darker one.
+            let [a, r, g, b] = c.argb().to_be_bytes();
+            let part = |v: u8| (u32::from(v) * u32::from(a) / 255) as u8;
+            u32::from_le_bytes([part(r), part(g), part(b), 255])
         })
     }
 }
@@ -757,10 +821,18 @@ pub struct ChatOptions {
 
 /// Combat feel (`docs/pvp.md`): how fights look. Legacy draws them as 1.8.9 did; what the
 /// game sends to a server never changes, so a vanilla server and its anticheat see 26.3.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Combat {
     /// Legacy (1.8.9) instead of Modern.
     pub legacy: bool,
+    /// Under Legacy, a sword is held up while use is held.
+    pub block: bool,
+    /// Under Legacy, flat items are held as 1.8.9 held them.
+    pub hold: bool,
+    /// Under Legacy, the hand doesn't dip after a hit.
+    pub swing: bool,
+    /// Under Legacy, the sweep and the damage hearts are left out.
+    pub particles: bool,
     /// Keep the attack indicator under Legacy (1.8.9 had none).
     pub indicator: bool,
     /// Under Legacy, silence the attack sounds 1.9 added (1.8.9 played none on a hit).
@@ -771,8 +843,57 @@ pub struct Combat {
     pub rules: bool,
 }
 
+impl Default for Combat {
+    fn default() -> Self {
+        Self {
+            legacy: false,
+            block: true,
+            hold: true,
+            swing: true,
+            particles: true,
+            indicator: false,
+            sounds: false,
+            rules: false,
+        }
+    }
+}
+
+/// The items drawn at another size in the hand, in first person: each one's id and percent.
+/// Written `minecraft:shield=50,minecraft:torch=70` in the file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ItemSizes(pub Vec<(String, u8)>);
+/// The sizes an item can have, in percent.
+pub const ITEM_SIZES: (u8, u8) = (10, 200);
+impl ItemSizes {
+    fn parse(value: &str) -> Self {
+        let one = |part: &str| {
+            let (id, size) = part.trim().split_once('=')?;
+            let fits = |c: char| c.is_ascii_alphanumeric() || "_-./:".contains(c);
+            let size = size.parse::<u8>().ok()?.clamp(ITEM_SIZES.0, ITEM_SIZES.1);
+            (!id.is_empty() && id.chars().all(fits)).then(|| (id.to_owned(), size))
+        };
+        Self(value.split(',').filter_map(one).take(256).collect())
+    }
+    /// The scale of an item, 1 for one that isn't listed.
+    pub fn scale(&self, id: &str) -> f32 {
+        self.0
+            .iter()
+            .find(|(item, _)| item == id)
+            .map_or(1.0, |(_, size)| f32::from(*size) / 100.0)
+    }
+}
+impl std::fmt::Display for ItemSizes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (i, (id, size)) in self.0.iter().enumerate() {
+            write!(f, "{}{id}={size}", if i == 0 { "" } else { "," })?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pvp {
+    pub item_sizes: ItemSizes,
     pub crosshair: Crosshair,
     pub outline: Outline,
     pub hit: Hit,
@@ -790,6 +911,7 @@ pub const HUD_EDITOR_KEY: &str = "horizon.hud_editor";
 impl Default for Pvp {
     fn default() -> Self {
         Self {
+            item_sizes: ItemSizes::default(),
             crosshair: Crosshair::default(),
             outline: Outline::default(),
             hit: Hit::default(),
@@ -801,6 +923,10 @@ impl Default for Pvp {
             combat: Combat::default(),
         }
     }
+}
+/// A value as the file has it, `off` without one.
+fn off_or(value: Option<impl std::fmt::Display>) -> String {
+    value.map_or_else(|| "off".to_owned(), |v| v.to_string())
 }
 fn flag(value: &str, d: bool) -> bool {
     match value {
@@ -834,6 +960,8 @@ impl Pvp {
                 }
             }
             "outline" => o.custom = flag(value, o.custom),
+            "outlineLines" => o.lines = flag(value, o.lines),
+            "outlineJoined" => o.joined = flag(value, o.joined),
             "outlineColour" => o.colour = Colour::parse(value).unwrap_or(o.colour),
             "outlineOpacity" => o.opacity = num(value, OPACITIES, o.opacity),
             "outlineThickness" => o.thickness = num(value, OUTLINE_THICKNESSES, o.thickness),
@@ -895,6 +1023,9 @@ impl Pvp {
             }
             "clearWater" => t.clear_water = flag(value, t.clear_water),
             "clearLava" => t.clear_lava = flag(value, t.clear_lava),
+            "waterSight" => t.water_sight = num(value, (0, u8::MAX), t.water_sight),
+            "lavaSight" => t.lava_sight = num(value, (0, u8::MAX), t.lava_sight),
+            "itemsLie" => t.items_lie = flag(value, t.items_lie),
             "sneakSnap" => t.sneak_snap = flag(value, t.sneak_snap),
             "legacyCrouchPose" => t.legacy_crouch_pose = flag(value, t.legacy_crouch_pose),
             "chatTimestamps" => self.chat.timestamps = flag(value, self.chat.timestamps),
@@ -906,6 +1037,11 @@ impl Pvp {
                 "modern" => self.combat.legacy = false,
                 _ => {}
             },
+            "combatBlock" => self.combat.block = flag(value, self.combat.block),
+            "combatHold" => self.combat.hold = flag(value, self.combat.hold),
+            "combatSwing" => self.combat.swing = flag(value, self.combat.swing),
+            "combatParticles" => self.combat.particles = flag(value, self.combat.particles),
+            "itemSizes" => self.item_sizes = ItemSizes::parse(value),
             "combatIndicator" => self.combat.indicator = flag(value, self.combat.indicator),
             "combatSounds" => self.combat.sounds = flag(value, self.combat.sounds),
             "combatRules" => self.combat.rules = flag(value, self.combat.rules),
@@ -937,22 +1073,24 @@ impl Pvp {
             c.size,
             c.gap,
             c.thickness,
-            c.colour.name(),
+            c.colour,
             c.outline,
             c.dot,
-            c.hover.map_or("off", Colour::name),
+            off_or(c.hover),
         );
         let (o, h) = (&self.outline, &self.hit);
         let _ = write!(
             out,
-            "outline:{}\noutlineColour:{}\noutlineOpacity:{}\noutlineThickness:{}\noutlineFill:{}\nhit:{}\nhitColour:{}\nhitOpacity:{}\n",
+            "outline:{}\noutlineLines:{}\noutlineJoined:{}\noutlineColour:{}\noutlineOpacity:{}\noutlineThickness:{}\noutlineFill:{}\nhit:{}\nhitColour:{}\nhitOpacity:{}\n",
             o.custom,
-            o.colour.name(),
+            o.lines,
+            o.joined,
+            o.colour,
             o.opacity,
             o.thickness,
-            o.fill.map_or("off", Colour::name),
+            off_or(o.fill),
             h.custom,
-            h.colour.name(),
+            h.colour,
             h.opacity,
         );
         let u = &self.hud;
@@ -1003,30 +1141,31 @@ impl Pvp {
         let _ = write!(
             out,
             "hudOpacity:{}\nhudTextColour:{}\nhudShadow:{}\n",
-            u.opacity,
-            u.text.name(),
-            u.shadow,
+            u.opacity, u.text, u.shadow,
         );
         self.layout.serialize(out);
         let _ = writeln!(out, "hudEditorKey:{}", self.editor_key);
         let t = &self.tweaks;
         let _ = write!(
             out,
-            "numericEnchants:{}\nlowFire:{}\nshieldSize:{}\ntotemSize:{}\nglintColour:{}\nclearWater:{}\nclearLava:{}\nsneakSnap:{}\nlegacyCrouchPose:{}\n",
+            "numericEnchants:{}\nlowFire:{}\nshieldSize:{}\ntotemSize:{}\nglintColour:{}\nclearWater:{}\nclearLava:{}\nwaterSight:{}\nlavaSight:{}\nitemsLie:{}\nsneakSnap:{}\nlegacyCrouchPose:{}\n",
             t.numeric_enchants,
             t.fire_lower,
             t.shield_size,
             t.totem_size,
-            t.glint.map_or("off", Colour::name),
+            off_or(t.glint),
             t.clear_water,
             t.clear_lava,
+            t.water_sight,
+            t.lava_sight,
+            t.items_lie,
             t.sneak_snap,
             t.legacy_crouch_pose,
         );
         let _ = write!(
             out,
             "viewTime:{}\nviewWeather:{}\n",
-            t.time.map_or("off", ViewTime::name),
+            off_or(t.time),
             t.weather.map_or("off", ViewWeather::name),
         );
         let c = &self.chat;
@@ -1039,8 +1178,8 @@ impl Pvp {
         let feel = if c.legacy { "legacy" } else { "modern" };
         let _ = write!(
             out,
-            "combatFeel:{feel}\ncombatIndicator:{}\ncombatSounds:{}\ncombatRules:{}\n",
-            c.indicator, c.sounds, c.rules
+            "combatFeel:{feel}\ncombatBlock:{}\ncombatHold:{}\ncombatSwing:{}\ncombatParticles:{}\nitemSizes:{}\ncombatIndicator:{}\ncombatSounds:{}\ncombatRules:{}\n",
+            c.block, c.hold, c.swing, c.particles, self.item_sizes, c.indicator, c.sounds, c.rules
         );
     }
 }

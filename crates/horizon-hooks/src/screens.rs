@@ -65,6 +65,9 @@ pub trait Canvas {
     fn set_image(&mut self, _width: u32, _height: u32, _rgba: &[u8]) {}
     /// A quad of the screen's picture, smoothly filtered: `uv` from 0 to 1, tinted by `argb`.
     fn textured(&mut self, _points: [[f32; 2]; 4], _uv: [[f32; 2]; 4], _argb: u32) {}
+    /// The picture of the item `id` (`minecraft:shield`), `size` GUI pixels wide; nothing for an
+    /// item the game doesn't know.
+    fn item(&mut self, _id: &str, _x: f32, _y: f32, _size: f32) {}
     fn background(&mut self);
     fn foreground(&mut self);
 }

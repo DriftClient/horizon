@@ -24,6 +24,7 @@ pub mod glyphs;
 pub mod hud;
 pub mod input;
 pub mod lang;
+pub mod letters;
 pub mod look;
 pub mod mod_links;
 pub mod options;

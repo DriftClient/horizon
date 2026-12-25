@@ -115,7 +115,7 @@ pub mod look {
 
 /// The game's extra options for an executable that shows them itself (`horizon_hooks::options`).
 pub mod options {
-    pub use horizon_hooks::options::{attach, get, set};
+    pub use horizon_hooks::options::{attach, get, items, set};
 }
 
 /// Drawing on the HUD (docs/layers.md, "Platform registries").
@@ -139,6 +139,10 @@ pub mod title {
     };
 }
 
+/// Who makes the letters of the default font (`horizon_hooks::letters`).
+pub mod letters {
+    pub use horizon_hooks::letters::{Letter, Maker, register, set};
+}
 /// Who draws the shared widgets (`horizon_hooks::widgets`).
 pub mod widgets {
     pub use horizon_hooks::widgets::{Skin, Stage, register};
