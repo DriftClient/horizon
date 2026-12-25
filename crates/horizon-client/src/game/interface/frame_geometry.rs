@@ -479,6 +479,12 @@ impl Game<'_> {
             if shield_size != 100 && &*stack.item == "minecraft:shield" {
                 m *= glam::Mat4::from_scale(glam::Vec3::splat(f32::from(shield_size) / 100.0));
             }
+            // An executable that shows the options itself sizes the held totem with its animation.
+            if horizon_hooks::options::engine::attached()
+                && &*stack.item == "minecraft:totem_of_undying"
+            {
+                m *= glam::Mat4::from_scale(glam::Vec3::splat(self.pvp_totem_scale()));
+            }
             // Seeded by the player id plus the context ordinal.
             let (context, seed) = if left {
                 (

@@ -25,9 +25,6 @@ pub enum Key {
     Backspace,
 }
 
-/// The entry id [`Host::choose`] takes on any overlay screen to open the HUD editor.
-pub const HUD_EDITOR: &str = "horizon:hud_editor";
-
 /// What the mouse did over the open overlay screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pointer {
@@ -39,7 +36,8 @@ pub enum Pointer {
 }
 
 /// The engine services an overlay screen asks for: `close` leaves to play, `choose` closes
-/// and acts on an entry's id, `entries` is what it offers now, `refresh` reloads them.
+/// and acts on an entry's id, or opens the registered screen of that id, `entries` is what it
+/// offers now, `refresh` reloads them.
 pub trait Host {
     fn close(&mut self);
     fn choose(&mut self, id: &str);

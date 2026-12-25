@@ -58,9 +58,75 @@ pub fn register(layer: &'static dyn Layer) -> Result<(), TooLate> {
     LAYERS.register(layer)
 }
 
+/// One line of a [`Widget`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct WidgetLine {
+    /// It has a picture ([`Stage::icon`]).
+    pub icon: bool,
+    pub text: String,
+    /// Smaller text that goes with it (an effect's time left).
+    pub detail: Option<String>,
+    /// `0xAARRGGBB`; opaque white when the line has no colour of its own.
+    pub colour: u32,
+}
+
+/// A key of the keystrokes widget.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WidgetKey {
+    pub label: String,
+    pub held: bool,
+    /// A mouse button's clicks in the last second, as the widget words them.
+    pub clicks: Option<String>,
+}
+
+/// A PvP & HUD widget the player has on, with what it shows now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Widget {
+    /// Its name in the settings file (`fps`, `armour`...).
+    pub id: &'static str,
+    /// Empty when it has nothing to show.
+    pub lines: Vec<WidgetLine>,
+    /// Keystrokes only: forward, left, back, right, attack, use and jump, in the engine's order.
+    pub keys: Vec<WidgetKey>,
+}
+
+/// What a [`Presenter`] draws with, in GUI pixels.
+pub trait Stage {
+    fn size(&self) -> (f32, f32);
+    /// Window pixels per GUI pixel.
+    fn scale(&self) -> f32;
+    /// The debug screen is open and covers the corners.
+    fn covered(&self) -> bool;
+    /// The presenter's own picture, as an overlay screen's
+    /// ([`crate::screens::Canvas::set_image`]); kept while the game lives.
+    fn set_image(&mut self, width: u32, height: u32, rgba: &[u8]);
+    fn has_image(&self) -> bool;
+    fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32);
+    /// The picture of a line of `widgets`, `size` GUI pixels wide.
+    fn icon(&mut self, widget: usize, line: usize, x: f32, y: f32, size: f32);
+}
+
+/// Draws the PvP & HUD widgets in the engine's place: it gets what they show and decides how and
+/// where. The engine then draws none and its own HUD editor has nothing to move.
+pub trait Presenter: Sync {
+    fn draw(&self, widgets: &[Widget], stage: &mut dyn Stage);
+}
+
+static PRESENTERS: Registry<dyn Presenter> = Registry::new();
+
+/// Hands the PvP & HUD widgets to `presenter`. The first one registered is used.
+pub fn present(presenter: &'static dyn Presenter) -> Result<(), TooLate> {
+    PRESENTERS.register(presenter)
+}
+
 /// The engine's side. Only the engine calls it.
 pub mod engine {
     use super::*;
+
+    /// Who draws the widgets instead of the engine.
+    pub fn presenter() -> Option<&'static dyn Presenter> {
+        PRESENTERS.all().first().copied()
+    }
 
     /// Every registered layer, sealing the list on the first call.
     pub fn all() -> &'static [&'static dyn Layer] {

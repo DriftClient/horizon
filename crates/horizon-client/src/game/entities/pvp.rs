@@ -4,13 +4,14 @@ use crate::game::{Dim, Game};
 use horizon_client::{
     extras::Corner,
     extras_hud::Corners,
-    hud::{HudBatch, rgba},
+    hud::{HudBatch, pictures::Picture, rgba},
     mesher::Vertex,
     particles::ParticleType,
     pvp::{ChatOptions, Colour, CrosshairCache, Frame},
     pvp_hud::{self, Combo, Durability, Icon, Key, Line, Widget},
     text::Text,
 };
+use horizon_hooks::hud as hooks_hud;
 use std::sync::Arc;
 use winit::event::MouseButton;
 
@@ -355,9 +356,13 @@ impl Game<'_> {
     /// lines only when what it shows changed.
     pub(in crate::game) fn draw_pvp_hud(&mut self, batch: &mut HudBatch, corners: &mut Corners) {
         let hud = self.settings.extras.pvp.hud;
+        let presenter = horizon_hooks::hud::engine::presenter();
         if self.player.is_none() || !hud.any() {
             // The editor frames only what was drawn.
             self.pvp.boxes.clear();
+            if let Some(presenter) = presenter.filter(|_| self.player.is_some()) {
+                self.present(presenter, batch, &[], Vec::new());
+            }
             return;
         }
         // What each widget shows, read before its cache is borrowed.
@@ -663,6 +668,30 @@ impl Game<'_> {
                 p.speed_shown.size,
             ),
         ];
+        if let Some(presenter) = presenter {
+            let on = widgets.iter().filter(|w| w.1);
+            let icons = on
+                .clone()
+                .map(|w| w.3.iter().map(|line| line.icon.clone()).collect())
+                .collect::<Vec<Vec<Icon>>>();
+            let mut shown = on
+                .map(|w| hooks_hud::Widget {
+                    id: w.0.name(),
+                    lines: w.3.iter().map(hook_line).collect(),
+                    keys: Vec::new(),
+                })
+                .collect::<Vec<_>>();
+            if hud.keys {
+                shown.push(hooks_hud::Widget {
+                    id: W::Keys.name(),
+                    lines: Vec::new(),
+                    keys: self.hook_keys(),
+                });
+            }
+            self.pvp.boxes = boxes;
+            self.present(presenter, batch, &shown, icons);
+            return;
+        }
         // The editor shows a widget with nothing to show yet by its name.
         let editing = self.hud_editing();
         for (id, on, corner, lines, size) in widgets {
@@ -696,6 +725,66 @@ impl Game<'_> {
             }
         }
         self.pvp.boxes = boxes;
+    }
+    /// The keystrokes as a presenter gets them.
+    fn hook_keys(&self) -> Vec<hooks_hud::WidgetKey> {
+        let k = &self.pvp.keys;
+        let clicks = |i: usize| k.cps.lines.get(i).map(|line| line.text.plain());
+        Key::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(i, key)| hooks_hud::WidgetKey {
+                label: k.labels.get(i).map(|l| l.0.plain()).unwrap_or_default(),
+                held: k.held[i],
+                clicks: match key {
+                    Key::Attack => clicks(0),
+                    Key::Use => clicks(1),
+                    _ => None,
+                },
+            })
+            .collect()
+    }
+    /// Lets `presenter` draw the widgets; `icons` are their lines' pictures.
+    fn present(
+        &mut self,
+        presenter: &dyn hooks_hud::Presenter,
+        batch: &mut HudBatch,
+        widgets: &[hooks_hud::Widget],
+        icons: Vec<Vec<Icon>>,
+    ) {
+        let image = self.hud_image.take();
+        let mut stage = PresenterStage {
+            game: self,
+            batch,
+            icons,
+            image,
+        };
+        presenter.draw(widgets, &mut stage);
+        self.hud_image = stage.image;
+    }
+    /// A widget line's picture at `size` GUI pixels.
+    fn draw_widget_icon(&self, batch: &mut HudBatch, icon: &Icon, [x, y]: [f32; 2], size: f32) {
+        let start = batch.vertices.len();
+        match icon {
+            Icon::None => return,
+            Icon::Armour(i) => {
+                if let Some(stack) = &self.armor[usize::from(*i)] {
+                    self.draw_item_model(batch, stack, x, y);
+                }
+            }
+            Icon::Slot(slot) => {
+                if let Some(stack) = self.stack_in(*slot) {
+                    self.draw_item_model(batch, stack, x, y);
+                }
+            }
+            Icon::Sprite(name) => {
+                if let Some(r) = self.gui.atlas.sprite_or_missing(name) {
+                    batch.rect_uv(x, y, icon.size(), icon.size(), r, u32::MAX);
+                }
+            }
+        }
+        let scale = size / icon.size();
+        batch.scale_since(start, x, y, scale, scale);
     }
     /// Where a widget of `size` goes at its `place`'s scale: where the player put it, else in
     /// its corner (unless a mod hides that corner). `[x, y, w, h]`, scaled.
@@ -877,6 +966,54 @@ impl Game<'_> {
         }
         if sw != w {
             batch.scale_since(start, x, y, sw / w, sw / w);
+        }
+    }
+}
+
+/// A widget's line as a presenter gets it.
+fn hook_line(line: &Line) -> hooks_hud::WidgetLine {
+    hooks_hud::WidgetLine {
+        icon: !matches!(line.icon, Icon::None),
+        text: line.text.plain(),
+        detail: line.detail.as_ref().map(Text::plain),
+        colour: line.colour,
+    }
+}
+
+struct PresenterStage<'g, 'a> {
+    game: &'a Game<'g>,
+    batch: &'a mut HudBatch,
+    icons: Vec<Vec<Icon>>,
+    image: Option<Arc<Picture>>,
+}
+
+impl hooks_hud::Stage for PresenterStage<'_, '_> {
+    fn size(&self) -> (f32, f32) {
+        (self.batch.width, self.batch.height)
+    }
+    fn scale(&self) -> f32 {
+        self.batch.scale
+    }
+    fn covered(&self) -> bool {
+        self.game.debug
+    }
+    fn set_image(&mut self, width: u32, height: u32, pixels: &[u8]) {
+        if let Some(image) = Picture::from_rgba(width, height, pixels.to_vec()) {
+            self.image = Some(image);
+        }
+    }
+    fn has_image(&self) -> bool {
+        self.image.is_some()
+    }
+    fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32) {
+        if let Some(image) = &self.image {
+            let [a, r, g, b] = argb.to_be_bytes();
+            self.batch.picture_quad(image, points, uv, rgba(r, g, b, a));
+        }
+    }
+    fn icon(&mut self, widget: usize, line: usize, x: f32, y: f32, size: f32) {
+        if let Some(icon) = self.icons.get(widget).and_then(|w| w.get(line)) {
+            self.game.draw_widget_icon(self.batch, icon, [x, y], size);
         }
     }
 }

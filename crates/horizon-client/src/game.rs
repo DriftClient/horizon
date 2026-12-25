@@ -1895,6 +1895,8 @@ struct Game<'a> {
     dragon_model: Option<horizon_client::mobs::Part>,
     /// Map textures waiting for the next HUD batch to upload them.
     map_patches: Vec<horizon_client::font::Patch>,
+    /// The HUD presenter's picture (`horizon_hooks::hud::Stage::set_image`).
+    hud_image: Option<std::sync::Arc<horizon_client::hud::pictures::Picture>>,
     /// The open overlay screen's own picture (`horizon_hooks::screens::Canvas::set_image`).
     overlay_image: Option<std::sync::Arc<horizon_client::hud::pictures::Picture>>,
     /// Client mods' dynamic textures (`native_dynamic_textures`): standalone GPU textures keyed
@@ -12073,6 +12075,7 @@ impl<'a> Game<'a> {
             dragon_model: prepared.dragon_model,
             map_patches: Vec::new(),
             overlay_image: None,
+            hud_image: None,
             dynamic_textures: Default::default(),
             dynamic_render_types: Default::default(),
             kept_models: Default::default(),

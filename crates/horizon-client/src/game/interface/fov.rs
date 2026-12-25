@@ -164,10 +164,12 @@ impl Game<'_> {
             valid_fov_modifier(modifier, base)
         });
         let target = self.zoomed_fov_target(target);
-        let snap_eye_height =
-            cfg!(feature = "horizon-extras") && self.settings.extras.pvp.tweaks.sneak_snap;
+        // A build without the extras still has them when its executable shows them itself.
+        let horizon_extras =
+            || cfg!(feature = "horizon-extras") || horizon_hooks::options::engine::attached();
+        let snap_eye_height = horizon_extras() && self.settings.extras.pvp.tweaks.sneak_snap;
         horizon_client::mobs::anim::set_legacy_crouch_pose(
-            cfg!(feature = "horizon-extras") && self.settings.extras.pvp.tweaks.legacy_crouch_pose,
+            horizon_extras() && self.settings.extras.pvp.tweaks.legacy_crouch_pose,
         );
         // A server's spectator camera on another entity: its eye height,
         // and its own field-of-view modifier when it is a player (vanilla's
