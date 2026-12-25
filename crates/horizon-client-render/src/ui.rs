@@ -478,6 +478,9 @@ fn with_skin(
                 self.batch.picture_quad(image, points, uv, tint);
             }
         }
+        fn pane(&mut self, pane: &horizon_hooks::shaders::Pane) {
+            self.batch.pane(pane);
+        }
     }
     if crate::hud::PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0 {
         return false;

@@ -1311,6 +1311,9 @@ impl horizon_hooks::title::Stage for FrontStage<'_> {
             self.batch.picture_quad(image, points, uv, rgba(r, g, b, a));
         }
     }
+    fn pane(&mut self, pane: &horizon_hooks::shaders::Pane) {
+        self.batch.pane(pane);
+    }
     fn icon(&mut self, button: usize, x: f32, y: f32, size: f32) {
         if let Some(Some((icon, _))) = self.icons.get(button) {
             let tint = argb_white(self.fade);

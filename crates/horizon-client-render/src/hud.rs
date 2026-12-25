@@ -2298,6 +2298,9 @@ pub struct HudBatch {
     pub(crate) text_blocks: Vec<[u8; 256]>,
     /// Screen's first vertex: the preceding HUD is part of its blurred background.
     pub blur_at: u32,
+    /// The layer of the panes drawn next, and how far the frame behind them is blurred.
+    pub pane_layer: u32,
+    pub pane_blur: f32,
     /// Player object profiles encountered while painting text this frame.
     pub inline_profiles: Vec<std::sync::Arc<serde_json::Value>>,
     /// The stock HUD's hotbar origin while that layer is drawing and in its post hooks.
@@ -2322,6 +2325,9 @@ pub enum OverlayDepth {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Blend {
     Picture(u64),
+    /// Panes (`crate::pane`) that show the frame as it was before the first of this
+    /// layer.
+    Pane(u32),
     /// A client mod's standalone dynamic GPU texture, keyed by handle.
     DynamicTexture(u32),
     /// Alpha blending with an isolated depth buffer, pixel scissor, and a standalone dynamic GPU texture.
@@ -2566,6 +2572,8 @@ impl HudBatch {
             game_time: 0.0,
             text_blocks: Vec::new(),
             blur_at: 0,
+            pane_layer: 0,
+            pane_blur: 0.5,
             inline_profiles: Vec::new(),
             stock_hotbar_origin: None,
             dynamic_commands: Vec::new(),
@@ -4146,6 +4154,9 @@ const GUI_ADDITIVE: wgpu::BlendState = wgpu::BlendState {
 };
 
 pub struct HudRenderer {
+    /// Made with the first pane; whether this part of the frame was looked at.
+    pub(crate) panes: Option<crate::pane::PanePass>,
+    pub(crate) panes_seen: bool,
     pictures: HashMap<u64, (Arc<pictures::Picture>, wgpu::BindGroup)>,
     dynamic_groups: HashMap<u32, (u64, wgpu::BindGroup)>,
     dynamic_missing_group: Option<wgpu::BindGroup>,
@@ -4484,6 +4495,8 @@ impl HudRenderer {
             depth_pipeline,
             depth_picture_pipeline,
             depth_overlay_pipeline,
+            panes: None,
+            panes_seen: false,
             through_walls_overlay_pipeline,
             depth_glint_pipeline,
             vignette_pipeline,
@@ -4618,6 +4631,11 @@ impl HudRenderer {
                 None,
             )
         });
+    }
+    pub(crate) fn make_panes(&mut self, device: &wgpu::Device) -> &mut crate::pane::PanePass {
+        self.panes.get_or_insert_with(|| {
+            crate::pane::PanePass::new(device, self.format, &self.uniform, self.coverage)
+        })
     }
     /// The pictures are made and uploaded again on the next `prepare`: a frame given up
     /// (#13624) dropped their uploads.
@@ -4824,6 +4842,18 @@ impl HudRenderer {
                 let pipeline = match blend {
                     Blend::Picture(id) => {
                         self.draw_picture(&mut pass, *id, range.clone(), coverage.is_some());
+                        continue;
+                    }
+                    Blend::Pane(_) => {
+                        if let Some(panes) = &self.panes {
+                            panes.draw(
+                                &mut pass,
+                                range.clone(),
+                                self.panes_seen,
+                                coverage.is_some(),
+                            );
+                            pass.set_bind_group(0, &self.group, &[]);
+                        }
                         continue;
                     }
                     Blend::DynamicTexture(handle) => {
@@ -8332,6 +8362,8 @@ texture=wide",
                 game_time: 0.0,
                 text_blocks: Vec::new(),
                 blur_at: 0,
+                pane_layer: 0,
+                pane_blur: 0.5,
                 inline_profiles: Vec::new(),
                 stock_hotbar_origin: None,
                 dynamic_commands: Vec::new(),
@@ -8380,6 +8412,8 @@ texture=wide",
             game_time: 0.0,
             text_blocks: Vec::new(),
             blur_at: 0,
+            pane_layer: 0,
+            pane_blur: 0.5,
             inline_profiles: Vec::new(),
             stock_hotbar_origin: None,
             dynamic_commands: Vec::new(),

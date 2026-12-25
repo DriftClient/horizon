@@ -114,6 +114,7 @@ pub mod packs;
 pub mod pad_cursor;
 pub mod pad_glyph;
 pub mod paged_maps;
+pub(crate) mod pane;
 pub mod par;
 pub mod particles;
 #[cfg(target_os = "linux")]

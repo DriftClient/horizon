@@ -101,6 +101,8 @@ pub trait Stage {
     fn set_image(&mut self, width: u32, height: u32, rgba: &[u8]);
     fn has_image(&self) -> bool;
     fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32);
+    /// A rectangle drawn with the executable's own shader (`crate::shaders::Pane`).
+    fn pane(&mut self, _pane: &crate::shaders::Pane) {}
     /// The picture of an icon button, by its place in the list, `size` GUI pixels wide.
     fn icon(&mut self, button: usize, x: f32, y: f32, size: f32);
     /// A row's picture, by its place in the list, cut off at the list's `top` and `bottom`, its

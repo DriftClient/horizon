@@ -736,6 +736,7 @@ pub use hdr::{Calibration as HdrCalibration, Output as HdrOutput};
 pub use output::{DisplayReading, EffectiveOutput, FrameConfiguration, FrameRequest};
 
 pub mod block_light;
+mod brought;
 mod custom_sky;
 mod displace;
 mod frame_policy;
@@ -830,6 +831,12 @@ pub use world_warp::WorldWarp;
 /// `apply_fog` mixes, and what a shader pack that fogs its stages itself reads
 /// (`Frame.fog_environment`, `fog_render`).
 pub(crate) fn fog_uniform(frame: &Frame) -> ([f32; 4], [f32; 4]) {
+    let fog = plain_fog_uniform(frame);
+    let open = sky_visible(frame) && !frame.end_sky && !frame.underwater;
+    if open { brought::fogged(fog) } else { fog }
+}
+
+fn plain_fog_uniform(frame: &Frame) -> ([f32; 4], [f32; 4]) {
     if let Some(f) = frame.fog {
         (
             f.color,
@@ -2117,6 +2124,8 @@ pub struct Renderer {
     stars: stars::Stars,
     /// Custom sky layers (`crate::custom_sky`), and the frame's from the game.
     custom_sky: custom_sky::CustomSky,
+    /// The executable's passes.
+    brought: brought::Brought,
     custom_sky_draws: Vec<crate::custom_sky::Draw>,
     /// The glowing entities' outline (`LevelRenderer.entityOutlineTarget`).
     entity_outline: entity_outline::EntityOutline,
@@ -5532,6 +5541,7 @@ impl Renderer {
         let section_uploads = upload::Uploads::with_chunk(&device, SECTION_UPLOAD_CHUNK);
         let stars = stars::Stars::new(&device, (frame_format, linear_light));
         let custom_sky = custom_sky::CustomSky::new(&device, (frame_format, linear_light));
+        let brought = brought::Brought::new(&device, (frame_format, linear_light));
         let entity_outline = entity_outline::EntityOutline::new(
             &device,
             (&entity_shader, &entity_layout, &entity_vertex),
@@ -5701,6 +5711,7 @@ impl Renderer {
             end_sky: end_sky::EndSky::default(),
             stars,
             custom_sky,
+            brought,
             custom_sky_draws: Vec::new(),
             entity_outline,
             panorama,
@@ -12669,6 +12680,20 @@ impl Renderer {
             (outline_base, outlined / 4),
             [self.config.width, self.config.height],
         );
+        self.brought.prepare(
+            &self.device,
+            &self.queue,
+            &brought::Now {
+                clip_from_place: jittered,
+                view: views.primary().posed_view(pose),
+                camera: frame.camera,
+                sun,
+                day: frame.sky.sky_light_factor,
+                size: [self.config.width, self.config.height],
+            },
+            !frame.title && frame.skybox && !frame.end_sky,
+            !frame.title && !frame.gui_only,
+        );
         self.custom_sky.prepare(
             &mut self.uploads,
             &mut encoder,
@@ -13682,10 +13707,16 @@ impl Renderer {
                     && !native_sky_pass
                     && !native_sky
                 {
-                    self.draw_visible_sky_disc(&mut pass, frame, pack_sky_visibility);
+                    if self.brought.has_sky() {
+                        self.brought
+                            .draw(&mut pass, horizon_hooks::shaders::Point::Sky);
+                        pass.set_bind_group(0, &self.group, &[]);
+                    } else {
+                        self.draw_visible_sky_disc(&mut pass, frame, pack_sky_visibility);
+                    }
                     // OptiFine custom sky layers, over the disc and sunrise and under the
                     // sun, moon and stars.
-                    if self.custom_sky.is_drawing() {
+                    if self.custom_sky.is_drawing() && !self.brought.has_sky() {
                         self.custom_sky.draw(&mut pass);
                         pass.set_bind_group(0, &self.group, &[]);
                     }
@@ -14358,7 +14389,11 @@ impl Renderer {
             if defer_sky {
                 pass.stage(self.own_timing.as_mut(), "sky");
                 pass.set_bind_group(0, &self.group, &[]);
-                if frame.skybox {
+                if frame.skybox && self.brought.has_sky() {
+                    self.brought
+                        .draw(&mut pass, horizon_hooks::shaders::Point::Sky);
+                    pass.set_bind_group(0, &self.group, &[]);
+                } else if frame.skybox {
                     pass.set_pipeline(&self.sky_base_after_solid);
                     pass.draw(0..3, 0..1);
                     if frame.sky.sunrise_color[3] > 0.001
@@ -14403,7 +14438,7 @@ impl Renderer {
                 {
                     pass.set_bind_group(0, &self.group, &[]);
                 }
-                if frame.dark_disc {
+                if frame.dark_disc && !self.brought.has_sky() {
                     pass.set_pipeline(&self.dark_disc_after_solid);
                     pass.draw(0..3, 0..1);
                 }
@@ -15316,6 +15351,11 @@ impl Renderer {
                     &mut primitive_stage,
                     world_primitives::STAGES - 1,
                 );
+            }
+            if !frame.title {
+                self.brought
+                    .draw(&mut pass, horizon_hooks::shaders::Point::World);
+                pass.set_bind_group(0, &self.group, &[]);
             }
             if hand_in_world {
                 pass.stage(self.own_timing.as_mut(), "hand");
@@ -16500,7 +16540,13 @@ impl Renderer {
             }
         }
         let blur_at = menu_blur.map_or(0, |_| frame.hud.blur_at);
-        self.hud.draw_range(
+        let behind = crate::pane::Behind {
+            device: &self.device,
+            queue: &self.queue,
+            frame: (!layered && self.config.usage.contains(wgpu::TextureUsages::COPY_SRC))
+                .then_some(target_texture),
+        };
+        self.hud.draw_with_panes(
             encoder,
             hud_target,
             coverage.as_ref(),
@@ -16509,6 +16555,7 @@ impl Renderer {
             [self.config.width, self.config.height],
             0..blur_at,
             timing.as_mut(),
+            &behind,
         );
         if let Some(radius) = menu_blur {
             let format = self.output.frame.overlay_format;
@@ -16554,7 +16601,13 @@ impl Renderer {
         {
             blur.release();
         }
-        self.hud.draw_range(
+        let behind = crate::pane::Behind {
+            device: &self.device,
+            queue: &self.queue,
+            frame: (!layered && self.config.usage.contains(wgpu::TextureUsages::COPY_SRC))
+                .then_some(target_texture),
+        };
+        self.hud.draw_with_panes(
             encoder,
             hud_target,
             coverage.as_ref(),
@@ -16563,6 +16616,7 @@ impl Renderer {
             [self.config.width, self.config.height],
             blur_at..frame.hud.vertices.len() as u32,
             timing.as_mut(),
+            &behind,
         );
         if overlay.real {
             self.own_timing = timing;

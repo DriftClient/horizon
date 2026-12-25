@@ -284,6 +284,10 @@ impl Canvas for OverlayCanvas<'_, '_> {
         }
     }
 
+    fn pane(&mut self, pane: &horizon_hooks::shaders::Pane) {
+        self.batch.pane(pane);
+    }
+
     fn item(&mut self, id: &str, x: f32, y: f32, size: f32) {
         if self.game.items().get(id).is_none() {
             return;

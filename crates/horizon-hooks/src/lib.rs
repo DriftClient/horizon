@@ -36,6 +36,7 @@ pub mod resources;
 pub mod screens;
 pub mod server_rules;
 pub mod settings;
+pub mod shaders;
 pub mod sound;
 pub mod title;
 pub mod tunnel;

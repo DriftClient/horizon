@@ -148,6 +148,15 @@ pub mod widgets {
     pub use horizon_hooks::widgets::{Control, Look, Sizes, Skin, Stage, register};
 }
 
+/// Shaders an executable brings, fog, and what it needs to drive them
+/// (`horizon_hooks::shaders`).
+pub mod shaders {
+    pub use horizon_hooks::shaders::{
+        Event, Facts, Fog, NUMBERS, PANE_NUMBERS, Pane, PaneShader, Pass, Point, SLOTS, clock,
+        events, facts, set, set_fog, set_pane_shader,
+    };
+}
+
 /// Resources an executable brings, under the player's packs (`horizon_hooks::resources`).
 pub mod resources {
     pub use horizon_hooks::resources::{Files, register};

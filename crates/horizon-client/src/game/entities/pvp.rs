@@ -345,6 +345,14 @@ impl Game<'_> {
         let now = self.started.elapsed().as_secs_f64();
         self.pvp.combo.attacked(id, now);
         self.pvp.reach.hit(distance, now);
+        if let (Some(eye), Some(player)) = (self.eye_position(), &self.player) {
+            let along = crate::game::view_vector(player.yaw, player.pitch);
+            let critical = self.critical_attack(1.0);
+            horizon_hooks::shaders::engine::happened(
+                horizon_hooks::shaders::Event::Attack { critical },
+                std::array::from_fn(|i| eye[i] + along[i] * distance),
+            );
+        }
     }
     /// A mouse press, counted for clicks per second while playing with a widget that shows them.
     pub(in crate::game) fn pvp_click(&mut self, button: MouseButton) {
@@ -1197,6 +1205,9 @@ impl hooks_hud::Stage for PresenterStage<'_, '_> {
             let [a, r, g, b] = argb.to_be_bytes();
             self.batch.picture_quad(image, points, uv, rgba(r, g, b, a));
         }
+    }
+    fn pane(&mut self, pane: &horizon_hooks::shaders::Pane) {
+        self.batch.pane(pane);
     }
     fn icon(&mut self, widget: usize, line: usize, x: f32, y: f32, size: f32) {
         if let Some(icon) = self.icons.get(widget).and_then(|w| w.get(line)) {

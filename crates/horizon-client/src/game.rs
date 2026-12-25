@@ -9475,6 +9475,18 @@ impl Game<'_> {
         let skin = std::mem::take(self.skin_frame.get_mut());
         let shader_game_time =
             horizon_client::gfx::shader_game_time(self.world.game_time, alpha as f32);
+        let facts =
+            self.player
+                .as_ref()
+                .filter(|_| !title)
+                .map(|player| horizon_hooks::shaders::Facts {
+                    position: [player.position.x, player.position.y, player.position.z],
+                    velocity: [player.velocity.x, player.velocity.y, player.velocity.z],
+                    on_ground: player.ground.on_ground,
+                    day: sky.sky_light_factor,
+                });
+        horizon_hooks::shaders::engine::set_facts(facts);
+        let own_sky = self.overworld_skybox() && horizon_hooks::shaders::engine::hides_bodies();
         let frame = Frame {
             weather: &weather,
             weather_time: horizon_client::weather::Time::new(self.world.game_time, alpha as f32),
@@ -9581,12 +9593,12 @@ impl Game<'_> {
             see_through: &see_through,
             world_primitives: world_geometry.batch_with(&self.pack.render.mod_pipelines),
             shadow_only: &shadow_only,
-            celestial: if self.settings.horizon.sky || title {
+            celestial: if (self.settings.horizon.sky && !own_sky) || title {
                 &celestial
             } else {
                 &[]
             },
-            stars: stars.filter(|_| self.settings.horizon.sky || title),
+            stars: stars.filter(|_| (self.settings.horizon.sky && !own_sky) || title),
             hand: &hand,
             hand_items: &hand_items,
             hand_fov_degrees: hud_fov,
