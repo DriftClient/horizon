@@ -60,6 +60,55 @@ fn steps(blur: f32, height: u32) -> (usize, f32) {
     (levels, (wanted / levels as f32).clamp(0.35, 1.0) * 1.5)
 }
 
+/// A part of the window in its pixels: left, top, right, bottom.
+type Part = [u32; 4];
+
+/// How far a blur of so many halvings can see, in window pixels: each step down reaches one and a
+/// half texels of what it reads, each step up two, and those double with every halving.
+const fn sight(levels: usize) -> u32 {
+    (6 << levels) + 4
+}
+
+/// The parts of a window of `size` the blur has to work on for panes at `areas`, none over
+/// another. All of it where little would be left out.
+fn parts(areas: &[[f32; 4]], size: [u32; 2], levels: usize) -> Vec<Part> {
+    let sight = sight(levels) as f32;
+    let mut all: Vec<Part> = Vec::new();
+    for [left, top, right, bottom] in areas {
+        let least = |v: f32| (v - sight).floor().max(0.0) as u32;
+        let most = |v: f32, side: u32| ((v + sight).ceil().max(0.0) as u32).min(side);
+        let mut part = [
+            least(*left),
+            least(*top),
+            most(*right, size[0]),
+            most(*bottom, size[1]),
+        ];
+        if right <= left || bottom <= top || part[0] >= part[2] || part[1] >= part[3] {
+            continue;
+        }
+        // Grown together with one it touches it can touch another.
+        while let Some(i) = all
+            .iter()
+            .position(|o| part[0] <= o[2] && o[0] <= part[2] && part[1] <= o[3] && o[1] <= part[3])
+        {
+            let o = all.swap_remove(i);
+            part = [
+                part[0].min(o[0]),
+                part[1].min(o[1]),
+                part[2].max(o[2]),
+                part[3].max(o[3]),
+            ];
+        }
+        all.push(part);
+    }
+    let covered = |p: &Part| u64::from(p[2] - p[0]) * u64::from(p[3] - p[1]);
+    let whole = u64::from(size[0]) * u64::from(size[1]);
+    if all.iter().map(covered).sum::<u64>() * 10 > whole * 7 {
+        return vec![[0, 0, size[0], size[1]]];
+    }
+    all
+}
+
 impl PanePass {
     /// `format` and `uniform` are the HUD's.
     pub(crate) fn new(
@@ -311,8 +360,8 @@ impl PanePass {
         true
     }
 
-    /// Blur `frame` as it is now for the panes that follow. Until this ran, and where it can't,
-    /// panes are plain.
+    /// Blur `frame` as it is now for the panes that follow, which lie at `areas`. Until this ran,
+    /// and where it can't, panes are plain.
     fn look(
         &mut self,
         device: &wgpu::Device,
@@ -321,19 +370,34 @@ impl PanePass {
         frame: &wgpu::Texture,
         size: [u32; 2],
         blur: f32,
+        areas: &[[f32; 4]],
     ) {
         let (levels, reach) = steps(blur, size[1]);
+        let parts = parts(areas, size, levels);
         if !self.ready(device, size, levels) {
             return;
         }
         let Some(t) = &self.targets else { return };
         self.tell(queue, reach);
-        encoder.copy_texture_to_texture(
-            frame.as_image_copy(),
-            t.source.as_image_copy(),
-            t.source.size(),
-        );
-        let mut step = |pipeline: &wgpu::RenderPipeline, from: &wgpu::BindGroup, to| {
+        for [left, top, right, bottom] in &parts {
+            let origin = wgpu::Origin3d {
+                x: *left,
+                y: *top,
+                z: 0,
+            };
+            let at = |texture| wgpu::TexelCopyTextureInfo {
+                origin,
+                ..wgpu::Texture::as_image_copy(texture)
+            };
+            let extent = wgpu::Extent3d {
+                width: right - left,
+                height: bottom - top,
+                depth_or_array_layers: 1,
+            };
+            encoder.copy_texture_to_texture(at(frame), at(&t.source), extent);
+        }
+        let mut step = |pipeline: &wgpu::RenderPipeline, from: &wgpu::BindGroup, level: usize| {
+            let to = &t.views[level];
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Pane blur"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -349,13 +413,23 @@ impl PanePass {
             });
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, from, &[]);
-            pass.draw(0..3, 0..1);
+            let halved = level as u32 + 1;
+            let [wide, tall] = size.map(|v| (v >> halved).max(1));
+            for part in &parts {
+                let (x, y) = (part[0] >> halved, part[1] >> halved);
+                let right = part[2].div_ceil(1 << halved).min(wide);
+                let bottom = part[3].div_ceil(1 << halved).min(tall);
+                if right > x && bottom > y {
+                    pass.set_scissor_rect(x, y, right - x, bottom - y);
+                    pass.draw(0..3, 0..1);
+                }
+            }
         };
-        for (from, to) in t.down.iter().zip(&t.views) {
-            step(&self.down, from, to);
+        for (level, from) in t.down.iter().enumerate() {
+            step(&self.down, from, level);
         }
-        for (from, to) in t.up.iter().zip(&t.views).rev() {
-            step(&self.up, from, to);
+        for (level, from) in t.up.iter().enumerate().rev() {
+            step(&self.up, from, level);
         }
     }
 
@@ -472,19 +546,35 @@ pub(crate) struct Behind<'a> {
     pub frame: Option<&'a wgpu::Texture>,
 }
 
-/// Where in `vertices` the frame has to be looked at: before the first pane of each layer.
-pub(crate) fn looks(batch: &HudBatch, vertices: &std::ops::Range<u32>) -> Vec<u32> {
+/// Where in `vertices` the frame has to be looked at: before the first pane of each layer. With
+/// where the panes lie that see it, in window pixels: left, top, right, bottom.
+pub(crate) fn looks(
+    batch: &HudBatch,
+    vertices: &std::ops::Range<u32>,
+) -> Vec<(u32, Vec<[f32; 4]>)> {
     let mut last = None;
-    let mut all = Vec::new();
+    let mut all: Vec<(u32, Vec<[f32; 4]>)> = Vec::new();
     for (range, blend) in &batch.blends {
         if let Blend::Pane(layer) = blend
             && range.start >= vertices.start
             && range.start < vertices.end
-            && last != Some(*layer)
-            && all.len() < FRESH
         {
-            last = Some(*layer);
-            all.push(range.start);
+            if last != Some(*layer) && all.len() < FRESH {
+                last = Some(*layer);
+                all.push((range.start, Vec::new()));
+            }
+            let Some((_, areas)) = all.last_mut() else {
+                continue;
+            };
+            // A pane is two triangles; panes in a row are one run.
+            let run = &batch.vertices[range.start as usize..range.end as usize];
+            areas.extend(run.chunks(6).map(|pane| {
+                let start = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+                pane.iter().fold(start, |[l, t, r, b], vertex| {
+                    let [x, y] = vertex.pos.map(|v| v * batch.scale);
+                    [l.min(x), t.min(y), r.max(x), b.max(y)]
+                })
+            }));
         }
     }
     all
@@ -518,7 +608,7 @@ impl crate::hud::HudRenderer {
             }
         }
         let mut at = vertices.start;
-        for stop in looks {
+        for (stop, areas) in looks {
             self.draw_range(
                 encoder,
                 target,
@@ -538,6 +628,7 @@ impl crate::hud::HudRenderer {
                     frame,
                     size,
                     batch.pane_blur,
+                    &areas,
                 );
                 self.panes_seen = panes.targets.is_some();
             }
@@ -576,11 +667,23 @@ mod tests {
         batch.pane(&pane(0.0, false));
         batch.quad([[0.0; 2]; 4], [[0.0; 2]; 4], u32::MAX);
         batch.pane(&pane(30.0, false));
-        assert_eq!(looks(&batch, &(0..batch.vertices.len() as u32)), [0]);
+        let at = |from: u32| -> Vec<u32> {
+            let looks = looks(&batch, &(from..batch.vertices.len() as u32));
+            looks.into_iter().map(|(at, _)| at).collect()
+        };
+        assert_eq!(at(0), [0]);
         batch.pane(&pane(60.0, true));
-        assert_eq!(looks(&batch, &(0..batch.vertices.len() as u32)), [0, 18]);
+        let at = |from: u32| -> Vec<u32> {
+            let looks = looks(&batch, &(from..batch.vertices.len() as u32));
+            looks.into_iter().map(|(at, _)| at).collect()
+        };
+        assert_eq!(at(0), [0, 18]);
         // A part that starts later looks for itself.
-        assert_eq!(looks(&batch, &(6..batch.vertices.len() as u32)), [12, 18]);
+        assert_eq!(at(6), [12, 18]);
+        // Each knows where its own panes lie.
+        let areas = looks(&batch, &(0..batch.vertices.len() as u32));
+        assert_eq!((areas[0].1.len(), areas[1].1.len()), (2, 1));
+        assert!(areas[1].1[0][0] >= 59.0 * batch.scale);
         // Cut away entirely it draws nothing.
         let before = batch.vertices.len();
         batch.pane(&Pane {
@@ -592,6 +695,31 @@ mod tests {
             ..pane(0.0, false)
         });
         assert_eq!(batch.vertices.len(), before);
+    }
+
+    #[test]
+    fn only_what_panes_can_see_is_blurred() {
+        let size = [1920, 1080];
+        let near = [
+            [10.0, 10.0, 110.0, 40.0],
+            [10.0, 50.0, 90.0, 80.0],
+            [1800.0, 1000.0, 1900.0, 1070.0],
+        ];
+        let sight = sight(3);
+        let all = parts(&near, size, 3);
+        // Two that see the same share a part, and none leaves the window.
+        assert_eq!(all[0], [0, 0, 110 + sight, 80 + sight]);
+        assert_eq!(all[1], [1800 - sight, 1000 - sight, 1920, 1080]);
+        assert_eq!(all.len(), 2);
+        let wide = [[0.0, 0.0, 1920.0, 800.0]];
+        assert_eq!(parts(&wide, size, 3), [[0, 0, 1920, 1080]]);
+        assert!(parts(&[[0.0; 4]], size, 3).is_empty());
+        // As far as the taps in `pane_blur.wgsl` go.
+        for levels in 1..=LEVELS {
+            let down: f32 = (0..levels).map(|i| 1.5 * f32::from(1u16 << i)).sum();
+            let up: f32 = (1..levels).map(|i| 2.0 * f32::from(2u16 << i)).sum();
+            assert!(super::sight(levels) as f32 >= down + up + 2.0);
+        }
     }
 
     #[test]
