@@ -683,6 +683,26 @@ pub fn window_title() -> &'static str {
     WINDOW_TITLE.get().copied().unwrap_or("Horizon")
 }
 
+/// The engine's version line, led by the product's name when the executable gave one.
+pub fn version_line(engine: &str) -> String {
+    match WINDOW_TITLE.get() {
+        Some(product) => format!("{product} · {engine}"),
+        None => engine.to_owned(),
+    }
+}
+
+static APP_ID: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Supply the desktop application identifier once, before the first window opens.
+pub fn set_app_id(id: &'static str) -> Result<(), &'static str> {
+    APP_ID.set(id)
+}
+
+/// Desktop application identifier, matched by a desktop entry on Linux.
+pub fn app_id() -> &'static str {
+    APP_ID.get().copied().unwrap_or("horizon")
+}
+
 /// The PNG the windows show as their icon, given once at startup by the layer that brands the
 /// game (the engine has none of its own).
 static ICON_PNG: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();

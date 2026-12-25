@@ -122,10 +122,13 @@ impl Loading {
         let attributes = horizon_client::window::with_icon(
             Window::default_attributes().with_title(horizon_client::window::window_title()),
         );
-        // Wayland names the window by its app id, which the horizon.desktop entry matches.
+        // Wayland names the window by its app id, which the desktop entry (horizon.desktop by
+        // default) matches.
         #[cfg(target_os = "linux")]
         let attributes = winit::platform::wayland::WindowAttributesExtWayland::with_name(
-            attributes, "horizon", "horizon",
+            attributes,
+            horizon_client::window::app_id(),
+            horizon_client::window::app_id(),
         );
         // `--offscreen` renders into a texture: its window would only show white.
         let window_step = startup::step("window.create");
