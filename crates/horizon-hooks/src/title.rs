@@ -25,6 +25,8 @@ impl Title {
 pub enum Opens {
     /// The Mods screen.
     Mods,
+    /// The registered screen with this id ([`crate::screens::OverlayScreen`]), over the title.
+    Screen(&'static str),
 }
 
 /// A button of a screen a [`Front`] draws, in GUI pixels.

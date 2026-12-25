@@ -58,6 +58,11 @@ impl Game<'_> {
             Action::Credits => {
                 self.open_options_at(true, horizon_client::options_ui::Page::Credits)
             }
+            Action::Overlay(id) => {
+                if let Some(screen) = horizon_hooks::screens::engine::find(id) {
+                    self.open_overlay_screen(screen);
+                }
+            }
             Action::Mods => self.open_options_at(true, horizon_client::options_ui::Page::Mods),
             Action::OpenUri(uri) => packs::open_uri(&uri),
             Action::CopyText(text) => {

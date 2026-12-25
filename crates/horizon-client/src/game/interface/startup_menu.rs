@@ -54,6 +54,8 @@ pub(super) struct StartupMenu {
     /// the screen it leaves (`Screen.clearFocus`).
     focus_screen: u64,
     pub pending: Option<PendingWorldEntry>,
+    /// A registered screen asked for before the game that shows it was there.
+    pending_overlay: Option<&'static str>,
     pub reload_packs: bool,
     /// Browse mods' worker (`mod_browser`).
     mod_jobs: super::mod_browser::Jobs,
@@ -220,6 +222,14 @@ impl StartupMenu {
         }
         if let Some(focus) = self.key_focus.take() {
             game.key_focus_adopt(focus, self.key_slider_edit);
+        }
+        if let Some(screen) = self
+            .pending_overlay
+            .take()
+            .filter(|_| game.title.is_some() && game.screen == Screen::Playing)
+            .and_then(horizon_hooks::screens::engine::find)
+        {
+            game.open_overlay_screen(screen);
         }
     }
 
@@ -923,6 +933,7 @@ impl Loading {
             Action::Language => self.open_menu_options(Page::Language),
             Action::Sounds => self.open_menu_options(Page::Sound),
             Action::Credits => self.open_menu_options(Page::Credits),
+            Action::Overlay(id) => self.menu.pending_overlay = Some(id),
             Action::Mods => {
                 list_menu_mods(&mut self.settings.mods);
                 self.open_menu_options(Page::Mods);

@@ -1,6 +1,7 @@
 //! Registered overlay screens (`horizon_hooks::screens`): drawn over the
-//! world, not pausing. The engine opens, closes and draws whichever screen
-//! is registered under the current `Screen::Overlay` id and forwards its
+//! world, not pausing, or over the title when one of its buttons opens it. The
+//! engine opens, closes and draws whichever screen is registered under the
+//! current `Screen::Overlay` id and forwards its
 //! trigger key, digits, Escape, clicks and trigger release to it; what the
 //! screen offers and does is the registering crate's.
 
@@ -38,7 +39,8 @@ impl Game<'_> {
         self.overlay_image = None;
         self.screen = Screen::Playing;
         self.audio.resume();
-        self.capture(true);
+        // Over the title the pointer stays free.
+        self.capture(self.title.is_none());
     }
 
     /// The screen was already replaced (a server-driven close): deliver
