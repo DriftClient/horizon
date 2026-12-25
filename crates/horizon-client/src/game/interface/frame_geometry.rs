@@ -3,6 +3,7 @@
 //! `first_person_arm`) and the rain and snow around the camera (`weather_geometry`).
 use super::*;
 use horizon_client::breaking::CrackSprite;
+use horizon_client::pvp::SwingStyle;
 
 impl Game<'_> {
     /// The cracks to draw and their stage sprites: our own mining and the other players'
@@ -273,17 +274,25 @@ impl Game<'_> {
         // FirstPersonHandsAndItemsRenderer: the swing goes to the hand that
         // swings; each hand has its inverse arm height (the swap scale is 1
         // for every item but spears).
-        let swing = self.swing.animation(a);
+        let shown = self.shown_swing();
+        let (swing, swinging) = (shown.animation(a), shown.attack_hand());
+        // PvP & HUD: how the hands look.
+        let view = self.settings.extras.pvp.hand;
         let attacks = Hand::BOTH.map(|h| {
-            if self.swing.attack_hand() == h {
+            if swinging == h && view.swing != SwingStyle::Still {
                 swing
             } else {
                 0.0
             }
         });
-        let heights = self.heights.interpolated(a);
+        let heights = if view.no_switch {
+            [1.0; 2]
+        } else {
+            self.heights.interpolated(a)
+        };
         // The hand sway: both hands turn by a tenth of the bobs' lag.
-        let to_world = self.sway.to_world(a, &self.view);
+        let sway = f32::from(view.sway) / 100.0;
+        let to_world = self.sway.to_world_by(a, &self.view, sway);
         let eye = self.eye_position().unwrap_or_default();
         let light = self.world.light(
             eye[0].floor() as i32,
@@ -356,6 +365,21 @@ impl Game<'_> {
             };
             // The main hand on its arm, the off hand on the other one.
             let left = self.settings.main_hand_left != (hand == Hand::Off);
+            // PvP & HUD's place of the hands, turned and sized about where the arm holds.
+            let to_world = match view.pose(hand == Hand::Off, left) {
+                Some(pose) => {
+                    let side = if left { -1.0 } else { 1.0 };
+                    let held = glam::Vec3::new(side * 0.56, -0.52, -0.72);
+                    to_world
+                        * glam::Mat4::from_translation(held)
+                        * native_hooks::hand_pose_matrix(pose)
+                        * glam::Mat4::from_translation(-held)
+                }
+                None => to_world,
+            };
+            if hand == Hand::Off && view.hide_off {
+                continue;
+            }
             // A Legacy sword held up hides the off hand's shield.
             if hand == Hand::Off && legacy_block {
                 continue;
@@ -364,7 +388,7 @@ impl Game<'_> {
                 // renderArmWithItem: only the main hand's empty arm shows,
                 // on the main arm (the left one with the main hand set to
                 // left), and not while the player is invisible.
-                if hand == Hand::Off || self.own_invisible() {
+                if hand == Hand::Off || self.own_invisible() || view.hide_empty {
                     continue;
                 }
                 // renderPlayerArm
@@ -471,6 +495,23 @@ impl Game<'_> {
                     ItemPose::Stab
                 }
                 _ => ItemPose::Swing,
+            };
+            let pose = match pose {
+                ItemPose::Eat { .. } if view.no_eat => ItemPose::Using,
+                pose => pose,
+            };
+            // A swing in place: without the way item_pose lets it travel.
+            let to_world = if view.swing == SwingStyle::InPlace && matches!(pose, ItemPose::Swing) {
+                let pi = std::f32::consts::PI;
+                let (root, side) = (attack.sqrt(), if left { -1.0 } else { 1.0 });
+                to_world
+                    * glam::Mat4::from_translation(glam::Vec3::new(
+                        side * 0.4 * (root * pi).sin(),
+                        -0.2 * (root * pi * 2.0).sin(),
+                        0.2 * (attack * pi).sin(),
+                    ))
+            } else {
+                to_world
             };
             let mut m = to_world
                 * horizon_client::first_person::item_pose(left, inverse_height, attack, pose);

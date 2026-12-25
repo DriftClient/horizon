@@ -18,6 +18,8 @@ pub struct Look {
     pub legacy_block: bool,
     /// The hand doesn't dip after a hit, as in 1.8.9.
     pub legacy_swing: bool,
+    /// A hit's swing in first person takes as long as the attack cooldown, not its usual ticks.
+    pub paced_swing: bool,
     /// No attack indicator under the crosshair or beside the hotbar.
     pub hide_attack_indicator: bool,
     /// The `entity.player.attack.*` sounds a server sends are left out (1.9 added them with the
@@ -58,6 +60,7 @@ impl Default for Look {
             legacy_pose: false,
             legacy_block: false,
             legacy_swing: false,
+            paced_swing: false,
             hide_attack_indicator: false,
             mute_attack_sounds: false,
             hide_attack_particles: false,
@@ -93,6 +96,33 @@ impl Look {
     }
 }
 
+/// How the finished world looks, before the HUD is drawn over it.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Picture {
+    /// How much of the frames before stays, 0 to 1 at 60 frames a second.
+    pub blur: f32,
+    /// 0 for none.
+    pub sharpness: f32,
+    /// 1 as it is, 0 grey.
+    pub saturation: f32,
+    /// 1 as it is.
+    pub contrast: f32,
+    /// -1 cold, 0 as it is, 1 warm.
+    pub warmth: f32,
+}
+impl Default for Picture {
+    fn default() -> Self {
+        Self {
+            blur: 0.0,
+            sharpness: 0.0,
+            saturation: 1.0,
+            contrast: 1.0,
+            warmth: 0.0,
+        }
+    }
+}
+
 /// What the renderer reads each frame.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -101,6 +131,8 @@ pub struct Frame {
     pub outline: Option<(u32, f32)>,
     /// That outline's edges join in round corners and never add up where they cross.
     pub outline_joined: bool,
+    /// The world's sharpness, colours and motion blur.
+    pub picture: Picture,
     /// The hurt overlay's texel, 0 for vanilla's.
     pub hurt_texel: u32,
     /// The enchantment glint's texel (RGB bytes then 0xFF, `unpack4x8unorm`'s order), 0 for
@@ -207,6 +239,9 @@ pub fn update(change: impl FnOnce(&mut Look)) {
     if next.legacy_swing != before.legacy_swing {
         cur.legacy_swing = next.legacy_swing;
     }
+    if next.paced_swing != before.paced_swing {
+        cur.paced_swing = next.paced_swing;
+    }
     if next.water_sight != before.water_sight {
         cur.water_sight = next.water_sight;
     }
@@ -215,6 +250,9 @@ pub fn update(change: impl FnOnce(&mut Look)) {
     }
     if next.items_lie != before.items_lie {
         cur.items_lie = next.items_lie;
+    }
+    if next.frame.picture != before.frame.picture {
+        cur.frame.picture = next.frame.picture;
     }
     if next.frame.outline_joined != before.frame.outline_joined {
         cur.frame.outline_joined = next.frame.outline_joined;

@@ -583,11 +583,12 @@ impl Game<'_> {
             .map_or(DEFAULT_CROSSBOW_CHARGE_TICKS, |stack| {
                 self.crossbow_charge_preview(stack, &p.random)
             });
-        let attack = (self.swing.old_animation, self.swing.animation);
-        let swinging = self.swing.swinging();
+        let swing = *self.shown_swing();
+        let attack = (swing.old_animation, swing.animation);
+        let swinging = swing.swinging();
         // currentSwing.hand().asArm(mainArm).
         let swing_right_arm = swinging.then(|| {
-            (self.swing.attack_hand() == mod_api::client::first_person::Hand::Main)
+            (swing.attack_hand() == mod_api::client::first_person::Hand::Main)
                 != self.settings.main_hand_left
         });
         // LivingEntity.isVisuallySwimming and Entity.isInWater.

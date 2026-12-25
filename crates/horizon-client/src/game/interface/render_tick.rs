@@ -377,10 +377,11 @@ impl Game<'_> {
         // drawn on the HUD by draw_spyglass.
         let fx = &self.screen_fx;
         let overlays = hud_overlays::CameraOverlays {
-            vignette: self.vignette_shown().then_some((
-                fx.vignette_brightness,
-                self.border.warning_strength(p.position.x, p.position.z),
-            )),
+            vignette: (self.vignette_shown() && !self.settings.extras.pvp.picture.no_vignette)
+                .then_some((
+                    fx.vignette_brightness,
+                    self.border.warning_strength(p.position.x, p.position.z),
+                )),
             first_person: self.camera_type.is_first_person(),
             scoping: self.scoping(),
             game_time_delta: self.clock.game_time_delta_ticks(),

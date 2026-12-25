@@ -1688,6 +1688,11 @@ impl Game<'_> {
     }
     pub(super) fn chat_click(&mut self) {
         let cursor = self.cursor.input();
+        // The HUD's presenter lies under the chat's box and over nothing else.
+        let presenter = horizon_hooks::hud::engine::presenter();
+        if presenter.is_some_and(|presenter| presenter.click(cursor)) {
+            return;
+        }
         let height = self.renderer.as_ref().map_or(720.0, |r| {
             HudBatch::new(
                 [r.config.width, r.config.height],

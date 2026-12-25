@@ -46,6 +46,8 @@ pub(in crate::game) struct PvpState {
     pub(in crate::game) boxes: Vec<(pvp_hud::WidgetId, [f32; 4])>,
     /// The HUD editor, while it is open.
     pub(in crate::game) editor: Option<crate::game::hud_editor::HudEditor>,
+    /// Pictures a presenter keeps, by its numbers.
+    pictures: std::collections::HashMap<u32, Arc<Picture>>,
     /// The open chat's box holds a chat search's query (Ctrl+F).
     pub(in crate::game) chat_search: bool,
     /// What the chat box held when the search borrowed it.
@@ -269,6 +271,10 @@ impl Game<'_> {
     /// Its hand, which doesn't dip after a hit.
     pub(in crate::game) fn pvp_legacy_swing(&self) -> bool {
         self.legacy_pose()[2]
+    }
+    /// A hit's swing takes as long as the attack cooldown.
+    pub(in crate::game) fn pvp_paced_swing(&self) -> bool {
+        self.swing_paced()
     }
     /// Combat feel Legacy hides the attack indicator unless the player keeps it.
     pub(in crate::game) fn pvp_hides_attack_indicator(&self) -> bool {
@@ -907,14 +913,18 @@ impl Game<'_> {
         let mut widgets = widgets.to_vec();
         widgets.push(self.readings());
         let image = self.hud_image.take();
+        let pictures = std::mem::take(&mut self.pvp.pictures);
         let mut stage = PresenterStage {
             game: self,
             batch,
             icons,
             image,
+            pictures,
         };
         presenter.draw(&widgets, &mut stage);
-        self.hud_image = stage.image;
+        let (image, pictures) = (stage.image, stage.pictures);
+        self.hud_image = image;
+        self.pvp.pictures = pictures;
     }
     /// A widget line's picture at `size` GUI pixels.
     fn draw_widget_icon(&self, batch: &mut HudBatch, icon: &Icon, [x, y]: [f32; 2], size: f32) {
@@ -1139,6 +1149,7 @@ struct PresenterStage<'g, 'a> {
     batch: &'a mut HudBatch,
     icons: Vec<Vec<Icon>>,
     image: Option<Arc<Picture>>,
+    pictures: std::collections::HashMap<u32, Arc<Picture>>,
 }
 
 impl hooks_hud::Stage for PresenterStage<'_, '_> {
@@ -1150,6 +1161,25 @@ impl hooks_hud::Stage for PresenterStage<'_, '_> {
     }
     fn covered(&self) -> bool {
         self.game.debug
+    }
+    fn keep_picture(&mut self, id: u32, width: u32, height: u32, pixels: &[u8]) {
+        if let Some(image) = Picture::from_rgba(width, height, pixels.to_vec()) {
+            self.pictures.insert(id, image);
+        }
+    }
+    fn drop_picture(&mut self, id: u32) {
+        self.pictures.remove(&id);
+    }
+    fn picture(&mut self, id: u32, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32) -> bool {
+        let Some(image) = self.pictures.get(&id) else {
+            return false;
+        };
+        let [a, r, g, b] = argb.to_be_bytes();
+        self.batch.picture_quad(image, points, uv, rgba(r, g, b, a));
+        true
+    }
+    fn cursor(&self) -> Option<(f32, f32)> {
+        (self.game.screen == crate::game::Screen::Chat).then(|| self.game.cursor.input())
     }
     fn set_image(&mut self, width: u32, height: u32, pixels: &[u8]) {
         if let Some(image) = Picture::from_rgba(width, height, pixels.to_vec()) {

@@ -136,6 +136,8 @@ pub struct Extras {
     /// Fullbright's key (`key.fullbright`), kept here like `emote_key`: unbound by default, so
     /// the switch in the Video settings is the only way to it until a player picks a key.
     pub fullbright_key: String,
+    /// The changed keys of mappings other crates registered (`horizon_hooks::actions`).
+    pub registered_keys: Vec<(String, String)>,
     /// A new chat line slides in from the left while it fades in (`Chat::layout`).
     pub chat_animation: bool,
     /// The indicator bar at the left of a chat line (on by default, as vanilla).
@@ -221,6 +223,7 @@ impl Default for Extras {
             last_shader_pack: String::new(),
             emote_key: crate::keybinds::KeyBinds::default_of("key.emote").into(),
             fullbright_key: crate::keybinds::KeyBinds::default_of("key.fullbright").into(),
+            registered_keys: Vec::new(),
             chat_animation: false,
             chat_indicator: true,
             no_ai: false,
@@ -390,6 +393,10 @@ impl Extras {
                 "lastShaderPack" => e.last_shader_pack = untrimmed.to_owned(),
                 EMOTE_KEY if value.starts_with("key.") => e.emote_key = value.to_owned(),
                 FULLBRIGHT_KEY if value.starts_with("key.") => e.fullbright_key = value.to_owned(),
+                name if name.starts_with("key_") && value.starts_with("key.") => {
+                    let name = name.trim_start_matches("key_").to_owned();
+                    e.registered_keys.push((name, value.to_owned()));
+                }
                 "chatAnimation" => e.chat_animation = flag(e.chat_animation),
                 "chatIndicator" => e.chat_indicator = flag(e.chat_indicator),
                 horizon_core::no_ai::KEY => e.no_ai = flag(e.no_ai),
@@ -486,6 +493,9 @@ impl Extras {
         );
         text.push_str(&format!("{EMOTE_KEY}:{}\n", self.emote_key));
         text.push_str(&format!("{FULLBRIGHT_KEY}:{}\n", self.fullbright_key));
+        for (name, key) in &self.registered_keys {
+            text.push_str(&format!("key_{name}:{key}\n"));
+        }
         text.push_str(&format!("shaderPackKey:{}\n", self.shader_pack_key));
         text.push_str(&format!("lastShaderPack:{}\n", self.last_shader_pack));
         self.pvp.serialize(&mut text);

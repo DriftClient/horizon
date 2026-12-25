@@ -1077,6 +1077,9 @@ impl Game<'_> {
     /// where the server holds fullbright off too, so the key does nothing else there (the
     /// settings row is hidden in that state, and the key says nothing either).
     pub(super) fn fullbright_key_press(&mut self, name: &str) -> bool {
+        if self.presenter_key_press(name) {
+            return true;
+        }
         if self.screen != Screen::Playing
             || self.settings.keys.get("key.fullbright") != name
             || name == "key.keyboard.unknown"
@@ -1085,6 +1088,20 @@ impl Game<'_> {
         }
         self.set_fullbright(!self.fullbright());
         true
+    }
+    /// A registered mapping without a default key, which the HUD's presenter may act on.
+    fn presenter_key_press(&self, name: &str) -> bool {
+        if self.screen != Screen::Playing || name == "key.keyboard.unknown" {
+            return false;
+        }
+        let Some(presenter) = horizon_hooks::hud::engine::presenter() else {
+            return false;
+        };
+        let registered = horizon_hooks::actions::engine::all().iter();
+        let mut ours = registered
+            .flat_map(|of| of.iter())
+            .filter(|of| of.1 == "key.keyboard.unknown" && self.settings.keys.get(of.0) == name);
+        ours.any(|of| presenter.action(of.0))
     }
 }
 

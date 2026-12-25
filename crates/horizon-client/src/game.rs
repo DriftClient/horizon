@@ -1679,6 +1679,8 @@ struct Game<'a> {
     level_up_sound: horizon_client::entities::LevelUpSound,
     /// The arm swing (`LivingEntity.SwingState`) and how many swings started.
     swing: horizon_client::first_person::SwingState,
+    /// The swing of a hit as `Look::paced_swing` shows it; nothing but pictures reads it.
+    paced_swing: horizon_client::first_person::SwingState,
     swings_started: u32,
     /// The host's own swings already broadcast to the LAN guests
     /// (`LivingEntity.swing` to the tracking players): `swings_started`
@@ -11963,6 +11965,7 @@ impl<'a> Game<'a> {
             ordered: Default::default(),
             level_up_sound: Default::default(),
             swing: Default::default(),
+            paced_swing: Default::default(),
             swings_started: 0,
             host_swings_sent: 0,
             predicted_swings: 0,

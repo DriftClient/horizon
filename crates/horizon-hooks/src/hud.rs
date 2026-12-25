@@ -102,6 +102,25 @@ pub trait Stage {
     fn set_image(&mut self, width: u32, height: u32, rgba: &[u8]);
     fn has_image(&self) -> bool;
     fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32);
+    /// Keep a picture under a number of the presenter's own, besides [`Self::set_image`]'s: an
+    /// image or a frame of one. It stays until it is given anew or dropped.
+    fn keep_picture(&mut self, _id: u32, _width: u32, _height: u32, _rgba: &[u8]) {}
+    /// Let one go.
+    fn drop_picture(&mut self, _id: u32) {}
+    /// A quad of a kept picture; whether there is one under this number.
+    fn picture(
+        &mut self,
+        _id: u32,
+        _points: [[f32; 2]; 4],
+        _uv: [[f32; 2]; 4],
+        _argb: u32,
+    ) -> bool {
+        false
+    }
+    /// The mouse while it is free over the HUD, which is while the chat is open.
+    fn cursor(&self) -> Option<(f32, f32)> {
+        None
+    }
     /// The picture of a line of `widgets`, `size` GUI pixels wide.
     fn icon(&mut self, widget: usize, line: usize, x: f32, y: f32, size: f32);
 }
@@ -110,6 +129,16 @@ pub trait Stage {
 /// where. The engine then draws none and its own HUD editor has nothing to move.
 pub trait Presenter: Sync {
     fn draw(&self, widgets: &[Widget], stage: &mut dyn Stage);
+    /// The left button was pressed at a place on the HUD while the chat is open; whether it was
+    /// meant for something there.
+    fn click(&self, _at: (f32, f32)) -> bool {
+        false
+    }
+    /// The key of a registered mapping ([`crate::actions::register`]) went down during play;
+    /// whether it was one of the presenter's.
+    fn action(&self, _mapping: &'static str) -> bool {
+        false
+    }
 }
 
 static PRESENTERS: Registry<dyn Presenter> = Registry::new();

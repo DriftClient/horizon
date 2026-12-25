@@ -577,10 +577,17 @@ impl Pvp {
         look.legacy_pose = c.legacy && c.hold;
         look.legacy_block = c.legacy && c.block;
         look.legacy_swing = c.legacy && c.swing;
+        look.paced_swing = c.legacy && c.swing && c.paced;
         look.hide_attack_indicator = c.legacy && !c.indicator;
         look.mute_attack_sounds = c.legacy && c.sounds;
         look.hide_attack_particles = c.legacy && c.particles;
         look.frame.outline = self.outline.stroke();
+        let (p, part) = (self.picture, |v: u8| f32::from(v) / 100.0);
+        look.frame.picture.blur = part(p.blur);
+        look.frame.picture.sharpness = part(p.sharpness);
+        look.frame.picture.saturation = part(p.saturation);
+        look.frame.picture.contrast = part(p.contrast);
+        look.frame.picture.warmth = f32::from(p.warmth) / 100.0;
         look.frame.outline_joined = self.outline.joined;
         look.frame.hurt_texel = self.hit.texel();
         look.frame.glint = t.glint_texel();
@@ -831,6 +838,8 @@ pub struct Combat {
     pub hold: bool,
     /// Under Legacy, the hand doesn't dip after a hit.
     pub swing: bool,
+    /// With `swing`, a hit's swing is stretched over the attack cooldown.
+    pub paced: bool,
     /// Under Legacy, the sweep and the damage hearts are left out.
     pub particles: bool,
     /// Keep the attack indicator under Legacy (1.8.9 had none).
@@ -850,10 +859,207 @@ impl Default for Combat {
             block: true,
             hold: true,
             swing: true,
+            paced: false,
             particles: true,
             indicator: false,
             sounds: false,
             rules: false,
+        }
+    }
+}
+
+/// Where a hand and what it holds are drawn in first person, off vanilla's place. Lengths are
+/// hundredths of a block, turns degrees; the left side mirrors the right one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HandPlace {
+    /// Outward, up, and away.
+    pub at: [i8; 3],
+    /// Up and down, left and right, and about its own axis.
+    pub turn: [i16; 3],
+    /// In percent.
+    pub size: u8,
+}
+impl Default for HandPlace {
+    fn default() -> Self {
+        Self {
+            at: [0; 3],
+            turn: [0; 3],
+            size: 100,
+        }
+    }
+}
+impl HandPlace {
+    /// Translation, rotation in degrees and scale on the `left` or right; `None` for vanilla's.
+    pub fn pose(&self, left: bool) -> Option<[f32; 7]> {
+        if *self == Self::default() {
+            return None;
+        }
+        let side = if left { -1.0 } else { 1.0 };
+        let [x, y, z] = self.at.map(|v| f32::from(v) / 100.0);
+        let [pitch, yaw, roll] = self.turn.map(f32::from);
+        let size = f32::from(self.size) / 100.0;
+        Some([x * side, y, -z, pitch, yaw * side, roll * side, size])
+    }
+    fn set(&mut self, key: &str, value: &str) -> bool {
+        match key {
+            "X" => self.at[0] = signed(value, 100, self.at[0]),
+            "Y" => self.at[1] = signed(value, 100, self.at[1]),
+            "Z" => self.at[2] = signed(value, 100, self.at[2]),
+            "Pitch" => self.turn[0] = signed(value, 180, self.turn[0]),
+            "Yaw" => self.turn[1] = signed(value, 180, self.turn[1]),
+            "Roll" => self.turn[2] = signed(value, 180, self.turn[2]),
+            "Size" => self.size = num(value, (20, 200), self.size),
+            _ => return false,
+        }
+        true
+    }
+    fn write(&self, out: &mut String, name: &str) {
+        use std::fmt::Write as _;
+        let ([x, y, z], [pitch, yaw, roll]) = (self.at, self.turn);
+        let _ = write!(
+            out,
+            "{name}X:{x}\n{name}Y:{y}\n{name}Z:{z}\n{name}Pitch:{pitch}\n{name}Yaw:{yaw}\n{name}Roll:{roll}\n{name}Size:{}\n",
+            self.size,
+        );
+    }
+}
+
+/// How a swing looks in first person.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SwingStyle {
+    #[default]
+    Vanilla,
+    /// The item turns where it is, without travelling across the screen.
+    InPlace,
+    /// No swing.
+    Still,
+}
+
+/// The hands in first person. Only pictures: clicks, reach and what is sent stay the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HandView {
+    pub main: HandPlace,
+    /// The off hand's own place, while `apart`; else it mirrors the main one.
+    pub off: HandPlace,
+    pub apart: bool,
+    pub hide_off: bool,
+    /// No bare arm.
+    pub hide_empty: bool,
+    pub swing: SwingStyle,
+    /// How fast swings look, in percent.
+    pub swing_speed: u16,
+    /// How far the hands lag behind the view, in percent.
+    pub sway: u8,
+    /// The hands don't sink when the held item changes.
+    pub no_switch: bool,
+    /// Food and drinks stay in place while used.
+    pub no_eat: bool,
+}
+impl Default for HandView {
+    fn default() -> Self {
+        Self {
+            main: HandPlace::default(),
+            off: HandPlace::default(),
+            apart: false,
+            hide_off: false,
+            hide_empty: false,
+            swing: SwingStyle::Vanilla,
+            swing_speed: 100,
+            sway: 100,
+            no_switch: false,
+            no_eat: false,
+        }
+    }
+}
+impl HandView {
+    /// The place of the main or `off` hand, on the `left` or right.
+    pub fn pose(&self, off: bool, left: bool) -> Option<[f32; 7]> {
+        let place = if off && self.apart {
+            &self.off
+        } else {
+            &self.main
+        };
+        place.pose(left)
+    }
+    fn set(&mut self, key: &str, value: &str) -> bool {
+        match key {
+            "handApart" => self.apart = flag(value, self.apart),
+            "handHideOff" => self.hide_off = flag(value, self.hide_off),
+            "handHideEmpty" => self.hide_empty = flag(value, self.hide_empty),
+            "handSwing" => {
+                self.swing = match value {
+                    "vanilla" => SwingStyle::Vanilla,
+                    "place" => SwingStyle::InPlace,
+                    "still" => SwingStyle::Still,
+                    _ => self.swing,
+                }
+            }
+            "handSwingSpeed" => {
+                let read = value.parse::<u16>().ok();
+                self.swing_speed = read.map_or(self.swing_speed, |v| v.clamp(25, 300));
+            }
+            "handSway" => self.sway = num(value, (0, 200), self.sway),
+            "handNoSwitch" => self.no_switch = flag(value, self.no_switch),
+            "handNoEat" => self.no_eat = flag(value, self.no_eat),
+            _ => {
+                return if let Some(key) = key.strip_prefix("offHand") {
+                    self.off.set(key, value)
+                } else if let Some(key) = key.strip_prefix("hand") {
+                    self.main.set(key, value)
+                } else {
+                    false
+                };
+            }
+        }
+        true
+    }
+    fn write(&self, out: &mut String) {
+        use std::fmt::Write as _;
+        self.main.write(out, "hand");
+        self.off.write(out, "offHand");
+        let swing = match self.swing {
+            SwingStyle::Vanilla => "vanilla",
+            SwingStyle::InPlace => "place",
+            SwingStyle::Still => "still",
+        };
+        let _ = write!(
+            out,
+            "handApart:{}\nhandHideOff:{}\nhandHideEmpty:{}\nhandSwing:{swing}\nhandSwingSpeed:{}\nhandSway:{}\nhandNoSwitch:{}\nhandNoEat:{}\n",
+            self.apart,
+            self.hide_off,
+            self.hide_empty,
+            self.swing_speed,
+            self.sway,
+            self.no_switch,
+            self.no_eat,
+        );
+    }
+}
+
+/// The world's picture (`horizon_hooks::look::Picture`), in percent, and what vanilla lays over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PictureOptions {
+    pub blur: u8,
+    pub sharpness: u8,
+    pub saturation: u8,
+    pub contrast: u8,
+    /// -100 cold, 100 warm.
+    pub warmth: i8,
+    /// How far the view tilts when hurt, of what the accessibility option says.
+    pub hurt_tilt: u8,
+    /// No dark edges around the screen.
+    pub no_vignette: bool,
+}
+impl Default for PictureOptions {
+    fn default() -> Self {
+        Self {
+            blur: 0,
+            sharpness: 0,
+            saturation: 100,
+            contrast: 100,
+            warmth: 0,
+            hurt_tilt: 100,
+            no_vignette: false,
         }
     }
 }
@@ -894,6 +1100,8 @@ impl std::fmt::Display for ItemSizes {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pvp {
     pub item_sizes: ItemSizes,
+    pub hand: HandView,
+    pub picture: PictureOptions,
     pub crosshair: Crosshair,
     pub outline: Outline,
     pub hit: Hit,
@@ -912,6 +1120,8 @@ impl Default for Pvp {
     fn default() -> Self {
         Self {
             item_sizes: ItemSizes::default(),
+            hand: HandView::default(),
+            picture: PictureOptions::default(),
             crosshair: Crosshair::default(),
             outline: Outline::default(),
             hit: Hit::default(),
@@ -927,6 +1137,11 @@ impl Default for Pvp {
 /// A value as the file has it, `off` without one.
 fn off_or(value: Option<impl std::fmt::Display>) -> String {
     value.map_or_else(|| "off".to_owned(), |v| v.to_string())
+}
+/// A number from `-most` to `most`.
+fn signed<T: TryFrom<i32>>(value: &str, most: i32, d: T) -> T {
+    let read = value.parse::<i32>().ok().map(|v| v.clamp(-most, most));
+    read.and_then(|v| T::try_from(v).ok()).unwrap_or(d)
 }
 fn flag(value: &str, d: bool) -> bool {
     match value {
@@ -1037,9 +1252,20 @@ impl Pvp {
                 "modern" => self.combat.legacy = false,
                 _ => {}
             },
+            key if self.hand.set(key, value) => {}
+            "motionBlur" => self.picture.blur = num(value, (0, 90), self.picture.blur),
+            "sharpness" => self.picture.sharpness = num(value, (0, 100), self.picture.sharpness),
+            "saturation" => self.picture.saturation = num(value, (0, 200), self.picture.saturation),
+            "contrast" => self.picture.contrast = num(value, (80, 130), self.picture.contrast),
+            "warmth" => self.picture.warmth = signed(value, 100, self.picture.warmth),
+            "hurtTilt" => self.picture.hurt_tilt = num(value, (0, 100), self.picture.hurt_tilt),
+            "noVignette" => self.picture.no_vignette = flag(value, self.picture.no_vignette),
             "combatBlock" => self.combat.block = flag(value, self.combat.block),
             "combatHold" => self.combat.hold = flag(value, self.combat.hold),
-            "combatSwing" => self.combat.swing = flag(value, self.combat.swing),
+            "combatSwing" => {
+                self.combat.paced = value == "slow";
+                self.combat.swing = self.combat.paced || flag(value, self.combat.swing);
+            }
             "combatParticles" => self.combat.particles = flag(value, self.combat.particles),
             "itemSizes" => self.item_sizes = ItemSizes::parse(value),
             "combatIndicator" => self.combat.indicator = flag(value, self.combat.indicator),
@@ -1174,12 +1400,32 @@ impl Pvp {
             "chatTimestamps:{}\nchatCompact:{}\nchatCopy:{}\nchatSearch:{}\n",
             c.timestamps, c.compact, c.copy, c.search,
         );
+        self.hand.write(out);
+        let p = &self.picture;
+        let _ = write!(
+            out,
+            "motionBlur:{}\nsharpness:{}\nsaturation:{}\ncontrast:{}\nwarmth:{}\nhurtTilt:{}\nnoVignette:{}\n",
+            p.blur, p.sharpness, p.saturation, p.contrast, p.warmth, p.hurt_tilt, p.no_vignette,
+        );
         let c = &self.combat;
         let feel = if c.legacy { "legacy" } else { "modern" };
         let _ = write!(
             out,
             "combatFeel:{feel}\ncombatBlock:{}\ncombatHold:{}\ncombatSwing:{}\ncombatParticles:{}\nitemSizes:{}\ncombatIndicator:{}\ncombatSounds:{}\ncombatRules:{}\n",
-            c.block, c.hold, c.swing, c.particles, self.item_sizes, c.indicator, c.sounds, c.rules
+            c.block,
+            c.hold,
+            if c.paced {
+                "slow"
+            } else if c.swing {
+                "true"
+            } else {
+                "false"
+            },
+            c.particles,
+            self.item_sizes,
+            c.indicator,
+            c.sounds,
+            c.rules
         );
     }
 }

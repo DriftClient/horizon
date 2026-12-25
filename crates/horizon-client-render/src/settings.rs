@@ -520,6 +520,9 @@ impl Settings {
         settings.keys.set("key.emote", &emote);
         let fullbright = settings.extras.fullbright_key.clone();
         settings.keys.set("key.fullbright", &fullbright);
+        for (name, key) in settings.extras.registered_keys.clone() {
+            settings.keys.set(&name, &key);
+        }
         // The loaded set is the active one: `keybind` text components show its keys.
         settings.keys.sync_action_bindings();
         // `Options.load`: `sharePresence` decides what the friends service posts.
@@ -872,6 +875,12 @@ impl Settings {
             extras.better_grass = self.better_grass;
             extras.emote_key = self.keys.get("key.emote").to_owned();
             extras.fullbright_key = self.keys.get("key.fullbright").to_owned();
+            let registered = crate::keybinds::crate_mappings().iter();
+            extras.registered_keys = registered
+                .flat_map(|of| of.iter())
+                .filter(|of| !self.keys.is_default(of.0))
+                .map(|of| (of.0.to_owned(), self.keys.get(of.0).to_owned()))
+                .collect();
             if let Err(e) = extras.save(dir) {
                 log::warn!("Horizon: {} is not saved: {e}", crate::extras::FILE);
                 return;

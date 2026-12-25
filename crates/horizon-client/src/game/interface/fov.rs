@@ -338,7 +338,9 @@ impl Game<'_> {
             hurt_dir: p.health.hurt_dir,
             death_time: self.death_time().map(|t| t as f32 + partial),
         };
-        let vanilla_strength = self.settings.file.double("damageTiltStrength");
+        let vanilla_strength = self.settings.file.double("damageTiltStrength")
+            * f64::from(self.settings.extras.pvp.picture.hurt_tilt)
+            / 100.0;
         let mut strength = vanilla_strength;
         let mut canceled = false;
         if (hurt.hurt_time > 0.0 || hurt.death_time.is_some())

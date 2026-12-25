@@ -2463,6 +2463,8 @@ pub struct Renderer {
     pub hud: HudRenderer,
     /// Vanilla's menu background blur, made on first use.
     menu_blur: Option<crate::menu_blur::MenuBlur>,
+    /// Sharpness, colours and motion blur of the world, made on first use.
+    picture: Option<crate::picture::PicturePass>,
     /// `post_effect` chains, made on first use.
     post_effects: Option<crate::post_chain::PostEffects>,
     /// Where a screenshot's frame is drawn when the swapchain cannot be read back.
@@ -5889,6 +5891,7 @@ impl Renderer {
             pack_lava_layers: Vec::new(),
             hud,
             menu_blur: None,
+            picture: None,
             post_effects: None,
             readback: readback::Readback::default(),
             info,
@@ -16386,6 +16389,32 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.debug_line_buffer.slice(..));
             let first = overlay.first_crosshair;
             pass.draw(0..4, first..first + overlay.crosshair);
+        }
+        // The world as the player wants it, under the HUD. Not over HDR's layers, which are put
+        // together later, nor on a menu or the title.
+        let wanted = frame.look.picture;
+        let can =
+            self.config.usage.contains(wgpu::TextureUsages::COPY_SRC) && !layered && !frame.title;
+        if can && wanted != horizon_hooks::look::Picture::default() {
+            let format = self.output.frame.overlay_format;
+            let device = &self.device;
+            let mut wanted = wanted;
+            if frame.menu_blur.is_some() {
+                wanted.blur = 0.0;
+            }
+            self.picture
+                .get_or_insert_with(|| crate::picture::PicturePass::new(device, format))
+                .apply(
+                    device,
+                    &self.queue,
+                    encoder,
+                    target_texture,
+                    view_target,
+                    [self.config.width, self.config.height],
+                    wanted,
+                );
+        } else {
+            self.picture = None;
         }
         let wants_blur = frame
             .menu_blur

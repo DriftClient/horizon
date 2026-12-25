@@ -37,6 +37,10 @@ impl Game<'_> {
         let look = self.look();
         [look.legacy_pose, look.legacy_block, look.legacy_swing]
     }
+    /// A hit's swing takes as long as the attack cooldown.
+    pub(super) fn swing_paced(&self) -> bool {
+        self.look().paced_swing
+    }
     /// How far one sees under water and in lava, in blocks; 0 leaves it to the game.
     pub(super) fn fluid_sight(&self) -> [f32; 2] {
         let look = self.look();
