@@ -75,7 +75,9 @@ pub trait Skin: Sync {
     /// leave it to the engine. Besides the sprites these parts of a menu are asked for:
     /// `menu_background` and `inworld_menu_background` (behind everything), `panel` (around what
     /// a dialog holds, once that is known), `menu_list_background`, `header_separator`,
-    /// `footer_separator` with their `inworld_` twins, `tab_header_background` and `tooltip`.
+    /// `footer_separator` with their `inworld_` twins, `tab_header_background` and `tooltip`. Pages
+    /// of settings also ask for `plate` (around the list), `note` (around a description) and `card`
+    /// (under each row).
     fn draw(&self, name: &str, area: [f32; 4], alpha: f32, stage: &mut dyn Stage) -> bool;
     /// Draw a control and its words, or answer false: the engine then asks [`Self::draw`] for its
     /// sprites and writes the words itself.
@@ -113,6 +115,18 @@ pub trait Skin: Sync {
     fn enter(&self, _age: f32) -> [f32; 2] {
         [0.0, 1.0]
     }
+    /// Whether it draws `part` now, or leaves it to vanilla: `menus`, `toasts`, or a screen a front
+    /// may draw (`title`, `worlds`, `servers`, `pause`), whose controls then stay vanilla's too.
+    /// Read once a frame.
+    fn wants(&self, _part: &str) -> bool {
+        true
+    }
+    /// Colours, `0xAARRGGBB`, for the flat greys inventories and other containers are drawn in, where
+    /// the picture is the game's own: the panel, its light edge, its shade, its outline, a slot, a
+    /// slot's shade, and the words on the panel. Read once a frame.
+    fn tones(&self) -> Option<[u32; 7]> {
+        None
+    }
     /// A pressed control's colour and the accent, `0xRRGGBB`, for what the engine draws itself.
     fn accents(&self) -> Option<[u32; 2]> {
         None
@@ -130,9 +144,30 @@ pub fn register(skin: &'static dyn Skin) -> Result<(), TooLate> {
 /// The engine's side. Only the engine calls it.
 pub mod engine {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-    /// Who draws the widgets.
-    pub fn skin() -> Option<&'static dyn Skin> {
+    static MENUS: AtomicBool = AtomicBool::new(true);
+    static TOASTS: AtomicBool = AtomicBool::new(false);
+
+    fn registered() -> Option<&'static dyn Skin> {
         SKINS.all().first().copied()
+    }
+    /// A new frame begins, on a screen a front may draw or on another one.
+    pub fn frame(screen: Option<&str>) {
+        let wants = |part| registered().is_some_and(|skin| skin.wants(part));
+        MENUS.store(wants(screen.unwrap_or("menus")), Ordering::Relaxed);
+        TOASTS.store(wants("toasts"), Ordering::Relaxed);
+    }
+    /// Who draws the widgets of the screen this frame shows.
+    pub fn skin() -> Option<&'static dyn Skin> {
+        registered().filter(|_| MENUS.load(Ordering::Relaxed))
+    }
+    /// The skin's pictures for toasts are to be used: those with `_skinned` behind their name.
+    pub fn toasts() -> bool {
+        TOASTS.load(Ordering::Relaxed)
+    }
+    /// See [`Skin::tones`].
+    pub fn tones() -> Option<[u32; 7]> {
+        registered()?.tones()
     }
 }

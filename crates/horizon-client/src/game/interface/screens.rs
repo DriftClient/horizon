@@ -427,7 +427,7 @@ impl Game<'_> {
             icons: pause_icons(w, h, inputs.links, inputs.additions, &inputs.rows),
             high: [20.0; 2],
         };
-        if let Some(front) = horizon_hooks::title::engine::front() {
+        if let Some(front) = horizon_hooks::title::engine::front("pause") {
             let button = |id: &'static str, icon, x, y, w| horizon_hooks::title::FrontButton {
                 id,
                 label: String::new(),
@@ -531,7 +531,7 @@ impl Game<'_> {
         let reporting = self.player_reporting_active();
         let atlas = &self.gui.atlas;
         let (w, h) = (batch.width, batch.height);
-        let front = horizon_hooks::title::engine::front();
+        let front = horizon_hooks::title::engine::front("pause");
         if front.is_none() {
             ui::menu_background(batch, atlas, 0.0, 0.0, w, h, true);
         }
@@ -684,9 +684,18 @@ impl Game<'_> {
                 rows: &[],
                 search: None,
                 scroll: [0.0; 2],
+                fields: &[],
+                note: "",
             };
             let mut image = self.front_image.take();
-            horizon_client::title::draw_scene(front, &scene, batch, atlas, &mut image, &[], &[]);
+            horizon_client::title::draw_scene(
+                front,
+                &scene,
+                batch,
+                atlas,
+                &mut image,
+                Default::default(),
+            );
             self.front_image.replace(image);
         }
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);

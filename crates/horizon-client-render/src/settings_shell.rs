@@ -46,6 +46,13 @@ const NOTE_LINE_H: f32 = 10.0;
 /// The strip's text from its left edge, and its first line (the name) from its top.
 const DOCK_INSET: f32 = 12.0;
 const DOCK_NAME_Y: f32 = 8.0;
+/// Where words over or under the list begin, on a plate whose left edge is `x`. A skin has them in
+/// line with those on its cards.
+fn dock_left(x: f32) -> f32 {
+    ui::sizes().map_or(x + DOCK_INSET, |_| x + LIST_INSET + style::INSET)
+}
+/// The list from its plate's left edge.
+const LIST_INSET: f32 = 8.0;
 /// A cost's square before the name: its side, how far down it sits, and the name after it.
 const COST_SQUARE: f32 = 4.0;
 const COST_SQUARE_Y: f32 = 10.0;
@@ -67,7 +74,7 @@ impl Columns {
         let side_y = if h >= style::TITLED { 24.0 } else { 8.0 };
         let dock = [px, h - 8.0 - style::DOCK_H, pw, style::DOCK_H];
         let plate = [px, side_y, pw, dock[1] - 4.0 - side_y];
-        let list_x = px + 8.0;
+        let list_x = px + LIST_INSET;
         Self {
             side_x,
             side_y,
@@ -288,8 +295,9 @@ pub(crate) fn page_tab(
         (false, false) => style::muted(),
     };
     let ty = py + ((ph - 8.0) / 2.0).floor();
-    let name = Text::literal(style::fit(atlas, name, pw - 12.0));
-    batch.text_styled(atlas, &name, px + 8.0, ty, color, true);
+    let inset = style::inset(8.0);
+    let name = Text::literal(style::fit(atlas, name, pw - inset - 4.0));
+    batch.text_styled(atlas, &name, px + inset, ty, color, true);
     if focused {
         style::ring(batch, atlas, rect, style::WHITE);
     }
@@ -309,7 +317,7 @@ pub(crate) fn search_field(
     search.focused = focused;
     let [x, y, w, h] = rect;
     let clear = cols.clear();
-    (search.x, search.y) = (x + 5.0, y + ((h - 8.0) / 2.0).floor());
+    (search.x, search.y) = (x + style::inset(5.0), y + ((h - 8.0) / 2.0).floor());
     search.width = clear[0] - search.x;
     search.text_color = style::WHITE;
     // The whole field, but for the clear button while it shows: a click there must not press it.
@@ -328,7 +336,7 @@ pub(crate) fn search_field(
     search.draw_hovered(batch, atlas, None, hovered);
     if search.value.is_empty() && !focused {
         let hint = Text::literal(search.message.clone());
-        batch.text_styled(atlas, &hint, x + 5.0, search.y, style::muted(), true);
+        batch.text_styled(atlas, &hint, search.x, search.y, style::muted(), true);
     }
     if !search.value.is_empty() {
         let hover = ui::hovered(cursor, clear[0], clear[1], clear[2], clear[3]);
@@ -354,7 +362,8 @@ pub(crate) fn search_field(
 pub(crate) fn plate(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, heading: &str) {
     let [px, py, pw, _] = cols.plate;
     let heading = Text::literal(style::fit(atlas, heading, pw - 24.0));
-    batch.text_styled(atlas, &heading, px + 12.0, py + 10.0, style::WHITE, true);
+    let x = dock_left(px);
+    batch.text_styled(atlas, &heading, x, py + 10.0, style::WHITE, true);
     style::heading_rule(batch, atlas, [px + 8.0, py + 24.0, pw - 16.0, 1.0]);
 }
 
@@ -396,13 +405,21 @@ pub(crate) fn list<P: Copy, S: Copy>(
                 None => (page_name(line.page), style::accent(), 4.0),
             };
             let name = Text::literal(name);
-            batch.text_styled(atlas, &name, cols.list_x + 2.0, y + dy, color, true);
+            batch.text_styled(
+                atlas,
+                &name,
+                cols.list_x + style::inset(2.0),
+                y + dy,
+                color,
+                true,
+            );
             continue;
         };
         if !after_name {
             let rule = [cols.list_x + 8.0, y, cols.list_w - 16.0, 1.0];
             style::rule(batch, atlas, rule);
         }
+        style::card(batch, cols.row(y));
         row(batch, setting, y);
     }
     if lines.is_empty() {
@@ -511,7 +528,7 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
     ];
     let active = live && (hover || focused || held);
     if active {
-        let lit = [rect[0] + 2.0, y + 1.0, rect[2] - 4.0, style::row_h() - 2.0];
+        let lit = row_light(rect);
         style::lit(batch, atlas, lit);
     }
     // AbstractSliderButton.handleCursor: a dragged slider resizes, buttons point.
@@ -615,13 +632,20 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
         batch.text_styled(atlas, &shown, left, ty, color, true);
     }
     if focused {
-        style::ring(
-            batch,
-            atlas,
-            [rect[0] + 1.0, y, rect[2] - 2.0, style::row_h()],
-            style::WHITE,
-        );
+        style::ring(batch, atlas, row_ring(rect), style::WHITE);
     }
+}
+
+/// The light on the row over `rect`, and the ring round it: a skin's cover its card exactly.
+fn row_light(rect: [f32; 4]) -> [f32; 4] {
+    let [x, y, w, h] = rect;
+    ui::sizes().map_or([x + 2.0, y + 1.0, w - 4.0, h - 2.0], |_| {
+        style::card_rect(rect)
+    })
+}
+fn row_ring(rect: [f32; 4]) -> [f32; 4] {
+    let [x, y, w, h] = rect;
+    ui::sizes().map_or([x + 1.0, y, w - 2.0, h], |_| style::card_rect(rect))
 }
 
 /// A binding's reset button, at the end of its row at `y`.
@@ -648,7 +672,11 @@ fn short_of_reset(cols: &Columns, y: f32, resets: bool) -> [f32; 4] {
 }
 
 /// A row's lit background while it is pointed at or focused.
-fn lit(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, _]: [f32; 4]) {
+fn lit(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4]) {
+    if ui::sizes().is_some() {
+        return style::lit(batch, atlas, style::card_rect(rect));
+    }
+    let [x, y, w, _] = rect;
     style::lit(
         batch,
         atlas,
@@ -951,6 +979,8 @@ pub(crate) fn scroller(
         scroll,
         content - height,
     );
+    let area = [cols.list_x, cols.top, x - cols.list_x, height];
+    ui::soften_list(batch, area, content, scroll);
     let track = [x, cols.top, style::SCROLLER_W, height];
     style::scroller(batch, atlas, track, [x, y, style::SCROLLER_W, bar]);
 }
@@ -970,6 +1000,7 @@ pub(crate) fn dock_note(
     color: u32,
 ) {
     let [x, y, w, _] = cols.dock;
+    let left = dock_left(x);
     // A warning is its own first line, in the warning colour, so a long description cannot
     // push it out of the strip.
     let used = warning.is_some() as usize;
@@ -978,21 +1009,23 @@ pub(crate) fn dock_note(
         batch.text_styled(
             atlas,
             &Text::literal(warning),
-            x + 12.0,
+            left,
             y + 20.0,
             style::warn(),
             true,
         );
     }
     let room = cols.note_lines.saturating_sub(used);
-    let lines = atlas.font.split(&Text::literal(text), w - 24.0);
+    let lines = atlas
+        .font
+        .split(&Text::literal(text), w - 12.0 - (left - x));
     let cut = lines.len() > room;
     for (i, line) in lines.iter().take(room).enumerate() {
         let marked = (cut && i + 1 == room).then(|| Text::literal(cut_off(&line.plain())));
         batch.text_styled(
             atlas,
             marked.as_ref().unwrap_or(line),
-            x + 12.0,
+            left,
             y + 20.0 + (used + i) as f32 * NOTE_LINE_H,
             color,
             true,
@@ -2410,7 +2443,7 @@ impl<S: Screen> Shell<S> {
     ) {
         let cols = &view.cols;
         let [x, y, w, _] = cols.dock;
-        let left = x + DOCK_INSET;
+        let left = dock_left(x);
         let top = y + DOCK_NAME_Y;
         let row = described.map(|i| &view.rows[i]);
         let why = row.and_then(|row| row.why.as_deref().filter(|_| !row.live));
@@ -2433,6 +2466,14 @@ impl<S: Screen> Shell<S> {
             }
         };
         match row.and_then(|row| row.cost) {
+            // A skin writes the name as any other, and only the cost in its colour.
+            Some(cost) if ui::sizes().is_some() => {
+                let name = Text::literal(name.to_owned());
+                batch.text_styled(atlas, &name, left, top, style::WHITE, true);
+                let after = left + atlas.font.width_text(&name) + 6.0;
+                let cost = Text::literal(lang::get(cost.label())).with_color(cost.rgb());
+                batch.text_styled(atlas, &cost, after, top, style::WHITE, true);
+            }
             // Its cost in its colour, after a square of it.
             Some(cost) => {
                 let line = format!("{name} · {}", lang::get(cost.label()));
@@ -2505,8 +2546,8 @@ impl<S: Screen + Default> Hosted for Shell<S> {
         }
         let cols = view.cols;
         backdrop(batch, atlas, in_world);
-        style::sheet(batch, atlas, cols.plate);
-        style::sheet(batch, atlas, cols.dock);
+        style::around(batch, atlas, "widget/plate", cols.plate);
+        style::around(batch, atlas, "widget/note", cols.dock);
         self.frame_draw = Some(view);
     }
     fn draw_contents(&mut self, batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32)) {

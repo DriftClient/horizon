@@ -28,10 +28,13 @@ impl Title {
             Mode::Main => Some("title"),
             Mode::Select { .. } => Some("worlds"),
             Mode::Multiplayer(crate::multiplayer::Screen::List { .. }) => Some("servers"),
+            Mode::Multiplayer(ref form) if form.front_fields((w, h)).is_some() => Some(form.id()),
             _ => None,
         };
         if let Some(screen) = screen
-            && let Some(front) = horizon_hooks::title::engine::front()
+            && let Some(front) = self
+                .front_screen()
+                .and_then(horizon_hooks::title::engine::front)
         {
             let mut placed = front_buttons(&buttons, |_| false);
             front.place(screen, &mut placed, (w.ceil(), h.ceil()));

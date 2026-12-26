@@ -772,6 +772,8 @@ pub struct Tweaks {
     pub items_lie: bool,
     /// 1.8.9's sneak camera: the eye height jumps instead of easing halfway.
     pub sneak_snap: bool,
+    /// The mouse wheel turns the hotbar.
+    pub hotbar_scroll: bool,
     /// 1.8.9's crouch pose: the legs rise and the head drops only a little
     /// instead of the body and arms sinking (see `mobs::anim::crouch_offsets`).
     pub legacy_crouch_pose: bool,
@@ -794,6 +796,7 @@ impl Default for Tweaks {
             lava_sight: 0,
             items_lie: false,
             sneak_snap: false,
+            hotbar_scroll: true,
             legacy_crouch_pose: false,
             time: None,
             weather: None,
@@ -1270,6 +1273,7 @@ impl Pvp {
             "lavaSight" => t.lava_sight = num(value, (0, u8::MAX), t.lava_sight),
             "itemsLie" => t.items_lie = flag(value, t.items_lie),
             "sneakSnap" => t.sneak_snap = flag(value, t.sneak_snap),
+            "hotbarScroll" => t.hotbar_scroll = flag(value, t.hotbar_scroll),
             "legacyCrouchPose" => t.legacy_crouch_pose = flag(value, t.legacy_crouch_pose),
             "chatTimestamps" => self.chat.timestamps = flag(value, self.chat.timestamps),
             "chatCompact" => self.chat.compact = flag(value, self.chat.compact),
@@ -1409,7 +1413,7 @@ impl Pvp {
         let t = &self.tweaks;
         let _ = write!(
             out,
-            "numericEnchants:{}\nlowFire:{}\nshieldSize:{}\ntotemSize:{}\nglintColour:{}\nclearWater:{}\nclearLava:{}\nwaterSight:{}\nlavaSight:{}\nitemsLie:{}\nsneakSnap:{}\nlegacyCrouchPose:{}\n",
+            "numericEnchants:{}\nlowFire:{}\nshieldSize:{}\ntotemSize:{}\nglintColour:{}\nclearWater:{}\nclearLava:{}\nwaterSight:{}\nlavaSight:{}\nitemsLie:{}\nsneakSnap:{}\nhotbarScroll:{}\nlegacyCrouchPose:{}\n",
             t.numeric_enchants,
             t.fire_lower,
             t.shield_size,
@@ -1421,6 +1425,7 @@ impl Pvp {
             t.lava_sight,
             t.items_lie,
             t.sneak_snap,
+            t.hotbar_scroll,
             t.legacy_crouch_pose,
         );
         let _ = write!(

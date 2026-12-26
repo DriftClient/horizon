@@ -14,7 +14,7 @@ mod animation_draw_tests;
 use super::{Game, Screen};
 use horizon_client::{
     containers::{BlockEntity, FurnaceKind},
-    hud::{HudAtlas, HudBatch, Rect, rgba},
+    hud::{HudAtlas, HudBatch, rgba},
     items::ItemStack,
     menu::place::{CraftScratch, PostPlace, Stacked},
     random_source,
@@ -2255,17 +2255,13 @@ impl Game<'_> {
                 Call::Blit {
                     x, y, w, h, u, v, ..
                 } => {
-                    if let Some(r) = atlas.sprites.get("gui/recipe_book").copied() {
-                        let (w, h) = (*w as f32, *h as f32);
-                        batch.rect_uv(
-                            *x as f32,
-                            *y as f32,
-                            w,
-                            h,
-                            sub_rect(r, [*u, *v, w, h]),
-                            u32::MAX,
-                        );
-                    }
+                    batch.texture_blit_baked(
+                        atlas,
+                        "gui/recipe_book",
+                        [*x, *y, *w, *h].map(|v| v as f32),
+                        [*u, *v],
+                        [256.0; 2],
+                    );
                 }
                 Call::Sprite { id, x, y, w, h } => {
                     let name = format!("gui/sprites/{id}");
@@ -2387,19 +2383,6 @@ impl Game<'_> {
 fn argb(c: i32) -> u32 {
     let c = c as u32;
     rgba((c >> 16) as u8, (c >> 8) as u8, c as u8, (c >> 24) as u8)
-}
-
-/// A sub-rectangle of a sprite given in texels.
-fn sub_rect(r: Rect, [x, y, w, h]: [f32; 4]) -> Rect {
-    let (du, dv) = ((r.u1 - r.u0) / r.w as f32, (r.v1 - r.v0) / r.h as f32);
-    Rect {
-        u0: r.u0 + x * du,
-        v0: r.v0 + y * dv,
-        u1: r.u0 + (x + w) * du,
-        v1: r.v0 + (y + h) * dv,
-        w: w as u32,
-        h: h as u32,
-    }
 }
 
 #[cfg(test)]

@@ -135,12 +135,29 @@ impl Game<'_> {
             self.screen,
             Screen::Playing | Screen::Chat | Screen::Inventory | Screen::Creative
         );
-        let menu = self.title.is_some() || !game;
+        // Before the player is there, a screen about joining shows.
+        let menu = self.title.is_some() || !game || self.player.is_none();
         self.input_hud_begin();
         if self.title.is_some() {
             self.flush_skin_atlas();
         }
         batch.reset(size, self.settings.gui_scale_inputs());
+        let front = if self.pause_menu && self.screen == Screen::Paused {
+            Some("pause")
+        } else {
+            // Any of these covers the title.
+            let covered = matches!(
+                self.screen,
+                Screen::Options
+                    | Screen::DebugOptions
+                    | Screen::Overlay(_)
+                    | Screen::Mod
+                    | Screen::ConfirmLink
+            );
+            let title = self.title.as_ref().filter(|_| !covered);
+            title.and_then(|title| title.front_screen())
+        };
+        horizon_hooks::widgets::engine::frame(front);
         horizon_client::ui::menu_frame();
         horizon_hooks::letters::engine::set_scale(batch.scale.round().max(1.0) as u32);
         let skin = horizon_hooks::widgets::engine::skin().filter(|_| menu);
@@ -221,19 +238,13 @@ impl Game<'_> {
                 self.draw_debug_options(batch);
             }
             self.draw_screen_with_post_hook(batch);
-            self.draw_toasts(batch, false);
-            self.draw_tutorial_toasts(batch, false);
-            self.draw_pack_toasts(batch, false);
-            self.draw_music_toast(batch, false);
+            self.draw_every_toast(batch, false);
             return;
         }
         if matches!(self.screen, Screen::Overlay(_)) && self.title.is_some() {
             // A registered screen a title button opened replaces the title.
             self.draw_overlay(batch);
-            self.draw_toasts(batch, false);
-            self.draw_tutorial_toasts(batch, false);
-            self.draw_pack_toasts(batch, false);
-            self.draw_music_toast(batch, false);
+            self.draw_every_toast(batch, false);
             return;
         }
         if self.screen == Screen::Mod && self.title.is_some() {
@@ -244,10 +255,7 @@ impl Game<'_> {
                 self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
             }
             self.draw_screen_with_post_hook(batch);
-            self.draw_toasts(batch, false);
-            self.draw_tutorial_toasts(batch, false);
-            self.draw_pack_toasts(batch, false);
-            self.draw_music_toast(batch, false);
+            self.draw_every_toast(batch, false);
             return;
         }
         // A link confirmation asked from Options over the title (the Mods
@@ -260,10 +268,7 @@ impl Game<'_> {
                 self.draw_confirm_link(batch);
             }
             self.draw_screen_with_post_hook(batch);
-            self.draw_toasts(batch, false);
-            self.draw_tutorial_toasts(batch, false);
-            self.draw_pack_toasts(batch, false);
-            self.draw_music_toast(batch, false);
+            self.draw_every_toast(batch, false);
             return;
         }
         if self.title.is_some() {
@@ -298,10 +303,7 @@ impl Game<'_> {
             // over them here (a pack browser over Create New World, say), and the
             // toasts still come after, as over any screen.
             self.draw_title_screen_with_post_hook(batch);
-            self.draw_toasts(batch, false);
-            self.draw_tutorial_toasts(batch, false);
-            self.draw_pack_toasts(batch, false);
-            self.draw_music_toast(batch, false);
+            self.draw_every_toast(batch, false);
             return;
         }
         let atlas_ptr: *const HudAtlas = &self.gui.atlas;

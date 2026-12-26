@@ -745,4 +745,36 @@ mod tests {
             .unwrap();
         }
     }
+
+    #[test]
+    fn a_mask_fades_what_is_inside_it_towards_its_soft_sides() {
+        let mut batch = HudBatch::scratch([100, 100]);
+        batch.pane(&pane(0.0, false));
+        let first = batch.vertices.len();
+        let quad = |x: f32| [[x, 0.0], [x, 100.0], [x + 10.0, 100.0], [x + 10.0, 0.0]];
+        batch.quad(quad(0.0), [[0.0; 2]; 4], u32::MAX);
+        batch.quad(quad(60.0), [[0.0; 2]; 4], u32::MAX);
+        let mask = horizon_hooks::screens::Mask {
+            area: [0.0, 0.0, 50.0, 100.0],
+            soft: [0.0, 20.0, 0.0, 0.0],
+        };
+        batch.soften_since(first, &mask);
+        let alpha = |x: f32, y: f32| -> Vec<u32> {
+            let mut found: Vec<u32> = batch.vertices[first..]
+                .iter()
+                .filter(|v| v.pos == [x, y])
+                .map(|v| v.color >> 24)
+                .collect();
+            found.dedup();
+            found
+        };
+        assert_eq!((alpha(0.0, 0.0), alpha(0.0, 20.0)), (vec![0], vec![255]));
+        assert_eq!(alpha(0.0, 100.0), [255], "a sharp side");
+        assert_eq!(alpha(60.0, 0.0), [255], "outside");
+        // The pane before it is still a pane, and what follows is none.
+        assert_eq!(looks(&batch, &(0..batch.vertices.len() as u32)).len(), 1);
+        assert_eq!(batch.blends[0].0, 0..first as u32);
+        batch.mask_since(first, &mask);
+        assert!(batch.vertices[first..].iter().all(|v| v.pos[0] <= 50.0));
+    }
 }

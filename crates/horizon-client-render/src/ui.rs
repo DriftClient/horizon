@@ -264,12 +264,31 @@ pub fn menu_frame() {
     if let Some(skin) = skin {
         skin.frame();
     }
+    crate::hud::pictures::set_tones(horizon_hooks::widgets::engine::tones());
     let sizes = skin.and_then(|skin| skin.sizes()).map(|s| Sizes {
         height: s.height.clamp(22.0, 40.0).round(),
         gap: s.gap.clamp(2.0, 20.0).round(),
         width: s.width.clamp(310.0, 600.0).round(),
     });
     SIZES.set(sizes);
+}
+/// The name of a toast's picture: the skin's own beside vanilla's, when it wants that one.
+pub fn toast(atlas: &HudAtlas, name: &str) -> String {
+    let own = format!("{name}_skinned");
+    if horizon_hooks::widgets::engine::toasts() && atlas.sprites.contains_key(&own) {
+        own
+    } else {
+        name.to_owned()
+    }
+}
+/// What an empty search field says, as vanilla has it (`EditBox.SEARCH_HINT_STYLE`, italic). A skin
+/// has one style of letters.
+pub fn search_hint(hint: Text) -> Text {
+    if horizon_hooks::widgets::engine::skin().is_some() {
+        hint
+    } else {
+        hint.italic()
+    }
 }
 pub(crate) use horizon_hooks::widgets::{Control, Look, Sizes};
 thread_local! {
@@ -328,7 +347,7 @@ fn skinned_label(
     skinned_control(batch, &control)
 }
 /// Lets the skin draw a button with its label; `done` for one that is known to close the screen.
-pub(crate) fn skinned_button(
+pub fn skinned_button(
     batch: &mut HudBatch,
     area: [f32; 4],
     label: &Text,
@@ -350,6 +369,19 @@ pub(crate) fn menu_named(id: &str, title: &str) {
 /// Somebody else draws this screen whole.
 pub fn menu_taken() {
     MENU.with_borrow_mut(|menu| menu.from = None);
+}
+/// Runs `draw` with text and fills coloured by the skin, as over a menu of its own.
+pub fn inked<R>(batch: &mut HudBatch, draw: impl FnOnce(&mut HudBatch) -> R) -> R {
+    let from = Some(batch.vertices.len());
+    let before = MENU.with_borrow_mut(|menu| {
+        (
+            std::mem::replace(&mut menu.from, from),
+            std::mem::replace(&mut menu.titled, true),
+        )
+    });
+    let drawn = draw(batch);
+    MENU.with_borrow_mut(|menu| (menu.from, menu.titled) = before);
+    drawn
 }
 /// The skin drew this menu's background, so its text and fills are the skin's to colour.
 pub(crate) fn menu_inked() -> bool {
@@ -1561,8 +1593,26 @@ pub fn scrollbar(
             scroll,
             content - (bottom - top),
         );
+        soften_list(batch, [0.0, top, x, bottom - top], content, scroll);
     }
     scrollbar_sprites(batch, atlas, x, top, bottom, content, scroll);
+}
+
+/// The mask of a list over `area` (x, y, width, height): soft at an end behind which there is more.
+pub fn list_mask(area: [f32; 4], content: f32, scroll: f32) -> horizon_hooks::screens::Mask {
+    const SOFT: f32 = 14.0;
+    let soft = |hidden: f32| hidden.clamp(0.0, SOFT);
+    horizon_hooks::screens::Mask {
+        area,
+        soft: [0.0, soft(scroll), 0.0, soft(content - area[3] - scroll)],
+    }
+}
+
+/// With a skin, fade what the menu being drawn has in a list. Vanilla's lists end sharply.
+pub(crate) fn soften_list(batch: &mut HudBatch, area: [f32; 4], content: f32, scroll: f32) {
+    if let Some(from) = MENU.with_borrow(|menu| menu.from) {
+        batch.soften_since(from, &list_mask(area, content, scroll));
+    }
 }
 
 /// The scroll bar's background and scroller sprites.
@@ -1858,7 +1908,7 @@ pub struct EditBox {
     /// `EditBox.setInvertHighlightedTextColor`: a selection draws its text
     /// inverted (the default) or in the box's own colour (`AnvilScreen`).
     pub invert_highlighted_text_color: bool,
-    /// Where a borderless box drawn in a frame of its own focuses: a controller's outline goes
+    /// The frame of a box that draws none itself: a controller's outline goes
     /// round the frame, not over the text.
     pub frame: Option<[f32; 4]>,
 }
@@ -1948,6 +1998,34 @@ impl Caret {
     pub fn release(&mut self) {
         self.held = false;
     }
+    /// Draw field `id` in `area`, a box somebody else drew. Its text grows with the box, from
+    /// vanilla's size at 20 GUI pixels high.
+    pub fn draw_framed(
+        &mut self,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        field: (crate::clipboard::FieldId, &str, usize),
+        area: [f32; 4],
+        focused: bool,
+        focused_at: Instant,
+        hovered: bool,
+    ) {
+        let ([x, y, w, h], size) = (area, area[3] / 20.0);
+        let _sized = horizon_hooks::letters::engine::sized(size);
+        let first = batch.vertices.len();
+        self.draw_in(
+            batch,
+            atlas,
+            field,
+            [x, y, w / size, h / size],
+            Some(area),
+            focused,
+            focused_at,
+            rgba(224, 224, 224, 255),
+            hovered,
+        );
+        batch.scale_since(first, x, y, size, size);
+    }
     /// Draw field `id` at `rect`: the focused one with its caret, the others
     /// showing the end of their text.
     #[allow(clippy::too_many_arguments)]
@@ -2029,6 +2107,31 @@ impl Caret {
         color: u32,
         hovered: bool,
     ) {
+        self.draw_in(
+            batch,
+            atlas,
+            (id, value, max),
+            rect,
+            None,
+            focused,
+            focused_at,
+            color,
+            hovered,
+        );
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn draw_in(
+        &mut self,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        (id, value, max): (crate::clipboard::FieldId, &str, usize),
+        rect: [f32; 4],
+        frame: Option<[f32; 4]>,
+        focused: bool,
+        focused_at: Instant,
+        color: u32,
+        hovered: bool,
+    ) {
         let mut idle;
         let edit = if focused {
             self.sync(id, value, max)
@@ -2039,6 +2142,7 @@ impl Caret {
             &mut idle
         };
         [edit.x, edit.y, edit.width, edit.height] = rect;
+        edit.frame = frame;
         edit.focused = focused;
         edit.text_color = color;
         if edit.focused_at < focused_at {
@@ -2451,7 +2555,7 @@ impl EditBox {
             crate::widgets::Narratable::edit_box(self.message.clone(), self.value.clone(), rect)
                 .focused(self.focused)
         });
-        if self.bordered {
+        if self.bordered && self.frame.is_none() {
             let sprite = skin.unwrap_or(if self.focused {
                 "gui/sprites/widget/text_field_highlighted"
             } else {

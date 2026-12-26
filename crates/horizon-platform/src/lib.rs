@@ -129,14 +129,17 @@ pub mod hud {
 /// Overlay screens a crate registers: opened from a key mapping, closed to play,
 /// drawn over the world (docs/layers.md, "Platform registries").
 pub mod screens {
-    pub use horizon_hooks::screens::{Canvas, Entry, Host, Key, OverlayScreen, Pointer, register};
+    pub use horizon_hooks::screens::{
+        Canvas, Edit, Entry, Host, Key, Mask, OverlayScreen, Pointer, register,
+    };
 }
 
 /// Buttons a crate adds to the title screen (docs/layers.md, "Platform registries"), and a front
 /// that lays out and draws it.
 pub mod title {
     pub use horizon_hooks::title::{
-        Button, Front, FrontButton, FrontRow, List, Opens, Scene, Stage, Title, register, set_front,
+        Button, Front, FrontButton, FrontField, FrontRow, List, Opens, Scene, Stage, Title,
+        register, set_front,
     };
 }
 

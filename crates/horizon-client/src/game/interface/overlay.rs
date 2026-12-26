@@ -7,8 +7,9 @@
 
 use super::*;
 
+use horizon_client::clipboard::EditShortcut;
 use horizon_client::hud::{HudAtlas, HudBatch, pictures::Picture, rgba};
-use horizon_hooks::screens::{Canvas, Entry, Host, Key, OverlayScreen, Pointer};
+use horizon_hooks::screens::{Canvas, Edit, Entry, Host, Key, OverlayScreen, Pointer};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::PhysicalKey;
 
@@ -113,6 +114,23 @@ impl Game<'_> {
                 false
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                if let Some(shortcut) = self.edit_shortcut(event) {
+                    let edit = match shortcut {
+                        EditShortcut::SelectAll => Edit::SelectAll,
+                        EditShortcut::Copy => Edit::Copy,
+                        EditShortcut::Cut => Edit::Cut,
+                        EditShortcut::Paste => Edit::Paste,
+                    };
+                    if let Some(text) = screen.edit(edit) {
+                        if edit == Edit::Paste {
+                            let text = self.clipboard.text();
+                            screen.typed(&text, self);
+                        } else {
+                            self.clipboard.set_text(&text);
+                        }
+                        return true;
+                    }
+                }
                 if let PhysicalKey::Code(key) = event.physical_key
                     && let Some(name) = horizon_client::keybinds::key_name(key)
                     && screen.pressed(name)

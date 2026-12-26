@@ -78,9 +78,17 @@ pub struct FrontRow {
     pub bars: Option<i8>,
 }
 
+/// A text field of a small screen a front draws ([`Front::form`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FrontField {
+    pub label: String,
+    /// What is typed goes there.
+    pub focused: bool,
+}
+
 /// One frame of a screen.
 pub struct Scene<'a> {
-    /// `title`, `worlds`, `servers` or `pause`.
+    /// `title`, `worlds`, `servers`, `pause` or a small screen's ([`Front::form`]).
     pub screen: &'static str,
     /// Its heading in the player's language.
     pub heading: &'a str,
@@ -90,6 +98,9 @@ pub struct Scene<'a> {
     pub search: Option<(&'a str, bool)>,
     /// How far the list is scrolled, and the height of all its rows.
     pub scroll: [f32; 2],
+    /// A small screen's text fields, and a line below its message.
+    pub fields: &'a [FrontField],
+    pub note: &'a str,
 }
 
 /// What a [`Front`] draws with, in GUI pixels.
@@ -107,17 +118,48 @@ pub trait Stage {
     fn pane(&mut self, _pane: &crate::shaders::Pane) {}
     /// The picture of an icon button, by its place in the list, `size` GUI pixels wide.
     fn icon(&mut self, button: usize, x: f32, y: f32, size: f32);
-    /// A row's picture, by its place in the list, cut off at the list's `top` and `bottom`, its
-    /// corners `round` GUI pixels.
-    fn picture(&mut self, row: usize, at: [f32; 3], round: f32, cut: [f32; 2], alpha: f32);
+    /// A row's picture, by its place in the list, its corners `round` GUI pixels,
+    /// under `masks`.
+    fn picture(
+        &mut self,
+        row: usize,
+        at: [f32; 3],
+        round: f32,
+        masks: &[crate::screens::Mask],
+        alpha: f32,
+    );
     /// What a server says of itself, by its row, in the game's own font and colours: two lines at
     /// most, from `x` and `y`, `width` GUI pixels wide and `size` times as large as in the game.
-    fn motd(&mut self, row: usize, at: [f32; 3], size: f32, cut: [f32; 2], alpha: f32);
+    fn motd(
+        &mut self,
+        row: usize,
+        at: [f32; 3],
+        size: f32,
+        masks: &[crate::screens::Mask],
+        alpha: f32,
+    );
+    /// How high a small screen's message is (why a connection ended, what is asked) when `width`
+    /// GUI pixels wide and `size` times as large as in the game; 0 without one.
+    fn message_height(&self, _width: f32, _size: f32) -> f32 {
+        0.0
+    }
+    /// The message in its own colours, its lines centred in `area` from the top and left out
+    /// below it.
+    fn message(&mut self, _area: [f32; 4], _size: f32, _alpha: f32) {}
+    /// What is typed in a field, by its place in the list, with the cursor. The front draws the
+    /// box around it; the text is as large as in the game in one 20 GUI pixels high, and grows
+    /// with it.
+    fn field(&mut self, _field: usize, _area: [f32; 4], _alpha: f32) {}
 }
 
-/// Lays out and draws the title screen, the world list, the server list and the pause menu. The
-/// engine keeps what they do: clicks, keys, narration and tooltips.
+/// Lays out and draws the title screen, the world list, the server list and the pause menu, and
+/// whichever small screens it takes. The engine keeps what they do: clicks, keys, narration and tooltips.
 pub trait Front: Sync {
+    /// Whether it draws `screen` now (`title`, `worlds`, `servers` with the small screens around
+    /// it, or `pause`), or leaves it to vanilla.
+    fn wants(&self, _screen: &str) -> bool {
+        true
+    }
     /// Move and size a screen's buttons for a window of `size`; it must answer the same for the
     /// same size, since clicks ask again. The pause menu's `save-and-quit-to-title` may also be
     /// called `disconnect` or `leave`.
@@ -126,6 +168,12 @@ pub trait Front: Sync {
     fn list(&self, screen: &str, size: (f32, f32)) -> List;
     /// Where the world list's search field goes: x, y, width and height.
     fn search(&self, size: (f32, f32)) -> [f32; 4];
+    /// Whether the front draws the small screen called `screen` (`add_server`, `edit_server`,
+    /// `direct_connect`, `server_delete`, `friends_join`, `disconnected`), and where its text
+    /// fields go: x, y, width and height, by the rule of [`Self::place`].
+    fn form(&self, _screen: &str, _fields: &mut [[f32; 4]], _size: (f32, f32)) -> bool {
+        false
+    }
     /// The colour of the few words the engine writes over the front, `0xAARRGGBB`.
     fn ink(&self) -> u32 {
         u32::MAX
@@ -168,9 +216,10 @@ pub mod engine {
         super::BUTTONS.all()
     }
 
-    /// Who draws the title screen's front.
-    pub fn front() -> Option<&'static dyn super::Front> {
-        super::FRONTS.all().first().copied()
+    /// Who draws `screen`: see [`super::Front::wants`].
+    pub fn front(screen: &str) -> Option<&'static dyn super::Front> {
+        let front = super::FRONTS.all().first().copied();
+        front.filter(|front| front.wants(screen))
     }
 }
 

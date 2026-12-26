@@ -22,17 +22,70 @@ impl Title {
                 .searchable
                 .then_some((self.search.as_str(), self.search_focused)),
             scroll: list.scroll,
+            fields: &[],
+            note: "",
+        };
+        let contents = Contents {
+            pictures: &list.pictures,
+            motds: &list.motds,
+            ..Default::default()
         };
         let mut image = self.front_image.take();
-        draw_scene(
-            front,
-            &scene,
-            batch,
-            atlas,
-            &mut image,
-            &list.pictures,
-            &list.motds,
-        );
+        draw_scene(front, &scene, batch, atlas, &mut image, contents);
+        self.front_image.replace(image);
+    }
+
+    /// Lets `front` draw a small multiplayer screen.
+    fn draw_form(
+        &self,
+        front: &dyn horizon_hooks::title::Front,
+        form: &crate::multiplayer::FrontForm,
+        cursor: (f32, f32),
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+    ) {
+        let buttons = self.front_buttons(batch.width, batch.height, cursor);
+        let field = |field: &crate::multiplayer::FormField| horizon_hooks::title::FrontField {
+            label: field.label.clone(),
+            focused: field.focused,
+        };
+        let fields: Vec<_> = form.fields.iter().map(field).collect();
+        let scene = horizon_hooks::title::Scene {
+            screen: form.screen,
+            heading: &form.heading,
+            buttons: &buttons,
+            rows: &[],
+            search: None,
+            scroll: [0.0; 2],
+            fields: &fields,
+            note: &form.note,
+        };
+        let mut caret = self.caret.borrow_mut();
+        let mut write = |batch: &mut HudBatch, field: usize, area: [f32; 4]| {
+            let Some(field) = form.fields.get(field) else {
+                return;
+            };
+            let [x, y, w, h] = area;
+            let hovered = crate::ui::hovered(cursor, x, y, w, h);
+            let text = (field.id, field.value.as_str(), form.max);
+            caret.draw_framed(
+                batch,
+                atlas,
+                text,
+                area,
+                field.focused,
+                self.started,
+                hovered,
+            );
+            crate::widgets::name_last_edit_box(|| field.label.clone());
+        };
+        let contents = Contents {
+            message: form.message.as_ref(),
+            field: Some(&mut write),
+            ..Default::default()
+        };
+        let mut image = self.front_image.take();
+        draw_scene(front, &scene, batch, atlas, &mut image, contents);
         self.front_image.replace(image);
     }
 
@@ -393,6 +446,8 @@ impl Title {
         let mut row_tooltip = Vec::new();
         // The list screen a front draws.
         let mut fronted: Option<FrontList> = None;
+        // A front has drawn this small screen.
+        let mut formed = false;
         if crate::widgets::narrating()
             && let Some(info) = self.narration()
         {
@@ -408,7 +463,7 @@ impl Title {
                 // takes the fade as its widget alpha.
                 let fade = self.title_fade(self.fade_now());
                 let logo_tint = self.logo_tint(fade);
-                let front = horizon_hooks::title::engine::front();
+                let front = horizon_hooks::title::engine::front("title");
                 if let Some(front) = front {
                     let buttons = self.buttons(w, h);
                     let shown = self.front_buttons(w, h, cursor);
@@ -418,8 +473,7 @@ impl Title {
                         fade,
                         icons: buttons.iter().map(|b| b.icon).collect(),
                         image: self.front_image.take(),
-                        pictures: &[],
-                        motds: &[],
+                        contents: Contents::default(),
                     };
                     let scene = horizon_hooks::title::Scene {
                         screen: "title",
@@ -428,6 +482,8 @@ impl Title {
                         rows: &[],
                         search: None,
                         scroll: [0.0; 2],
+                        fields: &[],
+                        note: "",
                     };
                     front.draw(&scene, &mut stage);
                     self.front_image.replace(stage.image);
@@ -515,7 +571,7 @@ impl Title {
             Mode::Select { worlds, selected } => {
                 crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
                 phases(crate::screen_draw::RenderPhase::Background, batch);
-                let front = horizon_hooks::title::engine::front();
+                let front = horizon_hooks::title::engine::front("worlds");
                 let heading = lang::get_or("selectWorld.title", "Select World");
                 if front.is_none() {
                     centered(atlas, batch, &heading, 8.0, u32::MAX);
@@ -1079,8 +1135,17 @@ impl Title {
                     batch.text_styled(atlas, line, *x, *y, u32::MAX, true);
                 }
             }
+            Mode::Multiplayer(screen)
+                if let Some(front) = horizon_hooks::title::engine::front("servers")
+                    && let Some(form) = screen.front_form((w, h)) =>
+            {
+                crate::widgets::begin_screen(|| screen.narration());
+                self.draw_form(front, &form, cursor, batch, atlas);
+                phases(crate::screen_draw::RenderPhase::Background, batch);
+                formed = true;
+            }
             Mode::Multiplayer(screen) => {
-                fronted = horizon_hooks::title::engine::front()
+                fronted = horizon_hooks::title::engine::front("servers")
                     .and_then(|_| screen.front_list((w, h), cursor, atlas));
                 if let Some(list) = &mut fronted {
                     crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
@@ -1109,7 +1174,10 @@ impl Title {
                 phases,
             ),
         }
-        if let (Some(front), Some(list)) = (horizon_hooks::title::engine::front(), &fronted) {
+        if let (Some(front), Some(list)) = (
+                self.front_screen().and_then(horizon_hooks::title::engine::front),
+                &fronted,
+            ) {
             self.draw_front(front, list, cursor, batch, atlas);
         }
         // The hovered button's `Tooltip`, drawn once the widgets are.
@@ -1136,13 +1204,22 @@ impl Title {
             if inside && let Some(key) = self.button_tooltip(b.id) {
                 button_tooltip = Some((key, [b.x, b.y, b.w, b.h]));
             }
-            if fronted.is_some()
-                || main_fade.is_some() && horizon_hooks::title::engine::front().is_some()
+            if formed
+                || fronted.is_some()
+                || main_fade.is_some() && horizon_hooks::title::engine::front("title").is_some()
             {
                 continue;
             }
             let is_focused = self.focused_button == Some(b.id);
             let hover = b.enabled && (inside || is_focused);
+            if b.icon.is_none() && b.trailing.is_none() {
+                let main = b.label == crate::lang::get_or("selectWorld.create", "Create New World");
+                let label = Text::literal(&b.label);
+                let area = [b.x, b.y, b.w, 20.0];
+                if crate::ui::skinned_button(batch, area, &label, main, (b.enabled, hover), 0.0) {
+                    continue;
+                }
+            }
             let sprite = if !b.enabled {
                 "gui/sprites/widget/button_disabled"
             } else if hover {
@@ -1250,15 +1327,28 @@ pub fn hide_vertices_since(batch: &mut HudBatch, from: usize) {
     super::fade_vertices_since(batch, from, 0.0);
 }
 
+/// What a front asks the engine to write in its scene.
+#[derive(Default)]
+pub struct Contents<'a> {
+    pictures: &'a [String],
+    motds: &'a [Option<Text>],
+    message: Option<&'a Text>,
+    /// Writes a field, by its place in the list, into an area.
+    #[allow(clippy::type_complexity)]
+    field: Option<&'a mut dyn FnMut(&mut HudBatch, usize, [f32; 4])>,
+}
+
+/// GUI pixels from one line of a small screen's message to the next, at the game's size.
+const MESSAGE_LINE: f32 = 11.0;
+
 /// Draws a front's scene that has no icon buttons of its own.
-pub fn draw_scene(
+pub fn draw_scene<'a>(
     front: &dyn horizon_hooks::title::Front,
     scene: &horizon_hooks::title::Scene<'_>,
-    batch: &mut HudBatch,
-    atlas: &HudAtlas,
+    batch: &'a mut HudBatch,
+    atlas: &'a HudAtlas,
     image: &mut Option<Arc<crate::hud::pictures::Picture>>,
-    pictures: &[String],
-    motds: &[Option<Text>],
+    contents: Contents<'a>,
 ) {
     crate::ui::menu_taken();
     let mut stage = FrontStage {
@@ -1267,8 +1357,7 @@ pub fn draw_scene(
         fade: 1.0,
         icons: Vec::new(),
         image: image.take(),
-        pictures,
-        motds,
+        contents,
     };
     front.draw(scene, &mut stage);
     *image = stage.image;
@@ -1281,8 +1370,7 @@ struct FrontStage<'a> {
     fade: f32,
     icons: Vec<Option<(&'static str, f32)>>,
     image: Option<Arc<crate::hud::pictures::Picture>>,
-    pictures: &'a [String],
-    motds: &'a [Option<Text>],
+    contents: Contents<'a>,
 }
 
 impl horizon_hooks::title::Stage for FrontStage<'_> {
@@ -1322,8 +1410,8 @@ impl horizon_hooks::title::Stage for FrontStage<'_> {
                 .sprite_scaled(self.atlas, &sprite, x, y, size, size, tint);
         }
     }
-    fn picture(&mut self, row: usize, at: [f32; 3], round: f32, cut: [f32; 2], alpha: f32) {
-        let Some(sprite) = self.pictures.get(row) else {
+    fn picture(&mut self, row: usize, at: [f32; 3], round: f32, masks: &[horizon_hooks::screens::Mask], alpha: f32) {
+        let Some(sprite) = self.contents.pictures.get(row) else {
             return;
         };
         let [x, y, size] = at;
@@ -1334,14 +1422,16 @@ impl horizon_hooks::title::Stage for FrontStage<'_> {
             let first = self.batch.vertices.len();
             self.batch
                 .sprite_scaled(self.atlas, sprite, x, y, size, size, tint);
-            let (top, bottom) = (from.max(cut[0]), to.min(cut[1]));
             self.batch.clip_since(
                 first,
                 (x + inset).max(0.0),
-                top,
+                from,
                 (x + size - inset).min(width),
-                bottom,
+                to,
             );
+            for mask in masks {
+                self.batch.mask_since(first, mask);
+            }
         };
         // A round corner in bands one window pixel high, each as long as the picture is there.
         let round = round.clamp(0.0, size / 2.0);
@@ -1356,8 +1446,8 @@ impl horizon_hooks::title::Stage for FrontStage<'_> {
             done = next;
         }
     }
-    fn motd(&mut self, row: usize, at: [f32; 3], size: f32, cut: [f32; 2], alpha: f32) {
-        let Some(Some(motd)) = self.motds.get(row) else {
+    fn motd(&mut self, row: usize, at: [f32; 3], size: f32, masks: &[horizon_hooks::screens::Mask], alpha: f32) {
+        let Some(Some(motd)) = self.contents.motds.get(row) else {
             return;
         };
         let [x, y, width] = at;
@@ -1372,7 +1462,47 @@ impl horizon_hooks::title::Stage for FrontStage<'_> {
         });
         self.batch.scale_since(first, x, y, size, size);
         let edge = (x + width).min(self.batch.width);
-        self.batch.clip_since(first, x, cut[0], edge, cut[1]);
+        self.batch.clip_since(first, x, f32::MIN, edge, f32::MAX);
+        for mask in masks {
+            self.batch.mask_since(first, mask);
+        }
+        super::fade_vertices_since(self.batch, first, alpha.clamp(0.0, 1.0));
+    }
+    fn message_height(&self, width: f32, size: f32) -> f32 {
+        let _sized = horizon_hooks::letters::engine::sized(size);
+        self.contents.message.map_or(0.0, |message| {
+            let lines = self.atlas.font.split(message, width / size.max(0.01));
+            lines.len() as f32 * MESSAGE_LINE * size
+        })
+    }
+    fn message(&mut self, area: [f32; 4], size: f32, alpha: f32) {
+        let Some(message) = self.contents.message else {
+            return;
+        };
+        let ([x, y, w, h], atlas) = (area, self.atlas);
+        let _sized = horizon_hooks::letters::engine::sized(size);
+        let first = self.batch.vertices.len();
+        let (width, line) = (w / size.max(0.01), MESSAGE_LINE * size);
+        crate::ui::inked(self.batch, |batch| {
+            for (n, text) in atlas.font.split(message, width).iter().enumerate() {
+                // A hair of room for rounding.
+                if (n + 1) as f32 * line > h + 0.1 {
+                    break;
+                }
+                let x = x + (width - atlas.font.width_text(text)) / 2.0;
+                let y = y + 1.0 + n as f32 * MESSAGE_LINE;
+                batch.text_styled(atlas, text, x, y, u32::MAX, true);
+            }
+        });
+        self.batch.scale_since(first, x, y, size, size);
+        super::fade_vertices_since(self.batch, first, alpha.clamp(0.0, 1.0));
+    }
+    fn field(&mut self, field: usize, area: [f32; 4], alpha: f32) {
+        let Some(write) = &mut self.contents.field else {
+            return;
+        };
+        let first = self.batch.vertices.len();
+        crate::ui::inked(self.batch, |batch| write(batch, field, area));
         super::fade_vertices_since(self.batch, first, alpha.clamp(0.0, 1.0));
     }
 }

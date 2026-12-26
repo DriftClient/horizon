@@ -24,6 +24,7 @@ pub mod decode_cache;
 pub mod dynamic_textures;
 mod gui_sprite;
 pub use gui_sprite::gui_id;
+mod mask;
 #[cfg(test)]
 mod material_name_tests;
 mod menu_pictures;
@@ -3009,6 +3010,10 @@ impl HudBatch {
     }
     pub fn sprite(&mut self, atlas: &HudAtlas, name: &str, x: f32, y: f32) {
         if let Some(r) = atlas.sprites.get(name).copied() {
+            let area = [x, y, r.w as f32, r.h as f32];
+            if self.toned(atlas, name, area, [0.0, 0.0, 1.0, 1.0], u32::MAX) {
+                return;
+            }
             self.rect_uv(x, y, r.w as f32, r.h as f32, r, u32::MAX);
         }
     }
@@ -3034,9 +3039,6 @@ impl HudBatch {
             self.rect_uv(x, y, w, r.h as f32, r, u32::MAX);
         }
     }
-    /// Clip the quads drawn since `start` to `[x0, x1) x [y0, y1)` (the
-    /// GUI scissor): axis-aligned quads are cut with their UVs, others (item
-    /// triangles) are clipped as polygons.
     /// Scale the vertices pushed since `start` about `(cx, cy)` (a GUI pose
     /// matrix of translate, scale, translate back).
     pub fn scale_since(&mut self, start: usize, cx: f32, cy: f32, sx: f32, sy: f32) {
@@ -3052,19 +3054,25 @@ impl HudBatch {
             v.pos = std::array::from_fn(|i| to[i] + (v.pos[i] - from[i]) * scale);
         }
     }
-    pub fn clip_since(&mut self, start: usize, x0: f32, y0: f32, x1: f32, y1: f32) {
-        let start_vertex = start as u32;
-        let first = self
-            .blends
-            .partition_point(|(range, _)| range.end <= start_vertex);
-        // A scissor can start in a run coalesced with the fill immediately before it.
+    /// Let a run of blending begin at `start`, and say which is the first from there.
+    fn split_run(&mut self, start: u32) -> usize {
+        let first = self.blends.partition_point(|(range, _)| range.end <= start);
         if let Some((range, blend)) = self.blends.get_mut(first)
-            && range.start < start_vertex
+            && range.start < start
         {
-            let tail = (start_vertex..range.end, *blend);
-            range.end = start_vertex;
+            let tail = (start..range.end, *blend);
+            range.end = start;
             self.blends.insert(first + 1, tail);
         }
+        first
+    }
+    /// Clip the quads drawn since `start` to `[x0, x1) x [y0, y1)` (the
+    /// GUI scissor): axis-aligned quads are cut with their UVs, others (item
+    /// triangles) are clipped as polygons.
+    pub fn clip_since(&mut self, start: usize, x0: f32, y0: f32, x1: f32, y1: f32) {
+        let start_vertex = start as u32;
+        // A scissor can start in a run coalesced with the fill immediately before it.
+        let first = self.split_run(start_vertex);
         let bounds = [x0, y0, x1, y1];
         for (range, blend) in &mut self.blends[first..] {
             if range.start >= start_vertex {
@@ -3172,6 +3180,9 @@ impl HudBatch {
         color: u32,
     ) {
         if let Some(mut r) = atlas.sprites.get(name).copied() {
+            if self.toned(atlas, name, [x, y, w, h], [0.0, 0.0, w / tw, h / th], color) {
+                return;
+            }
             r.u1 = r.u0 + (r.u1 - r.u0) * w / tw;
             r.v1 = r.v0 + (r.v1 - r.v0) * h / th;
             self.rect_uv(x, y, w, h, r, color);
@@ -3180,6 +3191,11 @@ impl HudBatch {
     /// Text drawn since `start` at `at` in the skin's colours, on a menu it draws.
     fn menu_ink(&mut self, start: usize, at: [f32; 2]) {
         if PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0 || !crate::ui::menu_inked() {
+            for vertex in &mut self.vertices[start..] {
+                if let Some(color) = pictures::panel_words(vertex.color) {
+                    vertex.color = color;
+                }
+            }
             return;
         }
         let Some(skin) = horizon_hooks::widgets::engine::skin() else {

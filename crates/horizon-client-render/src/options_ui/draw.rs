@@ -585,7 +585,7 @@ impl OptionsUi {
             if search.value.is_empty() && !search.focused {
                 batch.text_styled(
                     atlas,
-                    &tr("gui.language.search").with_color(text::GRAY).italic(),
+                    &ui::search_hint(tr("gui.language.search").with_color(text::GRAY)),
                     search.text_x(),
                     search.text_y(),
                     u32::MAX,
@@ -618,7 +618,7 @@ impl OptionsUi {
             if search.value.is_empty() && !search.focused {
                 batch.text_styled(
                     atlas,
-                    &tr(hint).with_color(text::GRAY).italic(),
+                    &ui::search_hint(tr(hint).with_color(text::GRAY)),
                     search.text_x(),
                     search.text_y(),
                     u32::MAX,

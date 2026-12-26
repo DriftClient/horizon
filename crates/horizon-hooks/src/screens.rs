@@ -25,6 +25,24 @@ pub enum Key {
     Backspace,
 }
 
+/// Nothing is seen outside `area`: left, top, width and height. What is inside fades out over
+/// `soft` GUI pixels towards its left, top, right and bottom side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mask {
+    pub area: [f32; 4],
+    pub soft: [f32; 4],
+}
+
+/// An edit shortcut pressed while an overlay screen is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edit {
+    SelectAll,
+    Copy,
+    Cut,
+    /// The clipboard's text follows as typed text.
+    Paste,
+}
+
 /// What the mouse did over the open overlay screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pointer {
@@ -108,6 +126,11 @@ pub trait OverlayScreen: Sync {
     /// took it, for one that is choosing a key.
     fn pressed(&self, _key: &'static str) -> bool {
         false
+    }
+    /// An edit shortcut, before [`Self::pressed`]; `None` when nothing is being typed here. The
+    /// text goes into the clipboard unless it is empty.
+    fn edit(&self, _edit: Edit) -> Option<String> {
+        None
     }
     /// Text typed while the screen is open; whether the screen took it. A screen that doesn't
     /// leaves its keys to [`Self::key`].

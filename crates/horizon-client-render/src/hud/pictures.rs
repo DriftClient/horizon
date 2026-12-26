@@ -14,6 +14,59 @@ pub struct Picture {
     pub(super) flags: TextureFlags,
 }
 
+/// See `horizon_hooks::widgets::Skin::tones`.
+type Tones = [u32; 7];
+/// The greys those stand for, in the same order but for the words'.
+const GREYS: [u32; 6] = [0xc6c6c6, 0xffffff, 0x555555, 0x000000, 0x8b8b8b, 0x373737];
+/// The colour the game writes in on a container's panel.
+const PANEL_WORDS: u32 = 0xff40_4040;
+
+thread_local! {
+    static TONES: std::cell::Cell<Option<Tones>> = const { std::cell::Cell::new(None) };
+    /// A container has been drawn in this frame.
+    static TONED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// A new frame begins, with these tones.
+pub(crate) fn set_tones(tones: Option<Tones>) {
+    TONES.set(tones);
+    TONED.set(false);
+}
+/// The colour for words in `color` on a container drawn in the skin's tones.
+pub(super) fn panel_words(color: u32) -> Option<u32> {
+    let [.., words] = TONES
+        .get()
+        .filter(|_| TONED.get() && color == PANEL_WORDS)?;
+    Some(swapped(words))
+}
+/// The skin's tones, if `name` is a panel, a tab or a slot. Icons and progress bars are not: they
+/// use the same greys for something else.
+fn tones_of(name: &str) -> Option<Tones> {
+    let tones = TONES.get()?;
+    let name = name.strip_prefix("gui/")?;
+    let flat = name.starts_with("container/")
+        || matches!(
+            name,
+            "recipe_book" | "advancements/window" | "sprites/container/slot"
+        )
+        || name.starts_with("sprites/container/creative_inventory/tab_")
+        || name.starts_with("sprites/recipe_book/tab")
+        || name.starts_with("sprites/advancements/tab_");
+    flat.then_some(tones)
+}
+fn tone(pixels: &mut [u8], tones: &Tones) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        let [r, g, b, a] = *pixel;
+        if a != 255 {
+            continue;
+        }
+        let from = u32::from_be_bytes([0, r, g, b]);
+        if let Some(i) = GREYS.iter().position(|grey| *grey == from) {
+            let [a, r, g, b] = tones[i].to_be_bytes();
+            *pixel = [r, g, b, a];
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Cache {
     roots: Vec<crate::resource_source::ResourceSource>,
@@ -21,6 +74,8 @@ pub(super) struct Cache {
     /// Standalone textures loaded by exact resource id (`namespace` -> `path`),
     /// strongly held for the lifetime of this atlas generation (until resource reload).
     standalone: HashMap<String, HashMap<String, Arc<Picture>>>,
+    /// Pictures of containers in the skin's tones, and which tones those are.
+    toned: HashMap<String, (Tones, Option<Arc<Picture>>)>,
     /// Shared 16x16 missing texture for absent/undecodable standalone ids in this generation.
     missing: Option<Arc<Picture>>,
 }
@@ -59,6 +114,7 @@ impl Cache {
             roots: vec![root.clone(), defaults.clone()],
             entries: HashMap::new(),
             standalone: HashMap::new(),
+            toned: HashMap::new(),
             missing: None,
         }
     }
@@ -123,6 +179,32 @@ impl Cache {
             pixels,
             flags,
         }))
+    }
+    /// `name` in the skin's tones; `None` when a resource pack has its own.
+    fn toned(&mut self, name: &str, tones: Tones) -> Option<Arc<Picture>> {
+        if let Some((known, picture)) = self.toned.get(name)
+            && *known == tones
+        {
+            return picture.clone();
+        }
+        let path = crate::atlas_sources::texture_resource(name, "textures");
+        let own = self.roots.last().and_then(|root| root.read(&path).ok());
+        let shown = self.roots.iter().find_map(|root| root.read(&path).ok());
+        let picture = own
+            .filter(|own| shown.as_ref() == Some(own))
+            .and_then(|own| {
+                let (width, height, mut pixels) = decode_bytes(&own).ok()?;
+                tone(&mut pixels, &tones);
+                Some(Arc::new(Picture {
+                    id: next_picture_id(),
+                    width,
+                    height,
+                    pixels,
+                    flags: TextureFlags::default(),
+                }))
+            });
+        self.toned.insert(name.to_owned(), (tones, picture.clone()));
+        picture
     }
     fn get(&mut self, name: &str) -> Option<Arc<Picture>> {
         if let Some(cached) = self.entries.get(name) {
@@ -194,6 +276,36 @@ impl HudBatch {
         if !self.pictures.iter().any(|p| p.id == picture.id) {
             self.pictures.push(picture.clone());
         }
+    }
+    /// A part of `name` in the skin's tones over `dest`; `part` is its left, top, width and height
+    /// as shares of the whole. False when the skin has none for it.
+    pub(super) fn toned(
+        &mut self,
+        atlas: &HudAtlas,
+        name: &str,
+        [x, y, w, h]: [f32; 4],
+        [u, v, uw, vh]: [f32; 4],
+        color: u32,
+    ) -> bool {
+        let Some(tones) = tones_of(name) else {
+            return false;
+        };
+        let picture = atlas
+            .pictures
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .toned(name, tones);
+        let Some(picture) = picture else {
+            return false;
+        };
+        TONED.set(true);
+        self.picture_quad(
+            &picture,
+            [[x, y], [x, y + h], [x + w, y + h], [x + w, y]],
+            [[u, v], [u, v + vh], [u + uw, v + vh], [u + uw, v]],
+            color,
+        );
+        true
     }
     /// Draw a full GUI picture at its exact place in the HUD's ordered runs.
     pub fn picture(
@@ -380,6 +492,10 @@ impl HudBatch {
                 } else {
                     dims
                 };
+                let part = [u / tw, v / th, w / tw, h / th];
+                if batch.toned(atlas, texture, dest, part, color) {
+                    return;
+                }
                 let (du, dv) = ((r.u1 - r.u0) / tw, (r.v1 - r.v0) / th);
                 r.u0 += u * du;
                 r.v0 += v * dv;
@@ -599,3 +715,37 @@ impl HudRenderer {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tone_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_flat_greys_of_panels_take_the_skins_tones() {
+        let tones = [1, 2, 3, 4, 5, 6, 7].map(|n| 0xff00_0000 | n);
+        set_tones(Some(tones));
+        for name in [
+            "gui/container/inventory",
+            "gui/sprites/container/slot",
+            "gui/recipe_book",
+        ] {
+            assert_eq!(tones_of(name), Some(tones), "{name}");
+        }
+        // The arrow of a furnace is drawn in the panel's white.
+        for name in [
+            "gui/sprites/container/furnace/burn_progress",
+            "gui/sprites/toast/recipe",
+        ] {
+            assert_eq!(tones_of(name), None, "{name}");
+        }
+        assert_eq!(panel_words(PANEL_WORDS), None, "nothing toned is drawn yet");
+        let mut pixels = vec![0xc6, 0xc6, 0xc6, 255, 0xc6, 0xc6, 0xc6, 9, 200, 10, 10, 255];
+        tone(&mut pixels, &tones);
+        assert_eq!(
+            pixels,
+            [0, 0, 1, 255, 0xc6, 0xc6, 0xc6, 9, 200, 10, 10, 255]
+        );
+        set_tones(None);
+        assert_eq!(tones_of("gui/container/inventory"), None);
+    }
+}

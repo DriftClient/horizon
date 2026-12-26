@@ -1440,6 +1440,8 @@ impl Loading {
     }
 
     pub(super) fn draw_menu(&mut self, batch: &mut HudBatch) {
+        let title = self.menu.title.as_ref().filter(|_| !self.menu.options_open);
+        horizon_hooks::widgets::engine::frame(title.and_then(|title| title.front_screen()));
         horizon_client::ui::menu_frame();
         horizon_hooks::letters::engine::set_scale(batch.scale.round().max(1.0) as u32);
         horizon_client::hud::PLAIN_TEXT.store(

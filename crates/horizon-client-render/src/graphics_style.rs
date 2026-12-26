@@ -147,7 +147,7 @@ pub const TITLED: f32 = 300.0;
 const ROW: f32 = 20.0;
 /// A setting's row; a skin's is as high as its controls.
 pub fn row_h() -> f32 {
-    ui::sizes().map_or(ROW, |s| s.height + 2.0)
+    ui::sizes().map_or(ROW, |s| s.height + 4.0)
 }
 /// The control on a row's right.
 pub fn control_h() -> f32 {
@@ -163,7 +163,7 @@ pub fn search_h() -> f32 {
 }
 /// A place in the page list, and from one to the next.
 pub fn page_h() -> [f32; 2] {
-    ui::sizes().map_or([16.0, 18.0], |_| [20.0, 22.0])
+    ui::sizes().map_or([16.0, 18.0], |_| [16.0, 17.0])
 }
 /// Lets a skin draw a page's control, whose row names it.
 pub fn skinned(
@@ -203,6 +203,11 @@ pub const DOCK_H: f32 = 50.0;
 pub const BUTTON_H: f32 = 20.0;
 /// A row's name and control, from its group panel's edges.
 pub const INSET: f32 = 10.0;
+/// How far words stand in from the edge of what they are in or over: `own`, or with a skin the
+/// same everywhere, so that they all begin on one line.
+pub fn inset(own: f32) -> f32 {
+    ui::sizes().map_or(own, |_| INSET)
+}
 
 pub fn fill(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], color: u32) {
     batch.fill(atlas, x, y, w, h, color);
@@ -229,6 +234,20 @@ pub fn group(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4]) {
     }
     if !vanilla_surfaces() {
         fill(batch, atlas, rect, group_fill());
+    }
+}
+/// Where a skin's card lies in the row over `rect`.
+pub fn card_rect([x, y, w, _]: [f32; 4]) -> [f32; 4] {
+    [x, y + 2.0, w, row_h() - 4.0]
+}
+/// Under a setting's row, for a skin whose rows are cards.
+pub fn card(batch: &mut HudBatch, row: [f32; 4]) {
+    ui::skinned(batch, "widget/card", card_rect(row), u32::MAX);
+}
+/// Around the list (`plate`) or a description (`note`): the skin's, or else a [`sheet`].
+pub fn around(batch: &mut HudBatch, atlas: &HudAtlas, part: &str, rect: [f32; 4]) {
+    if !ui::skinned(batch, part, rect, u32::MAX) {
+        sheet(batch, atlas, rect);
     }
 }
 /// The veil over the backdrop, under the panels; none on vanilla's surfaces, whose list

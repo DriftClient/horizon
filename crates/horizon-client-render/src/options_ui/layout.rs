@@ -110,6 +110,14 @@ fn spread(
     }
     below
 }
+/// A number of the header with a search field: vanilla's, or with the room a skin's title needs.
+fn searched(plain: f32, skinned: f32) -> f32 {
+    if ui::sizes().is_some() {
+        skinned
+    } else {
+        plain
+    }
+}
 impl OptionsUi {
     /// Something the page layout reads changed: make it again at the next
     /// read, once.
@@ -199,7 +207,8 @@ impl OptionsUi {
             Page::Video | Page::Controls | Page::KeyBinds | Page::ModBrowser
         ) {
             self.settings_search.x = cx - 100.0;
-            self.settings_search.y = 17.0;
+            self.settings_search.y = searched(17.0, 23.0);
+            self.settings_search.height = searched(15.0, 18.0);
         }
         let done = |y: f32| button(cx - 100.0, y, 200.0, tr("gui.done"), Act::Done);
         // (list top, list bottom, content height)
@@ -348,10 +357,10 @@ impl OptionsUi {
                 bottom = 0.0;
             }
             Page::KeyBinds => {
-                top = 38.0;
+                top = searched(38.0, 47.0);
                 out.push(Widget {
                     x: 0.0,
-                    y: 4.0,
+                    y: searched(4.0, 9.0),
                     w,
                     h: 9.0,
                     kind: WKind::Text {
@@ -588,11 +597,11 @@ impl OptionsUi {
                 out.push(button(cx + 4.0, h - 27.0, 150.0, tr("gui.done"), Act::Done));
             }
             Page::Language => {
-                top = 36.0;
+                top = searched(36.0, 47.0);
                 bottom = h - 53.0;
                 out.push(Widget {
                     x: 0.0,
-                    y: 4.0,
+                    y: searched(4.0, 9.0),
                     w,
                     h: 9.0,
                     kind: WKind::Text {
@@ -604,7 +613,8 @@ impl OptionsUi {
                     row: 0,
                 });
                 self.language_search.x = cx - 100.0;
-                self.language_search.y = 17.0;
+                self.language_search.y = searched(17.0, 23.0);
+                self.language_search.height = searched(15.0, 18.0);
                 let query = self.language_search.value.to_lowercase();
                 let current = self
                     .language_choice
@@ -670,12 +680,12 @@ impl OptionsUi {
             Page::Packs | Page::Mods => {}
             _ => {
                 if matches!(page, Page::Video | Page::Controls | Page::ModBrowser) {
-                    top = 38.0;
+                    top = searched(38.0, 47.0);
                 }
                 out.push(Widget {
                     x: 0.0,
                     y: if matches!(page, Page::Video | Page::Controls | Page::ModBrowser) {
-                        4.0
+                        searched(4.0, 9.0)
                     } else {
                         12.0
                     },

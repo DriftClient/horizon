@@ -25,7 +25,7 @@ mod confirm_experiments;
 mod create_world;
 mod draw;
 pub(crate) use draw::FrontList;
-pub use draw::{draw_scene, hide_vertices_since};
+pub use draw::{Contents, draw_scene, hide_vertices_since};
 mod edit_world;
 mod experiments;
 mod flat;
@@ -53,7 +53,7 @@ use world_toast::WorldToast;
 const LIST_TOP: f32 = 49.0;
 /// Where the world list goes: vanilla's place unless a front has another.
 fn list_shape(size: (f32, f32)) -> horizon_hooks::title::List {
-    horizon_hooks::title::engine::front().map_or(
+    horizon_hooks::title::engine::front("worlds").map_or(
         horizon_hooks::title::List {
             top: LIST_TOP,
             bottom: size.1 - LIST_BOTTOM,
@@ -65,7 +65,7 @@ fn list_shape(size: (f32, f32)) -> horizon_hooks::title::List {
 }
 /// The search field over it.
 fn search_rect((w, h): (f32, f32)) -> [f32; 4] {
-    horizon_hooks::title::engine::front()
+    horizon_hooks::title::engine::front("worlds")
         .map_or([(w / 2.0).floor() - 100.0, 21.0, 200.0, 20.0], |front| {
             front.search((w, h))
         })
@@ -680,6 +680,8 @@ pub struct Title {
     removed_children: std::collections::HashSet<String>,
     /// The picture of the front that draws this screen (`horizon_hooks::title::Front`).
     front_image: std::cell::RefCell<Option<Arc<crate::hud::pictures::Picture>>>,
+    /// The left edge of the field pressed last, and how large its text is.
+    field_text: (f32, f32),
 }
 /// First button id reserved for buttons registered through `horizon_hooks::title`.
 const ADDED_BUTTON_BASE: u8 = 128;
@@ -1059,6 +1061,15 @@ pub fn apply_fetched_account_properties() {
 }
 
 impl Title {
+    /// The screen of a front (`horizon_hooks::title::Front::wants`) that shows, if any.
+    pub fn front_screen(&self) -> Option<&'static str> {
+        match self.mode {
+            Mode::Main => Some("title"),
+            Mode::Select { .. } => Some("worlds"),
+            Mode::Multiplayer(_) => Some("servers"),
+            _ => None,
+        }
+    }
     fn prepare_mode(&mut self, mode: &mut Mode) {
         if matches!(mode, Mode::Main) {
             self.request_folder = None;
@@ -1437,6 +1448,7 @@ impl Title {
             added_buttons_override: None,
             removed_children: std::collections::HashSet::new(),
             front_image: Default::default(),
+            field_text: (0.0, 1.0),
         }
     }
     /// Gate idle 3D cursor parallax on the off-by-default `titleBannerParallax` Extra.
@@ -3686,7 +3698,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 if let Some((index, world, (rx, ry))) = chosen {
                     // WorldListEntry.mouseClicked: the icon joins at once.
                     // A front shows no arrow on it, so there the picture is part of the row.
-                    let on_icon = horizon_hooks::title::engine::front().is_none()
+                    let on_icon = horizon_hooks::title::engine::front("worlds").is_none()
                         && (0.0..32.0).contains(&rx)
                         && (0.0..32.0).contains(&ry);
                     // WorldListEntry.canInteract: only a world that can be played joins.
@@ -3990,13 +4002,22 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         if self.rules.get_mut().is_some() {
             return;
         }
-        let Some(rect @ [fx, fy, fw, fh]) = self.focused_rect((w, h)) else {
+        let Some([fx, fy, fw, fh]) = self.focused_rect((w, h)) else {
             return;
         };
         if !crate::ui::hovered((x, y), fx, fy, fw, fh) {
             return;
         }
+        // A front's boxes may have text of another size (`Caret::draw_framed`).
+        let size = match self.mode {
+            Mode::Multiplayer(_) => fh / 20.0,
+            _ => 1.0,
+        };
         if let Some(field) = caret_field(&mut self.mode, self.search_focused, &mut self.search) {
+            self.field_text = (fx, size);
+            let _sized = horizon_hooks::letters::engine::sized(size);
+            let rect = [fx, fy, fw / size, fh / size];
+            let x = fx + (x - fx) / size;
             self.caret.get_mut().press(atlas, field, rect, x, shift);
         }
     }
@@ -4006,6 +4027,9 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             return;
         }
         if let Some(field) = caret_field(&mut self.mode, self.search_focused, &mut self.search) {
+            let (left, size) = self.field_text;
+            let _sized = horizon_hooks::letters::engine::sized(size);
+            let x = left + (x - left) / size;
             self.caret.get_mut().drag(atlas, field, x);
         }
     }
