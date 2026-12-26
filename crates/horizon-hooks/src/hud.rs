@@ -127,6 +127,52 @@ pub trait Stage {
     fn icon(&mut self, widget: usize, line: usize, x: f32, y: f32, size: f32);
 }
 
+/// How a [`Presenter`] wants one of the game's own HUD layers drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LayerLook {
+    /// Without this nothing of it is drawn.
+    pub shown: bool,
+    pub scale: f32,
+    /// The rectangles behind its text; the bars of the boss bars.
+    pub background: bool,
+    /// Whether its text casts a shadow; `None` leaves each as it is.
+    pub shadow: Option<bool>,
+    /// The scores of the sidebar; in the player list, the latency as a number.
+    pub numbers: bool,
+}
+
+/// A bar of the boss bars, where the game has it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BossBar {
+    /// Left, top, width and height in GUI pixels.
+    pub area: [f32; 4],
+    /// How much of it is full, 0 to 1.
+    pub part: f32,
+    /// Pink, blue, red, green, yellow, purple or white, counted from 0.
+    pub color: u32,
+    /// How many parts lines divide it into, or 0.
+    pub notches: u32,
+}
+
+/// How the names over heads are drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NameTags {
+    pub scale: f32,
+    pub background: bool,
+    /// The player's own as well, in third person.
+    pub own: bool,
+}
+
+impl Default for NameTags {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            background: true,
+            own: false,
+        }
+    }
+}
+
 /// Draws the PvP & HUD widgets in the engine's place: it gets what they show and decides how and
 /// where. The engine then draws none and its own HUD editor has nothing to move.
 pub trait Presenter: Sync {
@@ -141,6 +187,22 @@ pub trait Presenter: Sync {
     fn action(&self, _mapping: &'static str) -> bool {
         false
     }
+    /// How to draw a layer of the game's own (`minecraft:title`), which must be one of flat
+    /// quads; `None` leaves it alone. Asked every frame, as the layer is about to be drawn.
+    fn layer(&self, _id: &str) -> Option<LayerLook> {
+        None
+    }
+    /// Where the top left corner of such a layer goes, in GUI pixels. `area` is where the game
+    /// has it, before its scale: left, top, width and height.
+    fn place(&self, _id: &str, area: [f32; 4]) -> [f32; 2] {
+        [area[0], area[1]]
+    }
+    fn name_tags(&self) -> NameTags {
+        NameTags::default()
+    }
+    /// The bars of `minecraft:boss_overlay` when its look has no background: only their names
+    /// are drawn. Comes before [`Presenter::place`].
+    fn boss_bars(&self, _bars: &[BossBar]) {}
 }
 
 static PRESENTERS: Registry<dyn Presenter> = Registry::new();
@@ -157,6 +219,28 @@ pub mod engine {
     /// Who draws the widgets instead of the engine.
     pub fn presenter() -> Option<&'static dyn Presenter> {
         PRESENTERS.all().first().copied()
+    }
+
+    /// [`Presenter::layer`] of who draws the widgets.
+    pub fn layer(id: &str) -> Option<LayerLook> {
+        presenter()?.layer(id)
+    }
+
+    /// [`Presenter::place`] of who draws the widgets.
+    pub fn place(id: &str, area: [f32; 4]) -> [f32; 2] {
+        presenter().map_or([area[0], area[1]], |presenter| presenter.place(id, area))
+    }
+
+    /// [`Presenter::boss_bars`] of who draws the widgets.
+    pub fn boss_bars(bars: &[BossBar]) {
+        if let Some(presenter) = presenter() {
+            presenter.boss_bars(bars);
+        }
+    }
+
+    /// [`Presenter::name_tags`] of who draws the widgets.
+    pub fn name_tags() -> NameTags {
+        presenter().map(Presenter::name_tags).unwrap_or_default()
     }
 
     /// Every registered layer, sealing the list on the first call.

@@ -5,7 +5,7 @@ pub(super) use horizon_client::hud_overlays::Titles;
 use horizon_client::{
     hud::HudBatch,
     hud_layout,
-    hud_overlays::HeldName,
+    hud_overlays::{self, HeldName},
     item_tooltip,
     text::{self, Text},
 };
@@ -32,7 +32,10 @@ impl Game<'_> {
         let partial = self.clock.fraction() as f32;
         let background = self.settings.text_background(0.0);
         let font = &self.gui.atlas.font;
-        let draws = self.titles.overlay_message(w, h, partial, font, background);
+        let mut draws = self.titles.overlay_message(w, h, partial, font, background);
+        if let Some(look) = &self.hud_layer_look {
+            hud_overlays::restyle(&mut draws, look);
+        }
         hud_layout::paint(batch, &self.gui.atlas, &draws);
     }
     /// `Hud.extractTitle`.
@@ -41,7 +44,10 @@ impl Game<'_> {
         let partial = self.clock.fraction() as f32;
         let background = self.settings.text_background(0.0);
         let font = &self.gui.atlas.font;
-        let draws = self.titles.title(w, h, partial, font, background);
+        let mut draws = self.titles.title(w, h, partial, font, background);
+        if let Some(look) = &self.hud_layer_look {
+            hud_overlays::restyle(&mut draws, look);
+        }
         hud_layout::paint(batch, &self.gui.atlas, &draws);
     }
     /// `Hud.extractSavingIndicator`, under the screens: the option, then the

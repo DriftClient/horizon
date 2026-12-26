@@ -494,8 +494,6 @@ pub struct Outline {
     pub custom: bool,
     /// The edges are drawn; without them only the fill is.
     pub lines: bool,
-    /// The edges join in round corners and never darken where they cross.
-    pub joined: bool,
     /// A solid colour, at `opacity` percent.
     pub colour: Colour,
     pub opacity: u8,
@@ -513,7 +511,6 @@ impl Default for Outline {
         Self {
             custom: false,
             lines: true,
-            joined: false,
             colour: Colour::Black,
             opacity: 40,
             thickness: 1,
@@ -595,7 +592,6 @@ impl Pvp {
         look.frame.picture.saturation = part(p.saturation);
         look.frame.picture.contrast = part(p.contrast);
         look.frame.picture.warmth = f32::from(p.warmth) / 100.0;
-        look.frame.outline_joined = self.outline.joined;
         look.frame.hurt_texel = self.hit.texel();
         look.frame.glint = t.glint_texel();
         look.shield_size = t.shield_size;
@@ -1209,7 +1205,6 @@ impl Pvp {
             }
             "outline" => o.custom = flag(value, o.custom),
             "outlineLines" => o.lines = flag(value, o.lines),
-            "outlineJoined" => o.joined = flag(value, o.joined),
             "outlineColour" => o.colour = Colour::parse(value).unwrap_or(o.colour),
             "outlineOpacity" => o.opacity = num(value, OPACITIES, o.opacity),
             "outlineThickness" => o.thickness = num(value, OUTLINE_THICKNESSES, o.thickness),
@@ -1348,10 +1343,9 @@ impl Pvp {
         let (o, h) = (&self.outline, &self.hit);
         let _ = write!(
             out,
-            "outline:{}\noutlineLines:{}\noutlineJoined:{}\noutlineColour:{}\noutlineOpacity:{}\noutlineThickness:{}\noutlineFill:{}\nhit:{}\nhitColour:{}\nhitOpacity:{}\n",
+            "outline:{}\noutlineLines:{}\noutlineColour:{}\noutlineOpacity:{}\noutlineThickness:{}\noutlineFill:{}\nhit:{}\nhitColour:{}\nhitOpacity:{}\n",
             o.custom,
             o.lines,
-            o.joined,
             o.colour,
             o.opacity,
             o.thickness,

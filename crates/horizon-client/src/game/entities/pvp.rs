@@ -856,6 +856,19 @@ impl Game<'_> {
                 horizon_client::net::shown_address(address).to_string(),
             );
         }
+        if let Some(remote) = self.remote.as_ref().filter(|_| multiplayer) {
+            add("players", remote.listed_player_count().to_string());
+        }
+        // The lowest one comes first.
+        let packs = &self.settings.resource_packs;
+        let packs = packs.iter().rev().filter_map(|id| id.strip_prefix("file/"));
+        let packs: Vec<_> = packs
+            .map(|name| name.strip_suffix(".zip").unwrap_or(name))
+            .collect();
+        if let Some(first) = packs.first() {
+            add("pack", (*first).to_owned());
+            add("packs", packs.join(", "));
+        }
         let position = self.player.as_ref().map(|p| p.position);
         if let Some(at) = position {
             let speed = if self.settings.extras.pvp.hud.speed {

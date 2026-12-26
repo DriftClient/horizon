@@ -9,6 +9,9 @@ use horizon_protocol::entity_data::{Value, serializer};
 use serde::Serialize;
 use std::sync::Arc;
 
+/// Blocks to a pixel of a display's text, before its own scale.
+pub const UNIT: f32 = 0.025;
+
 /// `TextDisplay.Align`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
@@ -407,7 +410,7 @@ impl Lines {
     /// -height, 0)`.
     pub fn pose(&self) -> glam::Mat4 {
         glam::Mat4::from_rotation_y(std::f32::consts::PI)
-            * glam::Mat4::from_scale(glam::Vec3::splat(-0.025))
+            * glam::Mat4::from_scale(glam::Vec3::splat(-UNIT))
             * glam::Mat4::from_translation(glam::Vec3::new(
                 1.0 - self.width / 2.0,
                 -self.height(),

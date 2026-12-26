@@ -1413,6 +1413,8 @@ struct Game<'a> {
     hud_layer_next: Option<usize>,
     /// Where each HUD layer drew this frame and the last (`hud_layer_bounds`).
     hud_layers_drawn: horizon_client::gui_layers::LayerBounds,
+    /// How a presenter wants the layer that is being drawn.
+    hud_layer_look: Option<horizon_hooks::hud::LayerLook>,
     /// The mod block entities' view distances, asked of the parts once (`native_block_entity_draw`).
     mod_view_distances: std::cell::OnceCell<native_block_entity_draw::ViewDistances>,
     /// `item_level` for one frame, game time, day time and dimension.
@@ -11852,6 +11854,7 @@ impl<'a> Game<'a> {
             debug_hitboxes: Vec::new(),
             hud_layer_next: None,
             hud_layers_drawn: Default::default(),
+            hud_layer_look: None,
             mod_view_distances: Default::default(),
             item_level_cache: Default::default(),
             world_frames: 0,

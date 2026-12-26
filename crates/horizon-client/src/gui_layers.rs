@@ -183,12 +183,7 @@ impl LayerBounds {
     /// pixels with its pose and clip applied. A layer drawn twice in a frame covers both; a vertex
     /// that is not finite is passed over.
     pub fn record(&mut self, id: &str, vertices: &[HudVertex]) {
-        let drew = vertices
-            .iter()
-            .map(|v| v.pos)
-            .filter(|[x, y]| x.is_finite() && y.is_finite())
-            .fold(None, |corners, [x, y]| Some(grow(corners, [x, y, x, y])));
-        let Some(drew) = drew else {
+        let Some(drew) = corners(vertices) else {
             return;
         };
         let at = match self.layers.iter().position(|layer| layer.id == id) {
@@ -211,6 +206,16 @@ impl LayerBounds {
     pub fn get(&self, id: &str) -> Option<[f32; 4]> {
         self.layers.iter().find(|layer| layer.id == id)?.drawn
     }
+}
+
+/// The corners `[x0, y0, x1, y1]` of what `vertices` draw; those that are not finite are passed
+/// over.
+pub fn corners(vertices: &[HudVertex]) -> Option<[f32; 4]> {
+    vertices
+        .iter()
+        .map(|v| v.pos)
+        .filter(|[x, y]| x.is_finite() && y.is_finite())
+        .fold(None, |corners, [x, y]| Some(grow(corners, [x, y, x, y])))
 }
 
 /// `corners` grown to hold the corners `[x0, y0, x1, y1]`.

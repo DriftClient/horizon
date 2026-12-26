@@ -2166,7 +2166,16 @@ impl HudVertex {
             layer,
             color: self.color,
             light: (light & 0xffff) | (u32::from(u16::from_le_bytes([lo, hi])) << 16),
-            normal: [page_a as i8, page_b as i8, 0, 0],
+            normal: [
+                page_a as i8,
+                page_b as i8,
+                0,
+                if horizon_hooks::letters::engine::maker().is_some_and(|(_, cut)| cut.world) {
+                    crate::mesher::SMOOTH_TEXT_W
+                } else {
+                    0
+                },
+            ],
             glint_uv: self.glint_uv,
         }
     }
@@ -3034,6 +3043,13 @@ impl HudBatch {
         for v in &mut self.vertices[start..] {
             v.pos[0] = cx + (v.pos[0] - cx) * sx;
             v.pos[1] = cy + (v.pos[1] - cy) * sy;
+        }
+    }
+    /// Scale the vertices pushed since `start` and move what is at `from` to `to`. Only for flat
+    /// quads: scissors stay behind.
+    pub fn move_since(&mut self, start: usize, from: [f32; 2], to: [f32; 2], scale: f32) {
+        for v in self.vertices.get_mut(start..).unwrap_or_default() {
+            v.pos = std::array::from_fn(|i| to[i] + (v.pos[i] - from[i]) * scale);
         }
     }
     pub fn clip_since(&mut self, start: usize, x0: f32, y0: f32, x1: f32, y1: f32) {
@@ -3946,7 +3962,6 @@ fn prepare_glyphs_ascii(
         let c = style.color.map_or(color, |rgb| {
             rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, alpha)
         });
-        let bold = style.is_bold();
         let italic = style.is_italic();
         let underline = style.underlined == Some(true);
         let strike = style.strikethrough == Some(true);
@@ -3959,6 +3974,7 @@ fn prepare_glyphs_ascii(
         for (j, byte) in span.text.bytes().enumerate() {
             let ch = char::from(byte);
             let first = glyphs.is_empty() || (j == 0 && style_changed);
+            let bold = font.doubles(ch, style);
             let mut g = font.glyph_styled(ch, style);
             let page;
             if obfuscated && ch != ' ' {
@@ -4077,7 +4093,7 @@ fn prepare_glyphs_general(
         let c = style.color.map_or(color, |rgb| {
             rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, alpha)
         });
-        let bold = object.is_none() && style.is_bold();
+        let bold = object.is_none() && font.doubles(ch, style);
         let drawn_glyph = page.map_or(g, |p| p.glyph);
         let advance = drawn_glyph.advance + if bold { drawn_glyph.offset } else { 0.0 };
         glyphs.push(PreparedGlyph {
@@ -5601,6 +5617,20 @@ mod tests {
         println!("{report}");
         // Keep the exact workload/output gate independent of host scheduling.
         assert_eq!(left.vertices.len(), QUADS * 6);
+    }
+
+    #[test]
+    fn move_since_leaves_what_was_drawn_before() {
+        let mut batch = HudBatch::scratch([320, 240]);
+        let square = |x: f32| [[x, 10.0], [x, 20.0], [x + 10.0, 20.0], [x + 10.0, 10.0]];
+        batch.quad(square(0.0), [[0.0; 2]; 4], u32::MAX);
+        let start = batch.vertices.len();
+        batch.quad(square(10.0), [[0.0; 2]; 4], u32::MAX);
+        batch.move_since(start, [10.0, 10.0], [100.0, 50.0], 2.0);
+        let far = |v: &[HudVertex], i: usize| v.iter().map(|v| v.pos[i]).fold(0.0, f32::max);
+        assert_eq!(far(&batch.vertices[..start], 0), 10.0);
+        assert_eq!(far(&batch.vertices[start..], 0), 120.0);
+        assert_eq!(far(&batch.vertices[start..], 1), 70.0);
     }
 
     #[test]

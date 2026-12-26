@@ -421,6 +421,7 @@ impl Game<'_> {
         let angles = self.display_camera_angles();
         let scale = self.view_scale();
         let background = self.settings.text_background(0.25);
+        let sight = self.sight_scale(camera, partial as f32) * text_display::UNIT;
         let mut displays = std::mem::take(&mut self.text_displays);
         for display in displays.values_mut().filter(|d| d.shows == Shows::Text) {
             display.last_progress = display.progress(partial as f32);
@@ -430,6 +431,12 @@ impl Game<'_> {
                 // Out of view: its glyphs stay cached for when it comes back.
                 continue;
             }
+            let size = d
+                .scale
+                .iter()
+                .fold(0.0, |most: f32, side| most.max(side.abs()));
+            let away = position.distance(camera) as f32;
+            let _letters = horizon_hooks::letters::engine::in_world(sight * size / away);
             let cached = display.lines.take();
             let rotation = std::array::from_fn(|i| {
                 display.old_rotation[i]

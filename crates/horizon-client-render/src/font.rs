@@ -42,6 +42,15 @@ struct PageFonts {
 pub const DEFAULT: &str = "minecraft:default";
 /// The letters an executable makes (`horizon_hooks::letters`).
 const MADE: &str = "horizon:made";
+const MADE_BOLD: &str = "horizon:made_bold";
+/// The font of text in `style`, whose own comes first.
+fn face_of(style: &Style) -> &str {
+    match style.font.as_deref() {
+        Some(font) => font,
+        None if face() == MADE && style.is_bold() => MADE_BOLD,
+        None => face(),
+    }
+}
 /// The font of text that asks for none: a menu's may be the skin's (`horizon_hooks::widgets`).
 fn face() -> &'static str {
     if horizon_hooks::letters::engine::paused() {
@@ -475,8 +484,8 @@ pub struct Font {
     metrics_only: bool,
     cache: RefCell<Cache>,
     pages: RefCell<Option<Box<PageFonts>>>,
-    /// Letters an executable made, by their scale.
-    made: RefCell<HashMap<(char, u32), Option<Glyph>>>,
+    /// Letters an executable made, by the bits of their scale, whether for the world and bold.
+    made: RefCell<HashMap<(char, u32, bool, bool), Option<Glyph>>>,
     /// Set anew for each font and each `reset_cache` (see `epoch`).
     generation: std::cell::Cell<u64>,
     /// "Force Unicode Font": the `uniform` filter option.
@@ -1636,13 +1645,13 @@ impl Font {
         // The menus' font may differ with the scale.
         let menu = match face() {
             DEFAULT => 0,
-            MADE => 32 + horizon_hooks::letters::engine::maker().map_or(0, |(_, scale)| scale),
-            _ => crate::hud::PLAIN_TEXT
-                .load(std::sync::atomic::Ordering::Relaxed)
-                .min(31),
+            MADE => horizon_hooks::letters::engine::maker().map_or(0, |(_, cut)| {
+                1 << 33 | u64::from(cut.world) << 32 | u64::from(cut.scale.to_bits())
+            }),
+            _ => u64::from(crate::hud::PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed)),
         };
-        self.generation.get() << 8
-            | u64::from(menu) << 2
+        self.generation.get() << 36
+            | menu << 2
             | u64::from(self.uniform) << 1
             | u64::from(self.japanese)
     }
@@ -1653,7 +1662,15 @@ impl Font {
     /// The glyph for a character drawn in `style`'s font (its id is
     /// already complete, see `text::font_id`).
     pub fn glyph_styled(&self, c: char, style: &Style) -> Glyph {
-        self.glyph_of(style.font.as_deref().unwrap_or_else(|| face()), c)
+        self.glyph_of(face_of(style), c)
+    }
+    /// Whether the glyph of a character in `style` is drawn twice, a bold offset apart: how bold
+    /// looks in a font without bold glyphs.
+    pub fn doubles(&self, c: char, style: &Style) -> bool {
+        style.is_bold()
+            && (style.obfuscated == Some(true)
+                || face_of(style) != MADE_BOLD
+                || self.made(c, true).is_none())
     }
     /// The glyph for a character in the font `id` (`alt` is `minecraft:alt`).
     pub fn glyph_in(&self, id: &str, c: char) -> Glyph {
@@ -1715,7 +1732,7 @@ impl Font {
     }
 
     pub(crate) fn page_glyph(&self, c: char, style: &Style) -> Option<PageGlyph> {
-        self.request_page(style.font.as_deref().unwrap_or_else(|| face()), c, false)
+        self.request_page(face_of(style), c, false)
     }
 
     pub(crate) fn page_white(&self) -> Option<PageGlyph> {
@@ -1743,10 +1760,7 @@ impl Font {
     }
 
     pub(crate) fn page_metric(&self, c: char, style: &Style) -> Option<Glyph> {
-        self.with_page_set(
-            style.font.as_deref().unwrap_or_else(|| face()),
-            |set, cache| set.metric(self, cache, c),
-        )
+        self.with_page_set(face_of(style), |set, cache| set.metric(self, cache, c))
     }
 
     fn glyph_metric(&self, id: &str, c: char) -> Glyph {
@@ -1758,15 +1772,23 @@ impl Font {
         self.glyph_of(id, c)
     }
     /// The glyph an executable makes, kept by its scale. None for one it leaves to the game.
-    fn made(&self, c: char) -> Option<Glyph> {
-        let (maker, scale) = horizon_hooks::letters::engine::maker()?;
-        if let Some(known) = self.made.borrow().get(&(c, scale)) {
+    fn made(&self, c: char, bold: bool) -> Option<Glyph> {
+        /// The scale the widths of text in the world are of.
+        const WORLD_WIDTHS: f32 = 16.0;
+        let (maker, cut) = horizon_hooks::letters::engine::maker()?;
+        let key = (c, cut.scale.to_bits(), cut.world, bold);
+        if let Some(known) = self.made.borrow().get(&key) {
             return *known;
         }
-        let glyph = match maker.letter(c, scale) {
+        let glyph = match maker.letter(c, cut.scale, bold) {
             None => None,
             Some(letter) => {
-                let k = scale.max(1) as f32;
+                let k = cut.scale;
+                let advance = if cut.world {
+                    maker.letter(c, WORLD_WIDTHS, bold)?.advance
+                } else {
+                    letter.advance
+                };
                 let (w, h) = (letter.width, letter.height);
                 let whole = letter.cover.len() == w as usize * h as usize;
                 let rect = if w == 0 || h == 0 || !whole || self.metrics_only {
@@ -1790,18 +1812,19 @@ impl Font {
                     top: 7.0 - up,
                     right: left + w as f32 / k,
                     bottom: 7.0 - up + h as f32 / k,
-                    advance: letter.advance,
+                    advance,
                     offset: 1.0,
                 })
             }
         };
-        self.made.borrow_mut().insert((c, scale), glyph);
+        self.made.borrow_mut().insert(key, glyph);
         glyph
     }
     /// The first active provider's glyph, else the missing glyph.
     fn glyph_of(&self, id: &str, c: char) -> Glyph {
-        if id == MADE {
-            return self.made(c).unwrap_or_else(|| self.glyph_of(DEFAULT, c));
+        if id == MADE || id == MADE_BOLD {
+            let made = self.made(c, id == MADE_BOLD);
+            return made.unwrap_or_else(|| self.glyph_of(DEFAULT, c));
         }
         let mut cache = self.cache.borrow_mut();
         let Cache {
@@ -1995,7 +2018,11 @@ impl Font {
         advance: f32,
         paged: bool,
     ) -> (Glyph, Option<PageGlyph>) {
-        let id = style.font.as_deref().unwrap_or_else(|| face());
+        // Made letters are in no set to pick from.
+        let id = match face_of(style) {
+            MADE | MADE_BOLD => DEFAULT,
+            id => id,
+        };
         let pick = self.pick_obfuscated(id, advance);
         let page = if paged {
             self.with_page_set(id, |set, cache| {
@@ -2118,8 +2145,13 @@ impl Font {
         if c == '\u{fffc}' && style.inline_object.is_some() {
             return 8.0;
         }
-        let g = self.glyph_metric(style.font.as_deref().unwrap_or_else(|| face()), c);
-        g.advance + if style.is_bold() { g.offset } else { 0.0 }
+        let g = self.glyph_metric(face_of(style), c);
+        g.advance
+            + if self.doubles(c, style) {
+                g.offset
+            } else {
+                0.0
+            }
     }
     /// Font.width of plain text (legacy codes are formatting, not glyphs).
     pub fn width(&self, s: &str) -> f32 {

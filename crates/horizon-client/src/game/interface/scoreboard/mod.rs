@@ -78,12 +78,7 @@ impl EntityHolderCache {
             .keys()
             .map(String::as_str)
             .chain(board.team_members());
-        if self
-            .names
-            .iter()
-            .map(String::as_str)
-            .eq(current)
-        {
+        if self.names.iter().map(String::as_str).eq(current) {
             return &self.uuids;
         }
 
@@ -312,7 +307,11 @@ impl Game<'_> {
             .filter(|(_, locks)| locks.get(PLAYER_NAME) == Some(&false))
             .map(|(o, _)| o.clone())
             .collect();
-        reg.teams = board.teams_streamed().iter().map(|t| t.name.clone()).collect();
+        reg.teams = board
+            .teams_streamed()
+            .iter()
+            .map(|t| t.name.clone())
+            .collect();
         reg.tracked = board.tracked();
         reg.storages = self.score.storage.keys();
         reg.stopwatches = self.score.stopwatches.ids();
@@ -1110,7 +1109,8 @@ impl Game<'_> {
         let Some(objective) = self.sidebar_objective() else {
             return;
         };
-        let draws = hud_overlays::sidebar(
+        let look = self.hud_layer_look;
+        let mut draws = hud_overlays::sidebar(
             batch.width as i32,
             batch.height as i32,
             board,
@@ -1118,7 +1118,11 @@ impl Game<'_> {
             &self.gui.atlas.font,
             self.settings.text_background(0.3),
             self.settings.text_background(0.4),
+            look.is_none_or(|look| look.numbers),
         );
+        if let Some(look) = look {
+            hud_overlays::restyle(&mut draws, &look);
+        }
         hud_layout::paint(batch, &self.gui.atlas, &draws);
     }
 }
@@ -1222,7 +1226,13 @@ impl Game<'_> {
         }
         let mut latency_width = tab_list::LATENCY_WIDTH;
         self.native_tab_list_latency_width(&mut latency_width);
-        let draw_latency = mod_api::__private::listened(mod_api::HookId::TabListLatencyDraw);
+        let look = self.hud_layer_look;
+        let numbers = look.is_some_and(|look| look.numbers);
+        if numbers {
+            latency_width = latency_width.max(self.gui.atlas.font.width("9999") as i32 + 2);
+        }
+        let draw_latency =
+            numbers || mod_api::__private::listened(mod_api::HookId::TabListLatencyDraw);
         let board = &self.score.board;
         let objective = board.display_objective(sb::SLOT_LIST);
         let up = |id: u128| upside_down.contains(&id);
@@ -1248,12 +1258,15 @@ impl Game<'_> {
             mark: &marked,
         };
         let mut slots = Vec::new();
-        let draws = self.tab_list.layout_with_latency(
+        let mut draws = self.tab_list.layout_with_latency(
             &inputs,
             &self.gui.atlas.font,
             latency_width,
             draw_latency.then_some(&mut slots),
         );
+        if let Some(look) = look {
+            hud_overlays::restyle(&mut draws, &look);
+        }
         let atlas = &self.gui.atlas;
         let mut start = 0;
         for slot in slots {
@@ -1272,6 +1285,12 @@ impl Game<'_> {
             if batch.vertices.len() != mark {
                 let [x0, y0, x1, y1] = slot.bounds.map(|n| n as f32);
                 batch.clip_since(mark, x0, y0, x1, y1);
+            }
+            if numbers && !canceled {
+                let number =
+                    tab_list::latency_number(slot.player.latency, slot.bounds, &atlas.font);
+                horizon_client::hud_layout::paint(batch, atlas, &[number]);
+                canceled = true;
             }
             start = at + usize::from(canceled);
         }

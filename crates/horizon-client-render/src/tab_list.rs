@@ -294,6 +294,28 @@ pub fn ping_sprite(latency: i32) -> &'static str {
     }
 }
 
+/// The latency as a number at the right of its column, in the colour of its bars.
+pub fn latency_number(latency: i32, [_, y, right, _]: [i32; 4], font: &Font) -> GuiDraw {
+    let text = if latency < 0 {
+        "?".to_owned()
+    } else {
+        latency.to_string()
+    };
+    GuiDraw::Text {
+        x: right - 1 - font.width(&text) as i32,
+        y,
+        color: match latency {
+            i32::MIN..=-1 => 0xFFAA_AAAA,
+            0..150 => 0xFF55_FF55,
+            150..300 => 0xFFFF_FF55,
+            300..600 => 0xFFFF_AA00,
+            _ => 0xFFFF_5555,
+        },
+        text: Text::literal(text),
+        shadow: true,
+    }
+}
+
 /// `PlayerTabOverlay.HealthState`: the hearts of one player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct HealthState {

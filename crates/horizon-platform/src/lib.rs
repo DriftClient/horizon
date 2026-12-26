@@ -121,7 +121,8 @@ pub mod options {
 /// Drawing on the HUD (docs/layers.md, "Platform registries").
 pub mod hud {
     pub use horizon_hooks::hud::{
-        Canvas, Corner, Layer, Presenter, Stage, Widget, WidgetKey, WidgetLine, present, register,
+        BossBar, Canvas, Corner, Layer, LayerLook, NameTags, Presenter, Stage, Widget, WidgetKey,
+        WidgetLine, present, register,
     };
 }
 

@@ -51,6 +51,17 @@ pub fn text_with_backdrop(
     text(out, t, x, y, color, true);
 }
 
+/// Change a layer's draws to what a presenter wants. All of them stay, so indices do too.
+pub fn restyle(draws: &mut [GuiDraw], look: &horizon_hooks::hud::LayerLook) {
+    for draw in draws {
+        match draw {
+            GuiDraw::Fill { color, .. } if !look.background => *color = 0,
+            GuiDraw::Text { shadow, .. } => *shadow = look.shadow.unwrap_or(*shadow),
+            _ => {}
+        }
+    }
+}
+
 /// `Arrays.sort(T[], Comparator)` for the short arrays the HUD sorts. Its Javadoc
 /// says it is adapted from Tim Peters's list sort for Python, and for fewer than 32
 /// elements that sort is one run plus binary insertion, as Tim Peters describes it
@@ -401,7 +412,10 @@ impl Titles {
                 (h / 2) as f32,
             )]));
             out.push(GuiDraw::Push(vec![PoseOp::Scale(4.0, 4.0)]));
-            let title_width = width(font, &title);
+            let title_width = {
+                let _letters = horizon_hooks::letters::engine::sized(4.0);
+                width(font, &title)
+            };
             let color = crate::hud_layout::argb(alpha as u32, 255, 255, 255);
             text_with_backdrop(
                 &mut out,
@@ -416,7 +430,10 @@ impl Titles {
             if let Some(subtitle) = &self.subtitle {
                 let subtitle = subtitle.resolve_legacy();
                 out.push(GuiDraw::Push(vec![PoseOp::Scale(2.0, 2.0)]));
-                let subtitle_width = width(font, &subtitle);
+                let subtitle_width = {
+                    let _letters = horizon_hooks::letters::engine::sized(2.0);
+                    width(font, &subtitle)
+                };
                 text_with_backdrop(
                     &mut out,
                     subtitle,
@@ -543,6 +560,8 @@ const BOSS_OVERLAYS: [&str; 5] = [
     "notched_12",
     "notched_20",
 ];
+/// How many parts each `BossBarOverlay` divides a bar into, 0 for none.
+pub const BOSS_NOTCHES: [u32; 5] = [0, 6, 10, 12, 20];
 
 /// Where one boss bar is drawn: its top-left corner and the spacing to the
 /// next bar's `y`, as `boss_overlay` asks its `place` callback.
@@ -713,7 +732,8 @@ pub fn compare_ignore_case(a: &str, b: &str) -> Ordering {
 }
 
 /// `Hud.displayScoreboardSidebar` for `objective`; `background` and
-/// `header` are `Options.getBackgroundColor(0.3F)` and `(0.4F)`.
+/// `header` are `Options.getBackgroundColor(0.3F)` and `(0.4F)`. The scores show with `numbers`.
+#[allow(clippy::too_many_arguments)]
 pub fn sidebar(
     w: i32,
     h: i32,
@@ -722,6 +742,7 @@ pub fn sidebar(
     font: &Font,
     background: u32,
     header: u32,
+    numbers: bool,
 ) -> Vec<GuiDraw> {
     use crate::scoreboard::NumberFormat;
     let format = objective.format_or_default(NumberFormat::sidebar_default());
@@ -747,7 +768,11 @@ pub fn sidebar(
                 None => e.owner_name(),
             }
             .resolve_legacy();
-            let score = e.format_value(&format).resolve_legacy();
+            let score = if numbers {
+                e.format_value(&format).resolve_legacy()
+            } else {
+                Text::empty()
+            };
             let score_width = width(font, &score);
             (name, score, score_width)
         })

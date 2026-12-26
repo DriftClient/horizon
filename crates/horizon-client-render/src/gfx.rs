@@ -11834,8 +11834,7 @@ impl Renderer {
                 stroke(custom.unwrap_or(0xff57_ffe1), width * scale, lines);
             } else {
                 // A width below zero asks the shader for round, joined ends.
-                let joined = frame.look.outline.is_some() && frame.look.outline_joined;
-                let width = width * scale * if joined { -1.0 } else { 1.0 };
+                let width = width * scale * if custom.is_some() { -1.0 } else { 1.0 };
                 stroke(custom.unwrap_or(0x6600_0000), width, lines);
             }
             self.uploads
@@ -14781,7 +14780,7 @@ impl Renderer {
                     &mut pass,
                     outline_edges as u32,
                     frame.outline_high_contrast,
-                    frame.look.outline.is_some() && frame.look.outline_joined,
+                    frame.look.outline.is_some(),
                 );
             }
             // DrawableGizmoPrimitives' opaque group writes depth, the translucent one does not.
@@ -15219,7 +15218,7 @@ impl Renderer {
                     &mut pass,
                     outline_edges as u32,
                     frame.outline_high_contrast,
-                    frame.look.outline.is_some() && frame.look.outline_joined,
+                    frame.look.outline.is_some(),
                 );
             }
             // Cracks multiply the existing light; scalar OIT coverage cannot carry that factor.

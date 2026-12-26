@@ -137,9 +137,8 @@ impl Default for Picture {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Frame {
     /// The block outline's colour (`0xAARRGGBB`) and its stroke's scale; `None` for vanilla's.
+    /// Its edges join in round corners and never add up where they cross.
     pub outline: Option<(u32, f32)>,
-    /// That outline's edges join in round corners and never add up where they cross.
-    pub outline_joined: bool,
     /// The world's sharpness, colours and motion blur.
     pub picture: Picture,
     /// The hurt overlay's texel, 0 for vanilla's.
@@ -262,9 +261,6 @@ pub fn update(change: impl FnOnce(&mut Look)) {
     }
     if next.frame.picture != before.frame.picture {
         cur.frame.picture = next.frame.picture;
-    }
-    if next.frame.outline_joined != before.frame.outline_joined {
-        cur.frame.outline_joined = next.frame.outline_joined;
     }
     if next.shield_size != before.shield_size {
         cur.shield_size = next.shield_size;

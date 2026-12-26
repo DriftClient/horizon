@@ -36,6 +36,8 @@ struct NameTagLine {
     alpha: u32,
     background: bool,
     y: f32,
+    /// The font's epoch: letters may be made for how large the tag is seen.
+    glyphs: u64,
     behind: usize,
     vertices: Vec<HudVertex>,
 }
@@ -85,6 +87,7 @@ impl NameTagLayouts {
             && line.alpha == alpha
             && line.background == background
             && line.y == y
+            && line.glyphs == atlas.font.epoch()
         {
             batch.vertices.extend_from_slice(&line.vertices);
             return line.behind;
@@ -106,6 +109,7 @@ impl NameTagLayouts {
                     alpha,
                     background,
                     y,
+                    glyphs: atlas.font.epoch(),
                     behind,
                     vertices: batch.vertices.clone(),
                 });
@@ -195,7 +199,9 @@ impl Game<'_> {
     /// while that model shows in third person. Vanilla never names the camera
     /// entity (`LivingEntityRenderer.shouldShowName`).
     fn own_name_tag(&self) -> Option<(&Mob, String)> {
-        if !horizon_hooks::engine::own_name_tag()
+        let shown =
+            horizon_hooks::engine::own_name_tag() || horizon_hooks::hud::engine::name_tags().own;
+        if !shown
             || self.camera_type.is_first_person()
             || self.sleeping.is_some()
             || self.spectator()
@@ -664,6 +670,9 @@ impl Game<'_> {
             }
             return;
         }
+        let look = horizon_hooks::hud::engine::name_tags();
+        let unit = NAME_TAG_UNIT * look.scale;
+        let sight = self.sight_scale(camera, alpha as f32);
         let mut patches = Vec::new();
         let mut layouts = std::mem::take(&mut self.name_tag_layouts);
         layouts.begin_frame(&self.gui.atlas);
@@ -676,8 +685,15 @@ impl Game<'_> {
                 },
             )
         });
-        for tag in tags {
+        for mut tag in tags {
+            // It grows up from its lowest pixel, 9 under where it is fastened.
+            let grown = f64::from(look.scale);
+            for (_, lift) in &mut tag.lines {
+                *lift = *lift * grown + 9.0 * f64::from(unit - NAME_TAG_UNIT);
+            }
             let o = tag.at - camera;
+            let _letters =
+                horizon_hooks::letters::engine::in_world(sight * unit / o.length() as f32);
             let faded = faded_name_tag_alpha(tag.faded_alpha);
             // `gbuffers_entities` draws name tag text (2.3); a sneaking player's faded tag, on its
             // background, blends.
@@ -688,10 +704,10 @@ impl Game<'_> {
                     o,
                     &tag.lines,
                     faded,
-                    true,
+                    look.background,
                     0,
                     light,
-                    NAME_TAG_UNIT,
+                    unit,
                     out,
                     tag.marks,
                     Some(&mut layouts),
@@ -710,7 +726,7 @@ impl Game<'_> {
                 false,
                 0,
                 light,
-                NAME_TAG_UNIT,
+                unit,
                 out,
                 tag.marks,
                 Some(&mut layouts),
@@ -722,10 +738,10 @@ impl Game<'_> {
                 o,
                 &tag.lines,
                 faded,
-                true,
+                look.background,
                 2,
                 0,
-                NAME_TAG_UNIT,
+                unit,
                 see_through,
                 tag.marks,
                 Some(&mut layouts),
@@ -740,6 +756,12 @@ impl Game<'_> {
         layouts.end_frame();
         self.name_tag_layouts = layouts;
         self.map_patches.extend(patches);
+    }
+    /// Window pixels that a block is tall, a block from the camera.
+    pub(super) fn sight_scale(&self, camera: glam::DVec3, partial: f32) -> f32 {
+        let height = self.renderer.as_ref().map_or(720, |r| r.config.height);
+        let fov = self.fov_degrees(partial, camera.to_array()).to_radians();
+        height as f32 / 2.0 / (fov / 2.0).tan()
     }
     /// The lines of one name tag, `o` from the camera: the text at
     /// `text_alpha` in its layer, on the translucent black background
