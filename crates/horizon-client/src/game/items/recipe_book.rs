@@ -2443,6 +2443,7 @@ mod tests {
     fn recipe_book_toggle_uses_the_widget_bounds_and_the_selected_sprite() {
         use super::*;
         use horizon_assets::resource_source::ResourceSource;
+        use crate::hud::Rect;
 
         let mut atlas = HudAtlas::fonts(&ResourceSource::default()).unwrap();
         for (name, u0) in [

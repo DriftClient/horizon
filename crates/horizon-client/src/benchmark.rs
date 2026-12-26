@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::control::Request;
 
 mod autotune;
+mod full;
 pub use autotune::{
     AUTOTUNE_PACK_BLOCK, AUTOTUNE_PACK_ID, autotune_pack_loaded, prepare_autotune_pack,
 };
@@ -116,6 +117,8 @@ pub enum Scenario {
     Travel,
     /// The flight with the switch's B applied, then its two values interleaved B A A B.
     Ab(&'static Switch),
+    /// Every flight, then what else a player meets: the sky, crowds, containers, particles.
+    Full,
     /// Seven fixed graphics workloads for a local settings trial.
     Autotune { thorough: bool },
 }
@@ -125,6 +128,7 @@ impl Scenario {
         match name {
             "standard" => Ok(Scenario::Scenes(SCENES.to_vec())),
             "travel" => Ok(Scenario::Travel),
+            "full" => Ok(Scenario::Full),
             "autotune-quick" => Ok(Scenario::Autotune { thorough: false }),
             "autotune-thorough" => Ok(Scenario::Autotune { thorough: true }),
             name if name.starts_with("ab:") => SWITCHES
@@ -143,7 +147,7 @@ impl Scenario {
                 .find(|s| s.0 == name)
                 .map(|s| Scenario::Scenes(vec![*s]))
                 .ok_or_else(|| {
-                    format!("unknown benchmark {name}: standard, village, forest, ocean, mountain, travel, autotune-quick, autotune-thorough or ab:SWITCH ({})", SWITCHES.map(|s| s.name).join(", "))
+                    format!("unknown benchmark {name}: standard, full, village, forest, ocean, mountain, travel, autotune-quick, autotune-thorough or ab:SWITCH ({})", SWITCHES.map(|s| s.name).join(", "))
                 }),
         }
     }
@@ -350,7 +354,7 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
     let (repeats, warmup) = match scenario {
         Scenario::Travel => (HOLD_BLOCKS, None),
         Scenario::Ab(_) => (2 * PAIRS, Some(WARMUP_SECONDS)),
-        Scenario::Scenes(_) => (1, Some(SETTLE.as_secs_f64())),
+        Scenario::Scenes(_) | Scenario::Full => (1, Some(SETTLE.as_secs_f64())),
         Scenario::Autotune { thorough } => (autotune::repeats(thorough), None),
     };
     (c.repeats, c.warmup_s) = (Some(repeats), warmup);
@@ -445,6 +449,7 @@ fn measure(
             }
         }
         Scenario::Travel => travel(control, report, steady)?,
+        Scenario::Full => full::measure(control, report, steady)?,
         Scenario::Autotune { thorough } => autotune::measure(control, *thorough, report, steady)?,
         Scenario::Ab(switch) => {
             trip(control, report, steady)?;
@@ -922,6 +927,7 @@ mod tests {
             Ok(Scenario::Autotune { thorough: true })
         ));
         assert!(matches!(Scenario::parse("travel"), Ok(Scenario::Travel)));
+        assert!(matches!(Scenario::parse("full"), Ok(Scenario::Full)));
         assert!(matches!(
             Scenario::parse("ab:gpu-culling"),
             Ok(Scenario::Ab(s)) if s.name == "gpu-culling"
