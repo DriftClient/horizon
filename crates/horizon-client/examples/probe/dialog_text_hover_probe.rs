@@ -53,7 +53,7 @@ pub fn main() -> Result<(), Box<dyn Error>> {
     };
     let font = Font::load(
         &horizon_assets::resource_source::ResourceSource::directory(Path::new(pack_dir).to_owned()),
-        &std::collections::HashMap::new(),
+        &Default::default(),
         &[],
         (4096, 1024),
         (512, 512),

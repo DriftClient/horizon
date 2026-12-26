@@ -133,7 +133,7 @@ fn default_components_reader_baseline() -> client::Result<()> {
         0,
         &NoEnv,
     );
-    let sprites = HashMap::from([(
+    let sprites = horizon_client_lib::hud::SpriteMap::from_iter([(
         "probe:item/token".to_owned(),
         Rect {
             u0: 0.0,

@@ -118,6 +118,11 @@ pub mod options {
     pub use horizon_hooks::options::{attach, get, items, set};
 }
 
+/// The full benchmark, for an executable that shows how it goes (`horizon_hooks::benchmark`).
+pub mod benchmark {
+    pub use horizon_hooks::benchmark::{Doing, Run, result, run, show_in};
+}
+
 /// Drawing on the HUD (docs/layers.md, "Platform registries").
 pub mod hud {
     pub use horizon_hooks::hud::{

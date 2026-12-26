@@ -101,9 +101,11 @@ impl Game<'_> {
     /// sequence, a `HORIZON_TICK_SCRIPT` scenario or a `record-replay`. While one runs, the keyboard,
     /// mouse and pad at this computer don't reach the game (`locks_out`, `poll_pads`), the window's
     /// focus stays as the run found it (`held_focus`) and its pointer grab stays inside the game
-    /// (`internal_grab`).
+    /// (`internal_grab`). A benchmark that is done and shows its result is one no more.
     pub(super) fn scripted_run(&self) -> bool {
-        self.options.benchmark.is_some() || self.has_scripted_frames()
+        let measures = self.options.benchmark.is_some()
+            && !horizon_hooks::benchmark::engine::shows_result();
+        measures || self.has_scripted_frames()
     }
 
     /// These runs ask for their own frames. Benchmarks use the normal redraw loop.

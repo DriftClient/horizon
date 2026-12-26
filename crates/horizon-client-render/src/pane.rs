@@ -12,7 +12,7 @@ const FRESH: usize = 4;
 const LEVELS: usize = 5;
 
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct Spread {
     reach: f32,
     seen: f32,
@@ -45,6 +45,9 @@ pub(crate) struct PanePass {
     sampler: wgpu::Sampler,
     /// For the blur, for panes, and for panes with nothing behind them.
     spread: [wgpu::Buffer; 3],
+    /// How far the blur reaches, and what the buffers were last told.
+    reach: f32,
+    told: Option<Spread>,
     format: wgpu::TextureFormat,
     blind: wgpu::BindGroup,
     targets: Option<Targets>,
@@ -232,6 +235,8 @@ impl PanePass {
             hud,
             sampler,
             spread,
+            reach: 1.0,
+            told: None,
             format: blur_format,
             blind,
             targets: None,
@@ -305,14 +310,19 @@ impl PanePass {
     }
 
     /// Say how a blur is made and what the shader is told. Until this ran, panes see nothing.
-    fn tell(&self, queue: &wgpu::Queue, reach: f32) {
+    fn tell(&mut self, queue: &wgpu::Queue) {
+        let spread = Spread {
+            reach: self.reach,
+            seen: 1.0,
+            pad: [0.0; 2],
+            numbers: self.numbers,
+        };
+        // Each write takes a buffer of its own on the way: most frames have nothing new to say.
+        if self.told.replace(spread) == Some(spread) {
+            return;
+        }
         for (buffer, seen) in self.spread.iter().zip([1.0, 1.0, 0.0]) {
-            let spread = Spread {
-                reach,
-                seen,
-                pad: [0.0; 2],
-                numbers: self.numbers,
-            };
+            let spread = Spread { seen, ..spread };
             queue.write_buffer(buffer, 0, bytemuck::bytes_of(&spread));
         }
     }
@@ -377,8 +387,9 @@ impl PanePass {
         if !self.ready(device, size, levels) {
             return;
         }
+        self.reach = reach;
+        self.tell(queue);
         let Some(t) = &self.targets else { return };
-        self.tell(queue, reach);
         for [left, top, right, bottom] in &parts {
             let origin = wgpu::Origin3d {
                 x: *left,
@@ -601,7 +612,7 @@ impl crate::hud::HudRenderer {
             if let Some(own) = pane_shader() {
                 let panes = self.make_panes(behind.device);
                 if panes.dress(behind.device, &own) {
-                    panes.tell(behind.queue, 1.0);
+                    panes.tell(behind.queue);
                 }
             } else {
                 self.panes = None;

@@ -3,7 +3,7 @@
 //! Horizon keeps in their own lists. The quads are `horizon_client::shadows`.
 use super::Game;
 use glam::DVec3;
-use horizon_client::shadows::{mob_casters, shadow_params};
+use horizon_client::shadows::{casts_near, mob_casters, shadow_params};
 use horizon_core::geometry::Vec3;
 
 impl Game<'_> {
@@ -16,7 +16,12 @@ impl Game<'_> {
     /// `FallingBlockRenderer`, `EndCrystalRenderer` and `EnderDragonRenderer`
     /// (0.5). The camera entity seen from its own eyes is never extracted
     /// (`LevelRenderer`), so it casts none.
-    pub(in crate::game) fn entity_shadow_casters(&self, alpha: f64) -> Vec<(DVec3, f32, f32)> {
+    /// With a `camera`, what is too far from it to show a shadow is left out.
+    pub(in crate::game) fn entity_shadow_casters(
+        &self,
+        alpha: f64,
+        camera: Option<DVec3>,
+    ) -> Vec<(DVec3, f32, f32)> {
         let lerp = |p: Vec3, q: Vec3| {
             DVec3::new(
                 p.x + (q.x - p.x) * alpha,
@@ -24,18 +29,20 @@ impl Game<'_> {
                 p.z + (q.z - p.z) * alpha,
             )
         };
-        let mut casters: Vec<(DVec3, f32, f32)> = mob_casters(&self.mobs, alpha).collect();
+        let mut casters: Vec<(DVec3, f32, f32)> = mob_casters(&self.mobs, alpha, camera).collect();
         let item = shadow_params("minecraft:item");
         casters.extend(
             self.dropped
                 .iter()
-                .map(|i| (lerp(i.previous, i.position), item.0, item.1)),
+                .map(|i| (lerp(i.previous, i.position), item.0, item.1))
+                .filter(|(at, ..)| casts_near(*at, camera)),
         );
         let orb = shadow_params("minecraft:experience_orb");
         casters.extend(
             self.orbs
                 .iter()
-                .map(|o| (lerp(o.previous, o.position), orb.0, orb.1)),
+                .map(|o| (lerp(o.previous, o.position), orb.0, orb.1))
+                .filter(|(at, ..)| casts_near(*at, camera)),
         );
         // Text, block and item displays (DisplayRenderer's shadow radius).
         casters.extend(self.text_displays.values().filter_map(|d| d.shadow(alpha)));
@@ -163,7 +170,7 @@ mod tests {
             dragon.previous = Vec3::new(50.0, 82.0, 0.0);
             game.dragon.replace(dragon);
 
-            let casters = game.entity_shadow_casters(0.5);
+            let casters = game.entity_shadow_casters(0.5, None);
             for (pos, radius, what) in [
                 (DVec3::new(1.5, 64.0, 0.0), 0.8, "raft"),
                 (DVec3::new(10.0, 64.5, 0.0), 0.7, "tnt minecart"),

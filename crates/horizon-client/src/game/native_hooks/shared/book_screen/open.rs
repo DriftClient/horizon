@@ -3,7 +3,7 @@ use super::*;
 /// Resolve a GUI sprite identifier (`minecraft:container/slot/helmet`,
 /// `container/slot/helmet`, `mymod:container/slot/upgrade`, or a full
 /// `gui/sprites/...` atlas key) against the client GUI atlas sprite map.
-fn resolve_gui_sprite_key_in<V>(sprites: &HashMap<String, V>, id: &str) -> Option<String> {
+fn resolve_gui_sprite_key_in<V, S: std::hash::BuildHasher>(sprites: &HashMap<String, V, S>, id: &str) -> Option<String> {
     let trimmed = id.trim();
     if trimmed.is_empty() {
         return None;
@@ -42,8 +42,8 @@ fn resolve_gui_sprite_key_in<V>(sprites: &HashMap<String, V>, id: &str) -> Optio
 
 /// Resolve every slot's optional `no_item_icon` once on screen open.
 /// Any unknown sprite id refuses the screen with a diagnostic before drawing.
-pub(super) fn resolve_screen_slot_icons_in<V>(
-    sprites: &HashMap<String, V>,
+pub(super) fn resolve_screen_slot_icons_in<V, S: std::hash::BuildHasher>(
+    sprites: &HashMap<String, V, S>,
     menu: &str,
     screen: &mod_api::Screen,
 ) -> Option<Vec<Option<String>>> {

@@ -474,7 +474,7 @@ struct Cache {
 pub struct Font {
     /// The atlas rects of every texture, by resource name: a bitmap provider's
     /// `file` may name any texture, not only one under `textures/font`.
-    sheets: HashMap<String, Rect>,
+    sheets: crate::hud::SpriteMap,
     missing: Glyph,
     white: Rect,
     source: ResourceSource,
@@ -852,7 +852,7 @@ fn hex_advance(h: &HexGlyph) -> f32 {
 fn load_bitmap(
     source: &ResourceSource,
     p: &serde_json::Value,
-    sheets: &HashMap<String, Rect>,
+    sheets: &crate::hud::SpriteMap,
     pixels: &[u8],
     atlas: (u32, u32),
     metrics_only: bool,
@@ -1427,7 +1427,7 @@ impl Font {
     #[horizon_mod_api_macros::replaceable]
     pub fn load(
         source: &ResourceSource,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         pixels: &[u8],
         atlas: (u32, u32),
         region: (u32, u32),
@@ -1441,7 +1441,7 @@ impl Font {
     pub fn load_over(
         source: &ResourceSource,
         defaults: &ResourceSource,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         pixels: &[u8],
         atlas: (u32, u32),
         region: (u32, u32),
@@ -1483,12 +1483,20 @@ impl Font {
             w: 1,
             h: 1,
         };
-        Self::load_with(source, &HashMap::new(), &[], (1, 1), (0, 0), white, true)
+        Self::load_with(
+            source,
+            &Default::default(),
+            &[],
+            (1, 1),
+            (0, 0),
+            white,
+            true,
+        )
     }
     #[allow(clippy::too_many_arguments)]
     fn load_with(
         source: &ResourceSource,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         pixels: &[u8],
         atlas: (u32, u32),
         region: (u32, u32),
@@ -1557,7 +1565,7 @@ impl Font {
     fn load_providers(
         &self,
         id: &str,
-        sheets: &HashMap<String, Rect>,
+        sheets: &crate::hud::SpriteMap,
         pixels: &[u8],
     ) -> Vec<Provider> {
         let all = providers(&self.source, id);
@@ -1713,7 +1721,7 @@ impl Font {
         if !pages.sets.contains_key(id) && cache.sets.iter().any(|(key, _)| key == id) {
             // The shared HUD atlas may hold a cropped or animated sprite.
             // Read the original provider image on first use.
-            let providers = self.load_providers(id, &HashMap::new(), &[]);
+            let providers = self.load_providers(id, &Default::default(), &[]);
             let set = pages::PageSet::new(pages.textures.clone(), providers, self.missing);
             pages.sets.insert(id.to_owned(), set);
         }

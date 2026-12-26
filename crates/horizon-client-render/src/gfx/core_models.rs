@@ -716,10 +716,10 @@ impl Gui {
         coverage: bool,
         source: &wgpu::Texture,
         atlas: &HudAtlas,
-        layout: &HashMap<String, Rect>,
+        layout: &crate::hud::SpriteMap,
         lights: [[Vec3; 2]; 2],
         lightmap: (&wgpu::TextureView, &wgpu::Sampler),
-    ) -> Option<(Self, HashMap<String, Rect>)> {
+    ) -> Option<(Self, crate::hud::SpriteMap)> {
         let program = atlas.model_shaders.item.as_ref()?;
         let missing = layout.get("missingno")?;
         let size = [
@@ -758,7 +758,7 @@ impl Gui {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Copy core item sheet"),
         });
-        let mut accepted = HashMap::new();
+        let mut accepted = crate::hud::SpriteMap::default();
         let mut animated = Vec::new();
         let mut occupied = std::collections::HashSet::new();
         for (name, &to) in layout {

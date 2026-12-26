@@ -877,7 +877,7 @@ const DESTROY_STAGES_OIT: [&str; 10] = [
     "block/destroy_oit_stage_9",
 ];
 
-type Sprites = std::collections::HashMap<String, horizon_client::hud::Rect>;
+type Sprites = horizon_client::hud::SpriteMap;
 
 /// A stage sprite as `[u0, v0, width, height]`: each crack carries its own size, as a resource
 /// pack may replace one set and not the other (a 32x pack's `destroy_stage_*` beside vanilla's 16x
@@ -922,7 +922,7 @@ mod crack_sprite_tests {
             h: 16,
         };
         // A pack's 32x destroy stages beside vanilla's 16x transparency stages, in a 1024-wide atlas.
-        let mut sprites = Sprites::from([
+        let mut sprites = Sprites::from_iter([
             ("block/destroy_stage_3".to_owned(), rect(0.0, 32.0 / 1024.0)),
             (
                 "block/destroy_oit_stage_3".to_owned(),
@@ -946,7 +946,7 @@ mod crack_sprite_tests {
             })
         );
         // Without a transparency sprite the crack still draws, classic.
-        let classic_only = Sprites::from([sprites.remove_entry("block/destroy_stage_3").unwrap()]);
+        let classic_only = Sprites::from_iter([sprites.remove_entry("block/destroy_stage_3").unwrap()]);
         assert_eq!(
             crack_sprite(&classic_only, 3, true),
             Some(CrackSprite {

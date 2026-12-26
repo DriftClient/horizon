@@ -15,14 +15,14 @@ use horizon_client::{
     block_entity_render::{diffuse_lights, vertex_light},
     cit::{Hand as CitHand, Kind as CitKind},
     graphics::EntityCullingMode,
-    hud::{HudBatch, Rect},
+    hud::HudBatch,
     item_render::{self, ItemRenderState, SpecialHost, WorldSink},
     items::ItemStack,
     mesher::Vertex,
 };
 use horizon_core::geometry::{Aabb, Vec3};
 use serde_json::Value;
-use std::{cell::RefCell, collections::HashMap, sync::Arc};
+use std::{cell::RefCell, sync::Arc};
 
 struct ItemEntityDraw<'a> {
     item: &'a horizon_client::entities::ItemEntity,
@@ -351,7 +351,7 @@ pub(super) fn local_time(pattern: &str) -> String {
 /// Banner and shield pattern textures from the banner pattern registry.
 pub(super) struct Host<'a> {
     banners: &'a horizon_client::banner::Banners,
-    sprites: &'a HashMap<String, Rect>,
+    sprites: &'a horizon_client::hud::SpriteMap,
     skins: &'a RefCell<horizon_client::skins::Downloader>,
     profiles: &'a RefCell<horizon_client::skins::Resolver>,
 }

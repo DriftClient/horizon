@@ -1425,7 +1425,9 @@ impl Screen {
         let (w, h) = (batch.width, batch.height);
         let max = self.max_length();
         crate::widgets::begin_screen(|| self.narration());
-        if !matches!(self, Self::List { .. }) || horizon_hooks::title::engine::front("servers").is_none() {
+        if !matches!(self, Self::List { .. })
+            || horizon_hooks::title::engine::front("servers").is_none()
+        {
             crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
         }
         phases(crate::screen_draw::RenderPhase::Background, batch);

@@ -35,6 +35,9 @@ pub(crate) mod sprite_modifiers;
 mod tint;
 pub use tint::{multiply_abgr, rgba};
 
+/// Where each sprite is, by name: looked up for every model of every frame.
+pub type SpriteMap = crate::fast_hash::FxHashMap<String, Rect>;
+
 /// A sprite's atlas region, and its size in GUI pixels: the size of the
 /// default resources' texture of that name, whatever the resolution of the
 /// pack that replaced it (vanilla's GUI code draws in those units: `blit`
@@ -136,7 +139,7 @@ pub struct HudAtlas {
     pub galactic_widths: [u16; 128],
     pub width: u32,
     pub height: u32,
-    pub sprites: HashMap<String, Rect>,
+    pub sprites: SpriteMap,
     /// GUI sprites published by `minecraft:gui` (`assets/minecraft/atlases/gui.json`, including
     /// mod sprite sources), keyed by canonical GUI id (`container/slot`, `mymod:panel`): `Some`
     /// for a live sprite, `None` for one removed by a filter/`Remove` or whose origin failed.
@@ -145,7 +148,7 @@ pub struct HudAtlas {
     /// sprite it belongs to: the packed art is twice the
     /// drawn size, so scale 2 samples it whole while scale 1 would halve it again and
     /// nearest sampling would drop a pack art's thin strokes.
-    pub at_scale_one: HashMap<String, Rect>,
+    pub at_scale_one: SpriteMap,
     /// Resolved player-profile names and UUIDs for inline head components.
     pub object_skins: HashMap<String, String>,
     pub object_skins_revision: u64,
@@ -1004,12 +1007,7 @@ pub const MISSING_SPRITE: &str = "horizon/missing";
 /// The used width of each Standard Galactic letter (A-Z, a-z) in the
 /// `font/ascii_sga` sheet: one past its last column with a texel that isn't
 /// transparent.
-fn galactic_widths(
-    sprites: &HashMap<String, Rect>,
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-) -> [u16; 128] {
+fn galactic_widths(sprites: &SpriteMap, pixels: &[u8], width: u32, height: u32) -> [u16; 128] {
     let mut widths = [0u16; 128];
     let Some(sheet) = sprites.get("font/ascii_sga") else {
         return widths;
@@ -1046,7 +1044,7 @@ pub fn dump_atlas(
     width: u32,
     height: u32,
     pixels: &[u8],
-    sprites: &HashMap<String, Rect>,
+    sprites: &SpriteMap,
 ) -> std::io::Result<PathBuf> {
     // A build whose pixels were freed (`fonts`) has the size and no texels:
     // write nothing rather than a file every reader would reject.
@@ -1287,9 +1285,9 @@ impl HudAtlas {
             galactic_widths: [0; 128],
             width: 1,
             height: 1,
-            sprites: HashMap::new(),
+            sprites: Default::default(),
             gui_sprites: HashMap::new(),
-            at_scale_one: HashMap::new(),
+            at_scale_one: Default::default(),
             object_skins: HashMap::new(),
             object_skins_revision: Self::next_revision(),
             translucent: HashSet::new(),
@@ -1338,7 +1336,7 @@ impl HudAtlas {
             w,
             h,
         };
-        let mut sprites = HashMap::new();
+        let mut sprites = SpriteMap::default();
         sprites.insert(
             "horizon/white".into(),
             rect(0, text_rows, 4, glyph_top, 4, 4),
@@ -1367,7 +1365,7 @@ impl HudAtlas {
             height,
             sprites,
             gui_sprites: HashMap::new(),
-            at_scale_one: HashMap::new(),
+            at_scale_one: Default::default(),
             translucent: HashSet::new(),
             flags: HashMap::new(),
             object_skins: HashMap::new(),
@@ -1948,8 +1946,8 @@ impl HudAtlas {
         // need 4096x5120 (8192 rows before), Faithful 32x 4096x12288 (16384).
         let height = (glyph_region + GLYPH_ROWS).next_multiple_of(1024);
         let mut pixels = vec![0u8; (width * height * 4) as usize];
-        let mut sprites = HashMap::new();
-        let mut at_scale_one = HashMap::new();
+        let mut sprites = SpriteMap::default();
+        let mut at_scale_one = SpriteMap::default();
         let mut translucent = HashSet::new();
         for ((name, w, h, data), (px, py)) in images.iter().zip(placements) {
             if data
@@ -2160,6 +2158,42 @@ impl HudVertex {
     /// Carry a baked font page through the GUI-to-world quad conversion.
     /// The entity shaders use only the first two light bytes for text.
     pub fn world_text_vertex(self, pos: [f32; 3], layer: u32, light: u32) -> crate::mesher::Vertex {
+        self.world_text_corner(pos, layer, light, world_letters())
+    }
+
+    /// The four corners of each quad of `vertices`, from the bottom left, as the world draws
+    /// them.
+    pub fn corners(vertices: &[Self]) -> Vec<Self> {
+        let quads = vertices.as_chunks::<6>().0;
+        let mut corners = Vec::with_capacity(quads.len() * 4);
+        for q in quads {
+            corners.extend_from_slice(&[q[5], q[2], q[1], q[0]]);
+        }
+        corners
+    }
+
+    /// Appends [`Self::corners`] to the world, each where `place` puts it: a server's
+    /// holograms are tens of thousands of them in every frame.
+    pub fn world_text(
+        corners: &[Self],
+        layer: u32,
+        light: u32,
+        place: impl Fn(&Self) -> glam::Vec3,
+        out: &mut Vec<crate::mesher::Vertex>,
+    ) {
+        let smooth = world_letters();
+        let corner = |v: &Self| v.world_text_corner(place(v).to_array(), layer, light, smooth);
+        out.extend(corners.iter().map(corner));
+    }
+
+    #[inline]
+    fn world_text_corner(
+        self,
+        pos: [f32; 3],
+        layer: u32,
+        light: u32,
+        smooth: i8,
+    ) -> crate::mesher::Vertex {
         let [lo, hi, page_a, page_b] = self.text.saturating_sub(NATIVE_HUD_TEXT).to_le_bytes();
         crate::mesher::Vertex {
             pos,
@@ -2167,18 +2201,18 @@ impl HudVertex {
             layer,
             color: self.color,
             light: (light & 0xffff) | (u32::from(u16::from_le_bytes([lo, hi])) << 16),
-            normal: [
-                page_a as i8,
-                page_b as i8,
-                0,
-                if horizon_hooks::letters::engine::maker().is_some_and(|(_, cut)| cut.world) {
-                    crate::mesher::SMOOTH_TEXT_W
-                } else {
-                    0
-                },
-            ],
+            normal: [page_a as i8, page_b as i8, 0, smooth],
             glint_uv: self.glint_uv,
         }
+    }
+}
+
+/// What marks letters that were made for the world, if they are.
+fn world_letters() -> i8 {
+    if horizon_hooks::letters::engine::maker().is_some_and(|(_, cut)| cut.world) {
+        crate::mesher::SMOOTH_TEXT_W
+    } else {
+        0
     }
 }
 
@@ -2741,8 +2775,9 @@ impl HudBatch {
         )
     }
     pub fn quad(&mut self, p: [[f32; 2]; 4], uv: [[f32; 2]; 4], color: u32) {
-        for i in [0, 1, 2, 0, 2, 3] {
-            self.vertices.push(HudVertex {
+        // All at once: asking for room at each corner took longer than writing them.
+        self.vertices
+            .extend_from_slice(&[0, 1, 2, 0, 2, 3].map(|i| HudVertex {
                 pos: p[i],
                 uv: uv[i],
                 color,
@@ -2750,8 +2785,7 @@ impl HudBatch {
                 glint_uv: [0.0, 0.0],
                 cit_tint: u32::MAX,
                 text: 0,
-            });
-        }
+            }));
     }
     /// A quad whose texture is the `GLINT_TEXTURING` sample at `glint_uv`;
     /// `uv` is the item's atlas UV, which the shader masks by.
@@ -2762,8 +2796,9 @@ impl HudBatch {
         glint_uv: [[f32; 2]; 4],
         color: u32,
     ) {
-        for i in [0, 1, 2, 0, 2, 3] {
-            self.vertices.push(HudVertex {
+        // All at once: asking for room at each corner took longer than writing them.
+        self.vertices
+            .extend_from_slice(&[0, 1, 2, 0, 2, 3].map(|i| HudVertex {
                 pos: p[i],
                 uv: uv[i],
                 color,
@@ -2771,12 +2806,12 @@ impl HudBatch {
                 glint_uv: glint_uv[i],
                 cit_tint: u32::MAX,
                 text: 0,
-            });
-        }
+            }));
     }
     pub fn quad_3d(&mut self, p: [[f32; 3]; 4], uv: [[f32; 2]; 4], color: u32) {
-        for i in [0, 1, 2, 0, 2, 3] {
-            self.vertices.push(HudVertex {
+        // All at once: asking for room at each corner took longer than writing them.
+        self.vertices
+            .extend_from_slice(&[0, 1, 2, 0, 2, 3].map(|i| HudVertex {
                 pos: [p[i][0], p[i][1]],
                 uv: uv[i],
                 color,
@@ -2784,8 +2819,7 @@ impl HudBatch {
                 glint_uv: [0.0, 0.0],
                 cit_tint: u32::MAX,
                 text: 0,
-            });
-        }
+            }));
     }
     /// A face of `GuiItemAtlas.drawToSlot`. A non-glint model uses the spare
     /// glint attribute for its three signed, quantized normal components.
@@ -3629,6 +3663,7 @@ impl HudBatch {
                     .iter()
                     .any(|glyph| glyph.custom_shadow.is_some_and(|color| color != 0)));
         let passes: &[bool] = if has_shadow { &[true, false] } else { &[false] };
+        self.vertices.reserve(glyphs.len() * passes.len() * 6);
         // ARGB.scaleRGB(color, 0.25): the default shadow colour.
         let shade = |c: u32| {
             let b = c.to_le_bytes();
@@ -3968,6 +4003,7 @@ fn prepare_glyphs_ascii(
     let alpha = (color >> 24) as u8;
     let mut cursor = x;
     let mut previous = None;
+    glyphs.reserve(text.spans.iter().map(|span| span.text.len()).sum());
     for span in &text.spans {
         if span.text.is_empty() {
             continue;
@@ -5197,7 +5233,7 @@ mod tests {
             w: 8,
             h: 8,
         };
-        let sprites = HashMap::from([
+        let sprites = crate::hud::SpriteMap::from_iter([
             ("particle/smoke".to_string(), rect(0.5, 0.0)),
             ("gui/sprites/bars/experience".to_string(), rect(0.0, 0.5)),
         ]);

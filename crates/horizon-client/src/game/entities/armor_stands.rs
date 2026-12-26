@@ -593,46 +593,43 @@ impl Game<'_> {
         let items = self.items();
         let mut wanted: Vec<TrimTexture> = Vec::new();
         let guests = self.lan.iter().flat_map(|host| host.hub.guests.iter());
+        const LAYERS: [&str; 4] = ["helmet", "chestplate", "leggings", "boots"];
         // A mob's effective stacks (`finalize::item_stack`): spawned
         // equipment keeps the plain item, its trim only in the gear store.
         // Only a slot whose effective stack can carry a trim (on the kept
-        // stack or in the gear store) is materialised; the rest stay
-        // `None`, which the consumer below skips anyway, and the four
-        // entries per mob stay in place so the layer-name cycle aligns.
-        let mob_stacks: Vec<Option<ItemStack>> = self
-            .mobs
-            .iter()
-            .filter(|m| !m.is_baby())
-            .flat_map(|m| {
-                horizon_items::equipment::ARMOR.map(|slot| {
-                    let store_trim = horizon_client::mobs::gear::gear(m).is_some_and(|g| {
-                        g.trims[horizon_client::mobs::finalize::gear_slot(slot)].is_some()
-                    });
-                    let stack_trim = m.extra.slot_stack(slot).is_some_and(|s| {
-                        s.extra.as_ref().and_then(|e| e.trim.as_ref()).is_some()
-                    });
-                    (store_trim || stack_trim)
-                        .then(|| horizon_client::mobs::finalize::item_stack(m, slot))
-                        .flatten()
-                })
-            })
-            .collect();
+        // stack or in the gear store) is materialised: this looks at every
+        // mob in every frame, and hardly any wears one.
+        let mut mob_stacks: Vec<(Option<ItemStack>, &str)> = Vec::new();
+        // A baby's `humanoid_baby` layers carry no trim.
+        for m in self.mobs.iter().filter(|m| !m.is_baby()) {
+            let gear = horizon_client::mobs::gear::gear(m);
+            for (slot, layer) in horizon_items::equipment::ARMOR.into_iter().zip(LAYERS) {
+                let store_trim = gear.is_some_and(|g| {
+                    g.trims[horizon_client::mobs::finalize::gear_slot(slot)].is_some()
+                });
+                let stack_trim = || {
+                    m.extra
+                        .slot_stack(slot)
+                        .and_then(|s| s.extra.as_ref()?.trim.as_ref())
+                        .is_some()
+                };
+                if store_trim || stack_trim() {
+                    let stack = horizon_client::mobs::finalize::item_stack(m, slot);
+                    mob_stacks.push((stack, layer));
+                }
+            }
+        }
         let stacks =
             self.armor
                 .iter()
                 .chain(guests.flat_map(|g| g.armor.iter()))
-                // A baby's `humanoid_baby` layers carry no trim.
-                .chain(mob_stacks.iter())
-                .zip(
-                    ["helmet", "chestplate", "leggings", "boots"]
-                        .into_iter()
-                        .cycle(),
-                )
+                .zip(LAYERS.into_iter().cycle())
+                .chain(mob_stacks.iter().map(|(stack, layer)| (stack, *layer)))
                 .chain(self.armor_stands.iter().flat_map(|a| {
                     [5usize, 4, 3, 2]
                         .map(|slot| &a.equipment[slot])
                         .into_iter()
-                        .zip(["helmet", "chestplate", "leggings", "boots"])
+                        .zip(LAYERS)
                 }));
         // The smithing screen's preview stand wears the result slot's item.
         let preview = self

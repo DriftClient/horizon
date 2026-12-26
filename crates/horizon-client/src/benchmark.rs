@@ -183,6 +183,8 @@ pub struct Setup {
     pub set: Option<(String, String)>,
     /// `--profile`: record a .hzperf capture of the run and embed the report in it.
     pub profile: bool,
+    /// The render thread, for the functions it spends its time in (`--benchmark full`).
+    pub watched: Option<horizon_threads::hotspots::Watched>,
 }
 
 /// Starts the driver; the game quits when it is done, and the report's path is printed.
@@ -192,12 +194,31 @@ pub fn start(requests: Sender<Request>, setup: Setup) {
         .spawn(move || {
             let control = Control(requests);
             match run(&control, setup) {
-                Ok(path) => println!("Horizon: benchmark report {}", path.display()),
+                Ok(path) => {
+                    println!("Horizon: benchmark report {}", path.display());
+                    if let Err(e) = show(&control, &path) {
+                        eprintln!("Horizon: the benchmark's result is not shown: {e}");
+                    }
+                }
                 Err(e) => eprintln!("Horizon: benchmark failed: {e}"),
             }
             let _ = control.call("quit");
         })
         .expect("spawn the benchmark thread");
+}
+
+/// Opens the screen that shows the report, if a crate has one, and returns once it is closed.
+fn show(control: &Control, report: &Path) -> Result<(), String> {
+    let report = std::fs::read_to_string(report).map_err(|e| e.to_string())?;
+    let Some(id) = horizon_hooks::benchmark::engine::show(&report) else {
+        return Ok(());
+    };
+    control.call(&format!("overlay {id}"))?;
+    let open = control.call("status")?["screen"].clone();
+    while control.call("status")?["screen"] == open {
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
 }
 
 struct Control(Sender<Request>);
@@ -449,7 +470,7 @@ fn measure(
             }
         }
         Scenario::Travel => travel(control, report, steady)?,
-        Scenario::Full => full::measure(control, report, steady)?,
+        Scenario::Full => full::measure(control, setup.watched.as_ref(), report, steady)?,
         Scenario::Autotune { thorough } => autotune::measure(control, *thorough, report, steady)?,
         Scenario::Ab(switch) => {
             trip(control, report, steady)?;

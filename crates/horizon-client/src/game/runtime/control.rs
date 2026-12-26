@@ -112,6 +112,7 @@ const HELP: &[&str] = &[
     "hurtlog                        the hurts taken and melee attacks made since the last call, per player (host and guests)",
     "fill X1 Y1 Z1 X2 Y2 Z2 BLOCK   set a box of loaded blocks",
     "resume                         leave the pause menu",
+    "overlay ID                     open the overlay screen a crate registered under ID",
     "screenshot PATH                write the next frame as PNG",
     "panorama PATH [--size N] [--format cube|equirect]  360-degree capture of the world (no HUD) over six frames, as PNG(s)",
     "export start|step|stop|status  capture offscreen on a fixed clock (horizon-ctl export --help)",
@@ -1601,6 +1602,12 @@ impl Game<'_> {
                 if self.screen == Screen::Paused {
                     self.set_screen(Screen::Playing);
                 }
+                ok()
+            }
+            "overlay" => {
+                let screen = horizon_hooks::screens::engine::find(arg(1)?)
+                    .ok_or("no such overlay screen")?;
+                self.open_overlay_screen(screen);
                 ok()
             }
             "screenshot" => {

@@ -18,6 +18,7 @@ pub mod heap_census;
 pub mod heap_owner;
 #[cfg(target_os = "linux")]
 pub mod heap_sample;
+pub mod hotspots;
 pub mod jobs;
 #[cfg(windows)]
 pub mod process_job;

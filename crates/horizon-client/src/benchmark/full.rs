@@ -4,9 +4,17 @@ use super::{
     Control, FLIGHT_SECONDS, Report, SCENES, SETTLE, fly, fps_metrics, frames_of, hold_scene,
     load_scene, near, time_passes, wait_loaded,
 };
-use std::time::Instant;
+use horizon_hooks::benchmark::{Doing, Run, engine::set_run};
+use horizon_threads::hotspots::{Hotspots, Watched};
+use std::time::{Duration, Instant};
 
 const STILL_SECONDS: f64 = 5.0;
+/// How long the render thread is watched after a scene is measured, and how many functions of
+/// those that take the most time are kept.
+const WATCH: Duration = Duration::from_secs(2);
+const FUNCTIONS: usize = 40;
+/// The first place is also looked at without the HUD and up into the sky.
+const STEPS: u32 = (3 + SCENES.len() + BUILDS.len()) as u32;
 /// Over the benchmark seed's spawn: the platform's height, and the block its scenes start from.
 const FLOOR: i32 = 289;
 const X: i32 = -520;
@@ -14,10 +22,11 @@ const Z: i32 = 40;
 
 /// The scenes on the platform: a name, and the commands that build it.
 type Build = (&'static str, fn() -> Vec<String>);
-const BUILDS: [Build; 5] = [
+const BUILDS: [Build; 6] = [
     ("empty", Vec::new),
     ("players", players),
     ("mobs", mobs),
+    ("holograms", holograms),
     ("chests", chests),
     ("particles", particles),
 ];
@@ -53,14 +62,57 @@ fn mobs() -> Vec<String> {
     })
 }
 
+/// A hundred holograms as servers stack them: an item and a block, a text of two lines, and an
+/// invisible armour stand that only shows its name.
+fn holograms() -> Vec<String> {
+    let part = |up: &str, kind: &str, data: &str| {
+        grid(|i| {
+            let data = data.replace("NUMBER", &i.to_string());
+            format!("summon {kind} @ {{{data}}}")
+        })
+        .into_iter()
+        .map(|line| {
+            line.replacen(
+                &format!(" {} ", FLOOR + 1),
+                &format!(" {}{up} ", FLOOR + 1),
+                1,
+            )
+        })
+        .collect::<Vec<_>>()
+    };
+    let small = |size: &str| {
+        format!(
+            "transformation:{{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],translation:[0f,0f,0f],scale:[{size}f,{size}f,{size}f]}}"
+        )
+    };
+    [
+        part(
+            ".2",
+            "armor_stand",
+            "Invisible:1b,Marker:1b,NoGravity:1b,CustomNameVisible:1b,CustomName:{text:\"Server NUMBER: click to join\",color:\"gold\"}",
+        ),
+        part(
+            ".6",
+            "text_display",
+            "billboard:\"center\",text:[{text:\"Players: NUMBER of 200\\n\",color:\"gray\"},{text:\"Online\",color:\"green\",bold:true}]",
+        ),
+        part(
+            ".3",
+            "block_display",
+            &format!("block_state:{{Name:\"minecraft:crafting_table\"}},{}", small("0.3")),
+        ),
+        part(
+            ".5",
+            "item_display",
+            "billboard:\"vertical\",item:{id:\"minecraft:diamond_sword\",count:1}",
+        ),
+    ]
+    .concat()
+}
+
 /// Four walls of containers, one kind each.
 fn chests() -> Vec<String> {
-    let kinds = [
-        "chest",
-        "trapped_chest",
-        "ender_chest",
-        "white_shulker_box",
-    ];
+    let kinds = ["chest", "trapped_chest", "ender_chest", "white_shulker_box"];
     let wall = |(i, kind): (i32, &str)| {
         let z = Z + 10 + 4 * i;
         let (left, right) = (X - 12, X + 12);
@@ -103,7 +155,11 @@ fn clear() -> Vec<String> {
         format!("fill {left} {y} {front} {right} {} {back} air", y + 9)
     };
     let slabs = [FLOOR - 9, FLOOR + 1].map(slab);
-    [kill.clone()].into_iter().chain(slabs).chain([kill]).collect()
+    [kill.clone()]
+        .into_iter()
+        .chain(slabs)
+        .chain([kill])
+        .collect()
 }
 
 /// Runs commands without waiting for one before asking for the next: one a tick would take
@@ -121,16 +177,53 @@ fn commands(control: &Control, lines: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Tells whoever shows the benchmark ([`horizon_hooks::benchmark`]) how far it is. Gone, the
+/// benchmark no longer runs.
+struct Shown(Run);
+
+impl Shown {
+    fn new() -> Self {
+        let run = Run {
+            scene: "",
+            step: 0,
+            steps: STEPS,
+            doing: Doing::Preparing,
+        };
+        set_run(Some(run));
+        Self(run)
+    }
+
+    fn scene(&mut self, scene: &'static str) {
+        self.0.scene = scene;
+        self.0.step += 1;
+        self.doing(Doing::Preparing);
+    }
+
+    fn doing(&mut self, doing: Doing) {
+        self.0.doing = doing;
+        set_run(Some(self.0));
+    }
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        set_run(None);
+    }
+}
+
 /// Times the frames of what is in view, and what the processor did in them.
 fn still(
     control: &Control,
-    name: &str,
+    watched: Option<&Watched>,
+    shown: &mut Shown,
+    name: &'static str,
     report: &mut Report,
     steady: &mut Vec<(Instant, Instant)>,
 ) -> Result<(), String> {
     if !time_passes(control, name, report)? {
         std::thread::sleep(SETTLE);
     }
+    shown.doing(Doing::Measuring);
     let begin = Instant::now();
     let reply = control.call(&format!("bench {STILL_SECONDS} raw"))?;
     steady.push((begin, Instant::now()));
@@ -142,14 +235,40 @@ fn still(
     let frames = frames_of(&reply, name, 0)?;
     fps_metrics(report, name, std::slice::from_ref(&frames));
     report.frames.push(frames);
+    // Last, as watching has a cost of its own.
+    if let Some(watched) = watched {
+        shown.doing(Doing::Profiling);
+        match watched.record(WATCH) {
+            Ok(seen) => functions(name, seen, report),
+            Err(e) => eprintln!("Horizon: {name} has no functions: {e}"),
+        }
+    }
     Ok(())
+}
+
+/// Where the render thread was, by function, in percent: running it (`function_own`), and it or
+/// what it called (`function_total`). A function is where it begins in its program.
+fn functions(scene: &str, seen: Hotspots, report: &mut Report) {
+    for function in seen.top(FUNCTIONS).functions {
+        for (metric, share) in [
+            ("function_own", function.own),
+            ("function_total", function.total),
+        ] {
+            report.metric(
+                &format!("{metric}.{scene}.{}", function.at),
+                &[share * 100.0],
+            );
+        }
+    }
 }
 
 pub(super) fn measure(
     control: &Control,
+    watched: Option<&Watched>,
     report: &mut Report,
     steady: &mut Vec<(Instant, Instant)>,
 ) -> Result<(), String> {
+    let mut shown = Shown::new();
     let quiet = [
         "gamerule send_command_feedback false",
         "gamerule command_block_output false",
@@ -161,21 +280,32 @@ pub(super) fn measure(
     control.call("time 6000")?;
 
     for (place, (name, start, end, pitch)) in SCENES.into_iter().enumerate() {
+        // The first place serves three more scenes, which come before its flight.
+        shown.scene(if place == 0 { "ahead" } else { name });
         load_scene(control, name, start, end, pitch, report)?;
         if place == 0 {
-            still(control, "ahead", report, steady)?;
+            still(control, watched, &mut shown, "ahead", report, steady)?;
             control.call("key f1 tap")?;
-            still(control, "ahead_without_hud", report, steady)?;
+            let bare = "ahead_without_hud";
+            shown.scene(bare);
+            still(control, watched, &mut shown, bare, report, steady)?;
             control.call("key f1 tap")?;
             control.call("look 0 -90")?;
-            still(control, "sky", report, steady)?;
+            shown.scene("sky");
+            still(control, watched, &mut shown, "sky", report, steady)?;
+            shown.scene(name);
         }
+        shown.doing(Doing::Measuring);
         let frames = fly(control, name, start, end, FLIGHT_SECONDS, pitch, steady)?;
         fps_metrics(report, name, std::slice::from_ref(&frames));
         report.frames.push(frames);
     }
 
-    let stand = [f64::from(X) + 0.5, f64::from(FLOOR) + 9.0, f64::from(Z) + 0.5];
+    let stand = [
+        f64::from(X) + 0.5,
+        f64::from(FLOOR) + 9.0,
+        f64::from(Z) + 0.5,
+    ];
     let ahead = [stand[0], stand[1], stand[2] + 1.0];
     hold_scene(control, stand, ahead, 15.0)?;
     wait_loaded(control, near(stand))?;
@@ -187,10 +317,11 @@ pub(super) fn measure(
         Z + 40
     );
     for (name, build) in BUILDS {
+        shown.scene(name);
         let mut lines = vec![floor.clone()];
         lines.extend(build());
         commands(control, &lines)?;
-        still(control, name, report, steady)?;
+        still(control, watched, &mut shown, name, report, steady)?;
         commands(control, &clear())?;
     }
     Ok(())
@@ -205,11 +336,21 @@ mod tests {
         for (name, build) in BUILDS {
             for line in build() {
                 let word = line.split(' ').next().unwrap_or_default();
-                assert!(["summon", "fill", "setblock"].contains(&word), "{name}: {line}");
+                assert!(
+                    ["summon", "fill", "setblock"].contains(&word),
+                    "{name}: {line}"
+                );
                 assert!(!line.contains('@'), "{name}: {line}");
-                assert_eq!(line.matches('{').count(), line.matches('}').count(), "{line}");
+                assert_eq!(
+                    line.matches('{').count(),
+                    line.matches('}').count(),
+                    "{line}"
+                );
             }
         }
         assert_eq!(players().len(), 100);
+        assert_eq!(holograms().len(), 400);
+        let lifted = |line: &String| line.contains(&format!(" {}.", FLOOR + 1));
+        assert!(holograms().iter().all(lifted));
     }
 }

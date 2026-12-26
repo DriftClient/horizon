@@ -1361,7 +1361,7 @@ fn below_half_pixel(radius: f64, distance_squared: f64, pixel_focal_length: f32)
 impl ParticleEngine {
     pub fn new(
         root: &ResourceSource,
-        atlas: &HashMap<String, Rect>,
+        atlas: &crate::hud::SpriteMap,
         translucent: &HashSet<String>,
     ) -> Self {
         let mut engine = Self {
@@ -1414,7 +1414,7 @@ impl ParticleEngine {
     pub fn reload(
         &mut self,
         root: &ResourceSource,
-        atlas: &HashMap<String, Rect>,
+        atlas: &crate::hud::SpriteMap,
         translucent: &HashSet<String>,
     ) {
         // Controllers' numeric sprite-set handles belong to this resource

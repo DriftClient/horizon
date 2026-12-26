@@ -211,11 +211,21 @@ impl LayerBounds {
 /// The corners `[x0, y0, x1, y1]` of what `vertices` draw; those that are not finite are passed
 /// over.
 pub fn corners(vertices: &[HudVertex]) -> Option<[f32; 4]> {
-    vertices
-        .iter()
-        .map(|v| v.pos)
-        .filter(|[x, y]| x.is_finite() && y.is_finite())
-        .fold(None, |corners, [x, y]| Some(grow(corners, [x, y, x, y])))
+    // Without a branch for each vertex: every letter of the HUD comes through here every frame.
+    let (mut low, mut high) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+    for [x, y] in vertices.iter().map(|v| v.pos) {
+        let drawn = x.is_finite() & y.is_finite();
+        for (axis, at) in [x, y].into_iter().enumerate() {
+            let (least, most) = if drawn {
+                (at, at)
+            } else {
+                (f32::INFINITY, f32::NEG_INFINITY)
+            };
+            low[axis] = if least < low[axis] { least } else { low[axis] };
+            high[axis] = if most > high[axis] { most } else { high[axis] };
+        }
+    }
+    (low[0] <= high[0]).then_some([low[0], low[1], high[0], high[1]])
 }
 
 /// `corners` grown to hold the corners `[x0, y0, x1, y1]`.

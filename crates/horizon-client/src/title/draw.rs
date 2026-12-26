@@ -1175,9 +1175,10 @@ impl Title {
             ),
         }
         if let (Some(front), Some(list)) = (
-                self.front_screen().and_then(horizon_hooks::title::engine::front),
-                &fronted,
-            ) {
+            self.front_screen()
+                .and_then(horizon_hooks::title::engine::front),
+            &fronted,
+        ) {
             self.draw_front(front, list, cursor, batch, atlas);
         }
         // The hovered button's `Tooltip`, drawn once the widgets are.
@@ -1410,7 +1411,14 @@ impl horizon_hooks::title::Stage for FrontStage<'_> {
                 .sprite_scaled(self.atlas, &sprite, x, y, size, size, tint);
         }
     }
-    fn picture(&mut self, row: usize, at: [f32; 3], round: f32, masks: &[horizon_hooks::screens::Mask], alpha: f32) {
+    fn picture(
+        &mut self,
+        row: usize,
+        at: [f32; 3],
+        round: f32,
+        masks: &[horizon_hooks::screens::Mask],
+        alpha: f32,
+    ) {
         let Some(sprite) = self.contents.pictures.get(row) else {
             return;
         };
@@ -1446,7 +1454,14 @@ impl horizon_hooks::title::Stage for FrontStage<'_> {
             done = next;
         }
     }
-    fn motd(&mut self, row: usize, at: [f32; 3], size: f32, masks: &[horizon_hooks::screens::Mask], alpha: f32) {
+    fn motd(
+        &mut self,
+        row: usize,
+        at: [f32; 3],
+        size: f32,
+        masks: &[horizon_hooks::screens::Mask],
+        alpha: f32,
+    ) {
         let Some(Some(motd)) = self.contents.motds.get(row) else {
             return;
         };

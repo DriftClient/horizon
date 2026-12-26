@@ -13,7 +13,6 @@ use horizon_client::{
 };
 use serde_json::Value;
 use std::{
-    collections::HashMap,
     fs::File,
     io::{BufRead, BufReader, BufWriter, Write},
     path::Path,
@@ -162,7 +161,7 @@ pub fn main() -> Result<()> {
     ];
     let mut engine = ParticleEngine::new(
         &horizon_assets::resource_source::ResourceSource::directory(root.to_path_buf()),
-        &HashMap::new(),
+        &Default::default(),
         &Default::default(),
     );
     for (ty, item) in [

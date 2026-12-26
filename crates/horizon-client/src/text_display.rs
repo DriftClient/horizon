@@ -427,6 +427,8 @@ pub struct CachedQuads {
     animated: bool,
     pub lines: Lines,
     pub batch: crate::hud::HudBatch,
+    /// The batch's quads by their corners, as the world takes them.
+    pub corners: Vec<crate::hud::HudVertex>,
     bounds: (glam::Vec3, glam::Vec3),
 }
 
@@ -478,6 +480,7 @@ impl CachedQuads {
             ),
             animated,
             lines,
+            corners: crate::hud::HudVertex::corners(&batch.vertices),
             batch,
             bounds: (lo, hi),
         }

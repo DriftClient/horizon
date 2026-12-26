@@ -28,6 +28,8 @@ pub(super) struct NameTagLayouts {
     epoch: (u64, u64, bool),
     next: usize,
     lines: Vec<Option<NameTagLine>>,
+    /// The corners all lines hold.
+    kept: usize,
     batch: Option<HudBatch>,
 }
 
@@ -38,8 +40,9 @@ struct NameTagLine {
     y: f32,
     /// The font's epoch: letters may be made for how large the tag is seen.
     glyphs: u64,
+    /// The corners of the background, which lies a hair behind the letters.
     behind: usize,
-    vertices: Vec<HudVertex>,
+    corners: Vec<HudVertex>,
 }
 
 impl NameTagLayouts {
@@ -51,15 +54,20 @@ impl NameTagLayouts {
         );
         if self.epoch != epoch {
             self.lines.clear();
+            self.kept = 0;
             self.epoch = epoch;
         }
         self.next = 0;
     }
 
     fn end_frame(&mut self) {
-        self.lines.truncate(self.next);
+        for line in self.lines.drain(self.next.min(self.lines.len())..).flatten() {
+            self.kept -= line.corners.len();
+        }
     }
 
+    /// The line as it was laid out before, or laid out now. `None` for one that isn't kept:
+    /// it is in `batch`, with how many of its vertices are the background.
     fn name_tag(
         &mut self,
         batch: &mut HudBatch,
@@ -68,53 +76,57 @@ impl NameTagLayouts {
         y: f32,
         alpha: u32,
         background: bool,
-    ) -> usize {
-        // At most 512 * 512 HUD vertices (~10 MiB), plus short text keys. Longer tags and
-        // excess lines still render normally. Animated/random glyphs and live inline skins
-        // must go through the font each time, including legacy formatting supplied by hooks.
-        const MAX_LINES: usize = 512;
-        const MAX_VERTICES: usize = 512;
+    ) -> Result<&NameTagLine, usize> {
+        // ~11 MiB of corners, some thousand lines: a server's holograms are name tags too, and
+        // each is two lines. What is over it still renders normally. Animated/random glyphs
+        // and live inline skins must go through the font each time, including legacy
+        // formatting supplied by hooks.
+        const MAX_CORNERS: usize = 512 * 512;
+        const MAX_LINE: usize = 1024;
         let slot = self.next;
         self.next += 1;
-        let stable =
-            text.resolved().spans.iter().all(|span| {
-                span.style.obfuscated != Some(true) && span.style.inline_object.is_none()
-            }) && text.spans.iter().map(|s| s.text.len()).sum::<usize>() <= 1024;
-        if slot < MAX_LINES
-            && stable
-            && let Some(Some(line)) = self.lines.get(slot)
-            && line.text == *text
-            && line.alpha == alpha
-            && line.background == background
-            && line.y == y
-            && line.glyphs == atlas.font.epoch()
-        {
-            batch.vertices.extend_from_slice(&line.vertices);
-            return line.behind;
+        if self.lines.len() <= slot {
+            self.lines.resize_with(slot + 1, || None);
         }
-        let behind = batch.name_tag(
-            atlas,
-            text,
-            y,
-            alpha << 24 | 0xFF_FFFF,
-            if background { 0x3F00_0000 } else { 0 },
-        );
-        if slot < MAX_LINES {
-            if self.lines.len() <= slot {
-                self.lines.resize_with(slot + 1, || None);
+        let known = self.lines[slot].as_ref().is_some_and(|line| {
+            line.alpha == alpha
+                && line.background == background
+                && line.y == y
+                && line.glyphs == atlas.font.epoch()
+                && line.text == *text
+        });
+        if !known {
+            if let Some(old) = self.lines[slot].take() {
+                self.kept -= old.corners.len();
             }
-            self.lines[slot] =
-                (stable && batch.vertices.len() <= MAX_VERTICES).then(|| NameTagLine {
-                    text: text.clone(),
-                    alpha,
-                    background,
-                    y,
-                    glyphs: atlas.font.epoch(),
-                    behind,
-                    vertices: batch.vertices.clone(),
+            let behind = batch.name_tag(
+                atlas,
+                text,
+                y,
+                alpha << 24 | 0xFF_FFFF,
+                if background { 0x3F00_0000 } else { 0 },
+            );
+            let count = batch.vertices.len() / 6 * 4;
+            let stable = text.spans.iter().map(|s| s.text.len()).sum::<usize>() <= 1024
+                && text.resolved().spans.iter().all(|span| {
+                    span.style.obfuscated != Some(true) && span.style.inline_object.is_none()
                 });
+            if !stable || count > MAX_LINE || self.kept + count > MAX_CORNERS {
+                return Err(behind);
+            }
+            self.kept += count;
+            self.lines[slot] = Some(NameTagLine {
+                text: text.clone(),
+                alpha,
+                background,
+                y,
+                glyphs: atlas.font.epoch(),
+                behind: behind / 6 * 4,
+                corners: HudVertex::corners(&batch.vertices),
+            });
+            batch.vertices.clear();
         }
-        behind
+        self.lines[slot].as_ref().ok_or(0)
     }
 }
 
@@ -274,6 +286,13 @@ impl Game<'_> {
             let name_format =
                 hooks && mod_api::__private::listened(mod_api::HookId::PlayerNameFormat);
             let viewer = self.player_team();
+            // Most servers show nothing below names: a holder's name is written only for one
+            // that does.
+            let below_names = self
+                .score
+                .board
+                .display_objective(sb::SLOT_BELOW_NAME)
+                .is_some();
             let player_ids = named_by_player_list(&players);
             let named = self.drawn_mobs().filter_map(|m| {
                 // Already named by the player list: a second tag would sit on the
@@ -337,10 +356,12 @@ impl Game<'_> {
                     None => p,
                 };
                 // A player's scores and team go by name, a mob's by UUID.
-                let holder = if player {
-                    Some(name.clone())
-                } else {
-                    self.persist.uuids.get(&m.id).map(|u| uuid_text(*u))
+                let holder = || {
+                    if player {
+                        Some(name.clone())
+                    } else {
+                        self.persist.uuids.get(&m.id).map(|u| uuid_text(*u))
+                    }
                 };
                 let team = if player {
                     self.score.board.players_team(&name)
@@ -447,7 +468,8 @@ impl Game<'_> {
                         lift = f64::from(9.0f32 * 1.15 * 0.025);
                     }
                 } else if distance_sqr < m.below_name_distance().powi(2)
-                    && let Some(score) = holder.and_then(|h| self.below_name_text(&h))
+                    && below_names
+                    && let Some(score) = holder().and_then(|h| self.below_name_text(&h))
                 {
                     lines.push((score.resolve_legacy(), 0.0));
                     lift = f64::from(9.0f32 * 1.15 * 0.025);
@@ -914,19 +936,34 @@ impl Game<'_> {
                 0.0
             };
             batch.vertices.clear();
+            let mut place = |corners: &[HudVertex], behind: usize| {
+                let (back, letters) = corners.split_at(behind);
+                for (corners, shift) in [(back, away), (letters, glam::Vec3::ZERO)] {
+                    let place = |v: &HudVertex| at(v.pos[0], v.pos[1]) + shift;
+                    HudVertex::world_text(corners, text_layer, light, place, out);
+                }
+            };
             // Font.prepareText, as any text: bold, italic, fonts and each
             // glyph's own box (accented.png's are 12 pixels tall).
-            let behind = match layouts.as_deref_mut() {
+            let laid = match layouts.as_deref_mut() {
                 Some(layouts) => {
                     layouts.name_tag(batch, &self.gui.atlas, text, y0, text_alpha, background)
                 }
-                None => batch.name_tag(
+                None => Err(batch.name_tag(
                     &self.gui.atlas,
                     text,
                     y0,
                     text_alpha << 24 | 0xFF_FFFF,
                     if background { BACKGROUND } else { 0 },
-                ),
+                )),
+            };
+            // How many of the batch's vertices are a background.
+            let behind = match laid {
+                Ok(line) => {
+                    place(&line.corners, line.behind);
+                    0
+                }
+                Err(behind) => behind,
             };
             if let Some(mark) = marks.mark.filter(|_| n == last) {
                 let x = -self.gui.atlas.font.width_text(text) / 2.0 - 10.0;
@@ -961,20 +998,8 @@ impl Game<'_> {
                 );
             }
 
-            for (i, quad) in batch.vertices.as_chunks::<6>().0.iter().enumerate() {
-                let shift = if i * 6 < behind {
-                    away
-                } else {
-                    glam::Vec3::ZERO
-                };
-                // The corners from the bottom left, as the world draws quads.
-                for v in [quad[5], quad[2], quad[1], quad[0]] {
-                    out.push(v.world_text_vertex(
-                        (at(v.pos[0], v.pos[1]) + shift).to_array(),
-                        text_layer,
-                        light,
-                    ));
-                }
+            if !batch.vertices.is_empty() {
+                place(&HudVertex::corners(&batch.vertices), behind / 6 * 4);
             }
         }
         // Glyphs rasterized on first use (Unifont's) upload with the frame.
@@ -1245,8 +1270,7 @@ mod tests {
         background: bool,
     ) -> Vec<u8> {
         cache.begin_frame(atlas);
-        let mut batch = HudBatch::scratch([1, 1]);
-        let behind = cache.name_tag(&mut batch, atlas, text, 0.0, alpha, background);
+        let (behind, bytes) = laid(cache, atlas, text, alpha, background);
         cache.end_frame();
         let mut fresh = HudBatch::scratch([1, 1]);
         assert_eq!(
@@ -1259,9 +1283,58 @@ mod tests {
                 if background { 0x3F00_0000 } else { 0 }
             )
         );
-        let bytes: &[u8] = bytemuck::cast_slice(&batch.vertices);
-        assert_eq!(bytes, bytemuck::cast_slice::<_, u8>(&fresh.vertices));
-        bytes.to_vec()
+        assert_eq!(bytes, corner_bytes(&fresh.vertices));
+        bytes
+    }
+
+    fn corner_bytes(vertices: &[HudVertex]) -> Vec<u8> {
+        bytemuck::cast_slice(&HudVertex::corners(vertices)).to_vec()
+    }
+
+    /// A line's background vertices and its corners, kept or not.
+    fn laid(
+        cache: &mut NameTagLayouts,
+        atlas: &HudAtlas,
+        text: &Text,
+        alpha: u32,
+        background: bool,
+    ) -> (usize, Vec<u8>) {
+        let mut batch = HudBatch::scratch([1, 1]);
+        match cache.name_tag(&mut batch, atlas, text, 0.0, alpha, background) {
+            Ok(line) => (
+                line.behind / 4 * 6,
+                bytemuck::cast_slice(&line.corners).to_vec(),
+            ),
+            Err(behind) => (behind, corner_bytes(&batch.vertices)),
+        }
+    }
+
+    #[test]
+    fn a_crowd_of_tags_stays_kept_and_forgotten_ones_give_their_room_back() {
+        let atlas = tag_font();
+        let mut cache = NameTagLayouts::default();
+        let names: Vec<Text> = (0..2000)
+            .map(|i| Text::literal(&format!("a{i}")))
+            .collect();
+        for _ in 0..2 {
+            cache.begin_frame(&atlas);
+            for name in &names {
+                let mut batch = HudBatch::scratch([1, 1]);
+                assert!(
+                    cache
+                        .name_tag(&mut batch, &atlas, name, 0.0, 255, true)
+                        .is_ok()
+                );
+            }
+            cache.end_frame();
+        }
+        let held = |cache: &NameTagLayouts| -> usize {
+            let lines = cache.lines.iter().flatten();
+            lines.map(|line| line.corners.len()).sum()
+        };
+        assert_eq!(cache.kept, held(&cache));
+        tag_bytes(&mut cache, &atlas, &names[7], 255, true);
+        assert_eq!((cache.lines.len(), cache.kept), (1, held(&cache)));
     }
 
     #[test]
@@ -1301,14 +1374,12 @@ mod tests {
         for seed in 0..8 {
             cache.begin_frame(&atlas);
             atlas.font.reseed(seed);
-            let mut batch = HudBatch::scratch([1, 1]);
-            cache.name_tag(&mut batch, &atlas, &text, 0.0, 255, false);
+            let (_, bytes) = laid(&mut cache, &atlas, &text, 255, false);
             cache.end_frame();
-            let bytes = bytemuck::cast_slice::<_, u8>(&batch.vertices).to_vec();
             atlas.font.reseed(seed);
             let mut fresh = HudBatch::scratch([1, 1]);
             fresh.name_tag(&atlas, &text, 0.0, u32::MAX, 0);
-            assert_eq!(bytes, bytemuck::cast_slice::<_, u8>(&fresh.vertices));
+            assert_eq!(bytes, corner_bytes(&fresh.vertices));
             images.insert(bytes);
         }
         assert!(images.len() > 1, "the fixture must actually animate");

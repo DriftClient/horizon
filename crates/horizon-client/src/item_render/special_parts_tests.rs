@@ -219,7 +219,7 @@ fn stack(item: &str, count: i32) -> StackView {
     stack
 }
 
-fn sprites() -> HashMap<String, Rect> {
+fn sprites() -> crate::hud::SpriteMap {
     let rect = Rect {
         u0: 0.0,
         v0: 0.0,
@@ -228,7 +228,7 @@ fn sprites() -> HashMap<String, Rect> {
         w: 16,
         h: 16,
     };
-    HashMap::from([
+    crate::hud::SpriteMap::from_iter([
         ("spt:item/grey".to_owned(), rect),
         ("spt:item/flour".to_owned(), rect),
     ])

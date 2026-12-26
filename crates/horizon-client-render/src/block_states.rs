@@ -9,7 +9,7 @@ use horizon_items::blocks::{BlockFacts, MAP_COLORS, RenderShape};
 use horizon_world::{
     block_collision::BlockCollisionRegistry, fluid::FluidState, registry::BlockStateId,
 };
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 /// What one block state is, as a renderer or a map reads it.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,7 +49,7 @@ pub struct BlockStates {
     states: Arc<[BlockStateFacts]>,
     context: Arc<WorkerContext>,
     /// Texture names by sprite layer, across every array.
-    textures: Arc<HashMap<u32, String>>,
+    textures: Arc<crate::fast_hash::FxHashMap<u32, String>>,
     split: u32,
 }
 

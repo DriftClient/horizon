@@ -1969,7 +1969,7 @@ pub(super) fn player_preview_quads(
     verts: Vec<horizon_client_render::render_geometry::Vertex>,
     gui: glam::Mat4,
     fire: Option<(f32, f32)>,
-    sprites: &std::collections::HashMap<String, horizon_client::hud::Rect>,
+    sprites: &horizon_client::hud::SpriteMap,
 ) -> Vec<PreviewQuad> {
     player_preview_quads_no_cull(verts, gui, fire, sprites, &[])
 }
@@ -1981,7 +1981,7 @@ pub(super) fn player_preview_quads_no_cull(
     mut verts: Vec<horizon_client_render::render_geometry::Vertex>,
     gui: glam::Mat4,
     fire: Option<(f32, f32)>,
-    sprites: &std::collections::HashMap<String, horizon_client::hud::Rect>,
+    sprites: &horizon_client::hud::SpriteMap,
     no_cull: &[std::ops::Range<usize>],
 ) -> Vec<PreviewQuad> {
     let flame_start = verts.len();
@@ -2665,7 +2665,7 @@ mod preview_tests {
             w: 16,
             h: 16,
         };
-        let sprites = std::collections::HashMap::from([
+        let sprites = horizon_client::hud::SpriteMap::from_iter([
             ("block/fire_0".into(), rect(0.0)),
             ("block/fire_1".into(), rect(0.5)),
         ]);

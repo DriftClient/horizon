@@ -438,7 +438,7 @@ pub(super) fn submit_banner_result(
     pose: Mat4,
     base: &str,
     layers: &[(String, String)],
-    sprites: &HashMap<String, Rect>,
+    sprites: &crate::hud::SpriteMap,
     sink: &mut dyn ItemSink,
 ) {
     let Some(flag) = renderer.part("standing_banner_flag") else {
@@ -464,7 +464,7 @@ pub(super) fn submit_book(
     open: f32,
     page1: f32,
     page2: f32,
-    sprites: &HashMap<String, Rect>,
+    sprites: &crate::hud::SpriteMap,
     sink: &mut dyn ItemSink,
 ) {
     let (Some(book), Some(r)) = (
@@ -488,7 +488,7 @@ pub(super) fn submit(
     argument: &Value,
     has_foil: bool,
     pose: Mat4,
-    sprites: &HashMap<String, Rect>,
+    sprites: &crate::hud::SpriteMap,
     host: &dyn SpecialHost,
     sink: &mut dyn ItemSink,
 ) {
@@ -795,7 +795,7 @@ mod tests {
             "entity/shield/stripe_bottom",
         ];
         // A sprite per texture, told apart by its u0.
-        let sprites: HashMap<String, Rect> = textures
+        let sprites: crate::hud::SpriteMap = textures
             .iter()
             .enumerate()
             .map(|(i, t)| {
@@ -894,7 +894,7 @@ mod tests {
             w: 16,
             h: 16,
         };
-        let sprites: HashMap<String, Rect> = [
+        let sprites: crate::hud::SpriteMap = [
             "entity/decorated_pot/decorated_pot_base",
             "entity/decorated_pot/decorated_pot_side",
         ]

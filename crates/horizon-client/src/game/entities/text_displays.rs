@@ -321,6 +321,8 @@ impl Game<'_> {
     ) {
         let angles = self.display_camera_angles();
         let scale = self.view_scale();
+        let skinning = self.skinning();
+        let lights = horizon_client::block_entity_render::diffuse_lights(self.nether_lighting());
         let mut displays = std::mem::take(&mut self.text_displays);
         for shows in [Shows::Block, Shows::Item] {
             let kind = if shows == Shows::Block {
@@ -349,6 +351,7 @@ impl Game<'_> {
                 }
                 let light = Self::display_light(&self.world, &d, position);
                 let start = out.len();
+                let mut drawn_on_gpu = None;
                 if let Some(state) = display.block {
                     // BlockModelResolver.update: model seed 42.
                     self.block_model_vertices(state, 42, matrix, light, true, out);
@@ -392,16 +395,28 @@ impl Game<'_> {
                     let pose = matrix * glam::Mat4::from_rotation_y(std::f32::consts::PI);
                     let item_start = out.len();
                     self.mark_material(item_start, &stack.item, EntityKind::Item);
-                    self.submit_item_world(&state, pose, light, out);
-                    self.lit_item(item_start..out.len(), self.posed_vertices());
+                    let posed = self.posed_vertices();
+                    // Posed on the GPU when every layer can be.
+                    let skinned = skinning
+                        .then(|| self.submit_item_skinned(&state, &[pose], light, lights))
+                        .flatten();
+                    if skinned.is_none() {
+                        self.submit_item_world(&state, pose, light, out);
+                    }
+                    self.lit_item(item_start..out.len(), posed);
+                    drawn_on_gpu = skinned.map(|((first, ..), _)| first);
                 }
                 // The outline color comes from the latest metadata, outside the interpolated pose.
                 if seen.camera
-                    && start != out.len()
+                    && (start != out.len() || drawn_on_gpu.is_some())
                     && let Some(rgb) =
                         self.display_outline(*id as u32, kind, display.data.glow_color)
                 {
                     self.mark_outline(&out[start..], rgb);
+                    if let Some(first) = drawn_on_gpu {
+                        let color = horizon_client::mobs::render::abgr(rgb);
+                        self.skin_frame.borrow_mut().outline_since(first, color);
+                    }
                 }
             }
         }
@@ -473,7 +488,6 @@ impl Game<'_> {
                     continue;
                 }
             }
-            let batch = &cached.batch;
             let light = Self::display_light(&self.world, &d, position);
             // Font.DisplayMode: SEE_THROUGH over everything, else POLYGON_OFFSET.
             let through = d.flags & 2 != 0;
@@ -482,15 +496,11 @@ impl Game<'_> {
             } else {
                 (&mut *normal, TEXT_POLYGON_OFFSET_OVERLAY)
             };
-            for quad in batch.vertices.as_chunks::<6>().0 {
-                for i in text_display::CORNERS {
-                    let v = quad[i];
-                    let point =
-                        matrix.transform_point3(glam::Vec3::new(v.pos[0], v.pos[1], v.depth));
-                    out.push(v.world_text_vertex(point.to_array(), layer, light));
-                }
-            }
-            self.text_display_vertices += batch.vertices.len() / 6 * 4;
+            let place = |v: &horizon_client::hud::HudVertex| {
+                matrix.transform_point3(glam::Vec3::new(v.pos[0], v.pos[1], v.depth))
+            };
+            horizon_client::hud::HudVertex::world_text(&cached.corners, layer, light, place, out);
+            self.text_display_vertices += cached.corners.len();
         }
         self.text_displays = displays;
     }

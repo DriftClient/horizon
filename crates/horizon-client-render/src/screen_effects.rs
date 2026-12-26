@@ -5,11 +5,7 @@
 //! outline, nether portal swirl). Positions are clip-space quads; textures
 //! come from the shared 2D atlas and may repeat. A mod's overlay quads arrive in
 //! camera space ([`CameraQuads`]) and leave here in clip space too.
-use crate::{
-    effects::EffectInstance,
-    hud::{Rect, TextureFlags},
-    hud_layout::GuiDraw,
-};
+use crate::{effects::EffectInstance, hud::TextureFlags, hud_layout::GuiDraw};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,7 +102,7 @@ fn rgba(argb: u32) -> [f32; 4] {
 
 /// What the camera sees this frame.
 pub struct ScreenInputs<'a> {
-    pub sprites: &'a HashMap<String, Rect>,
+    pub sprites: &'a crate::hud::SpriteMap,
     /// `.png.mcmeta` sampling of the standalone textures among `sprites`.
     pub flags: &'a HashMap<String, TextureFlags>,
     pub aspect: f32,
@@ -373,6 +369,7 @@ pub fn nausea_blend_added(e: &EffectInstance, blend: bool) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hud::Rect;
     #[test]
     fn lightmap_brightness_curve() {
         assert_eq!(lightmap_brightness(0.0, 15), 1.0);
@@ -393,7 +390,7 @@ mod tests {
     }
     #[test]
     fn overlays_need_their_sprites() {
-        let mut sprites = HashMap::new();
+        let mut sprites = crate::hud::SpriteMap::default();
         sprites.insert(
             "misc/vignette".to_owned(),
             Rect {
@@ -445,9 +442,10 @@ mod tests {
             w: 16,
             h: 16,
         };
-        let sprites: HashMap<_, _> = ["misc/vignette", "misc/underwater", "block/stone"]
+        let sprites: crate::hud::SpriteMap = ["misc/vignette", "misc/underwater", "block/stone"]
             .map(|name| (name.to_owned(), rect))
-            .into();
+            .into_iter()
+            .collect();
         let blur = TextureFlags {
             blur: true,
             clamp: false,
@@ -519,9 +517,10 @@ mod tests {
             w: 16,
             h: 16,
         };
-        let sprites: HashMap<_, _> = ["block/stone", "block/fire_1"]
+        let sprites: crate::hud::SpriteMap = ["block/stone", "block/fire_1"]
             .map(|name| (name.to_owned(), rect))
-            .into();
+            .into_iter()
+            .collect();
         let mut quads = CameraQuads::new(crate::camera::hand_projection(70.0, 2.0, 1.0, 100.0));
         let mut custom = |argb: u32| {
             quads.push([[0.0, 0.0, -1.0]; 4], [[0.0; 2]; 4], [0.0; 4], argb, 0);

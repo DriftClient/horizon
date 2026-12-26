@@ -89,7 +89,7 @@ fn a_registered_source_tints_each_stack_in_hand_and_in_the_inventory() {
     let root = std::env::temp_dir().join(format!("horizon-item-tint-{}", std::process::id()));
     register_tint_sources(vec!["tintdraw:charge".into()]);
     let renderer = renderer(&root);
-    let sprites = HashMap::from([(
+    let sprites = crate::hud::SpriteMap::from_iter([(
         "tintdraw:item/grey".to_owned(),
         Rect {
             u0: 0.0,
@@ -198,7 +198,7 @@ fn a_fluid_containers_fluid_layer_takes_the_fluids_sprite_and_tint() {
         "minecraft:item_model".into(),
         Some(serde_json::json!("tintdraw:flask")),
     );
-    let sprites = HashMap::from([
+    let sprites = crate::hud::SpriteMap::from_iter([
         ("tintdraw:item/flask".to_owned(), rect()),
         ("tintdraw:block/gas_still".to_owned(), rect()),
         ("tintdraw:item/flask_mask".to_owned(), rect()),

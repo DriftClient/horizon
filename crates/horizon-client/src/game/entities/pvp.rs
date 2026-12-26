@@ -13,11 +13,14 @@ use horizon_client::{
 };
 use horizon_hooks::hud as hooks_hud;
 use std::sync::Arc;
+use std::time::Instant;
 use winit::event::MouseButton;
 
 #[derive(Default)]
 pub(in crate::game) struct PvpState {
     crosshair: CrosshairCache,
+    /// What presenters were last told, and when it was read.
+    readings: Option<(Instant, hooks_hud::Widget)>,
     /// Each armour slot's item, damage and maximum damage, and whether durability is in percent.
     armour: Widget<([Option<(Arc<str>, u32, u32)>; 4], bool)>,
     /// Each effect: id, amplifier, whole seconds left (-1 infinite).
@@ -802,8 +805,8 @@ impl Game<'_> {
             let (_, uuid) = remote
                 .level_players
                 .iter()
-                .find(|(own, _)| **own as i32 == id)?;
-            Some(remote.tab_name(uuid)?)
+                .find(|(own, _)| **own == id)?;
+            remote.tab_name(uuid)
         };
         let own = mob.custom_name_text.as_ref().map(Text::plain);
         let name = own.or_else(player).unwrap_or_else(|| {
@@ -934,8 +937,14 @@ impl Game<'_> {
         widgets: &[hooks_hud::Widget],
         icons: Vec<Vec<Icon>>,
     ) {
+        /// Text needs no more than this many frames a second, however fast the game draws.
+        const REST: std::time::Duration = std::time::Duration::from_millis(8);
+        let (made, readings) = match self.pvp.readings.take() {
+            Some((made, kept)) if made.elapsed() < REST => (made, kept),
+            _ => (Instant::now(), self.readings()),
+        };
         let mut widgets = widgets.to_vec();
-        widgets.push(self.readings());
+        widgets.push(readings);
         let image = self.hud_image.take();
         let pictures = std::mem::take(&mut self.pvp.pictures);
         let mut stage = PresenterStage {
@@ -949,6 +958,7 @@ impl Game<'_> {
         let (image, pictures) = (stage.image, stage.pictures);
         self.hud_image = image;
         self.pvp.pictures = pictures;
+        self.pvp.readings = widgets.pop().map(|readings| (made, readings));
     }
     /// A widget line's picture at `size` GUI pixels.
     fn draw_widget_icon(&self, batch: &mut HudBatch, icon: &Icon, [x, y]: [f32; 2], size: f32) {

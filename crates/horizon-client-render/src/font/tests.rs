@@ -333,7 +333,7 @@ fn white() -> Rect {
 fn load(root: &Path) -> Font {
     Font::load(
         &ResourceSource::directory(root.to_owned()),
-        &HashMap::new(),
+        &Default::default(),
         &[],
         (4096, 1024),
         (512, 512),
@@ -394,7 +394,7 @@ fn archive_fonts_keep_lazy_unihex_on_the_open_reload_snapshot() {
     let source = ResourceSource::archive(&jar).unwrap();
     let font = Font::load(
         &source,
-        &HashMap::new(),
+        &Default::default(),
         &[],
         (4096, 1024),
         (512, 512),
@@ -586,7 +586,7 @@ fn a_bitmap_sheet_outside_font_is_read_from_the_atlas() {
             ns,
             &[("assets/minecraft/font/default.json", def.as_bytes())],
         );
-        let sprites = HashMap::from([(key.to_string(), rect)]);
+        let sprites = crate::hud::SpriteMap::from_iter([(key.to_string(), rect)]);
         let font = Font::load(
             &ResourceSource::directory(root.clone()),
             &sprites,
@@ -1012,7 +1012,7 @@ fn a_full_glyph_region_recovers_at_the_next_frame() {
     // A 10 wide atlas fits one 8 pixel glyph per row; the region two rows.
     let font = Font::load(
         &ResourceSource::directory(root.clone()),
-        &HashMap::new(),
+        &Default::default(),
         &[],
         (10, 64),
         (0, 8),
@@ -1051,7 +1051,7 @@ fn a_character_without_a_provider_does_not_reset_the_region() {
     );
     let font = Font::load(
         &ResourceSource::directory(root.clone()),
-        &HashMap::new(),
+        &Default::default(),
         &[],
         (10, 64),
         (0, 8),
@@ -1722,7 +1722,7 @@ fn oversized_true_type_glyph_falls_through_to_following_bitmap_provider() {
             atlas_pixels[i..i + 4].copy_from_slice(&[255; 4]);
         }
     }
-    let sprites = HashMap::from([(
+    let sprites = crate::hud::SpriteMap::from_iter([(
         "font/fallback".to_string(),
         Rect {
             u0: 0.0,
@@ -2272,7 +2272,7 @@ fn a_cell_no_region_holds_is_the_missing_glyph() {
     // tall or too wide, and 'c' 10x32 fits exactly.
     let font = Font::load(
         &ResourceSource::directory(root.clone()),
-        &HashMap::new(),
+        &Default::default(),
         &[],
         (10, 64),
         (0, 32),

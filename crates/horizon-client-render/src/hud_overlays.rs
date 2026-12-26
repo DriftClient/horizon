@@ -1360,13 +1360,12 @@ impl SubtitleOverlay {
 mod boss_overlay_tests {
     use super::*;
     use crate::hud::Rect;
-    use std::collections::HashMap;
 
     fn font() -> Font {
         // The missing-glyph metrics let these tests run without game assets.
         Font::load(
             &horizon_assets::resource_source::ResourceSource::default(),
-            &HashMap::new(),
+            &Default::default(),
             &[],
             (1, 1),
             (0, 0),
@@ -1492,13 +1491,12 @@ mod subtitle_tests {
 mod text_position_tests {
     use super::*;
     use crate::{font::Font, hud::Rect};
-    use std::collections::HashMap;
 
     /// The missing-glyph metrics let these tests run without game assets.
     fn font() -> Font {
         Font::load(
             &horizon_assets::resource_source::ResourceSource::default(),
-            &HashMap::new(),
+            &Default::default(),
             &[],
             (1, 1),
             (0, 0),
@@ -1639,7 +1637,7 @@ mod boss_bar_room_tests {
             &horizon_assets::resource_source::ResourceSource::directory(
                 "/nonexistent-horizon-hud-test-resources".into(),
             ),
-            &std::collections::HashMap::new(),
+            &Default::default(),
             &[],
             (1, 1),
             (0, 0),

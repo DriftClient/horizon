@@ -167,7 +167,7 @@ impl PreparedFrameCache {
         variant: usize,
         facing: usize,
         model: &FrameModel,
-        sprites: &std::collections::HashMap<String, horizon_client::hud::Rect>,
+        sprites: &horizon_client::hud::SpriteMap,
     ) -> &[PreparedFrameQuad] {
         self.variants[variant][facing].get_or_insert_with(|| {
             prepare_frame_quads(model, frame_facing_rotations()[facing], sprites)
@@ -211,7 +211,7 @@ fn frame_item_rotations() -> &'static [glam::DMat4; 8] {
 fn prepare_frame_quads(
     model: &FrameModel,
     rot: glam::DMat4,
-    sprites: &std::collections::HashMap<String, horizon_client::hud::Rect>,
+    sprites: &horizon_client::hud::SpriteMap,
 ) -> Vec<PreparedFrameQuad> {
     let mut out = Vec::with_capacity(model.len());
     for (corners, uv, sprite) in model {
@@ -1390,7 +1390,7 @@ mod source_tests {
                 "block/missing_in_atlas".into(),
             ),
         ];
-        let mut sprites = std::collections::HashMap::new();
+        let mut sprites = horizon_client::hud::SpriteMap::default();
         sprites.insert(
             "block/oak_planks".into(),
             Rect {
@@ -1506,7 +1506,7 @@ mod source_tests {
             [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
             "block/frame".into(),
         )];
-        let mut sprites_v1 = std::collections::HashMap::new();
+        let mut sprites_v1 = horizon_client::hud::SpriteMap::default();
         sprites_v1.insert(
             "block/frame".into(),
             Rect {
@@ -1527,7 +1527,7 @@ mod source_tests {
         let mut cache = super::PreparedFrameCache::new(key_v1);
         assert_eq!(cache.quads(0, 3, &model, &sprites_v1)[0].uv[2], [0.5, 0.5]);
 
-        let mut sprites_v2 = std::collections::HashMap::new();
+        let mut sprites_v2 = horizon_client::hud::SpriteMap::default();
         sprites_v2.insert(
             "block/frame".into(),
             Rect {

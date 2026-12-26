@@ -9,7 +9,7 @@ use horizon_client::{
 use horizon_core::geometry::Vec3;
 use mod_api::ClientHost;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     path::Path,
 };
 
@@ -107,7 +107,7 @@ impl Game<'_> {
         };
         self.particles = ParticleEngine::new(
             &horizon_assets::resource_source::ResourceSource::directory(pack.clone()),
-            &HashMap::from([
+            &horizon_client::hud::SpriteMap::from_iter([
                 ("particle/fixture_smoke".into(), rect),
                 ("fixture:particle/spark".into(), rect),
             ]),

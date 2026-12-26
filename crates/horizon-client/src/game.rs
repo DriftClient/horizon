@@ -894,7 +894,7 @@ pub struct PackResources {
     block_registries: Arc<horizon_client::command::args::Registries>,
     render: Arc<RenderAssets>,
     context: Arc<WorkerContext>,
-    layer_names: Arc<HashMap<u32, String>>,
+    layer_names: Arc<horizon_client::fast_hash::FxHashMap<u32, String>>,
     /// Item definitions, baked item models and special renderers.
     item_renderer: Arc<horizon_client::item_render::ItemRenderer>,
     names: Arc<Names>,
@@ -1069,6 +1069,8 @@ impl FallingVertexCache {
     }
 }
 
+/// Where from, which way and how far a mob was looked for, and what [`Game::mob_hit`] says.
+type FramePick = (([f64; 3], [f64; 3], f64), Option<(usize, f64, [f64; 3])>);
 struct Game<'a> {
     /// What ticking by regions keeps (`regions.rs`).
     regions: regions::RegionState,
@@ -2277,6 +2279,9 @@ struct Game<'a> {
     /// (`LocalPlayer.raycastHitResult`: a spear's `attack_range`), before the
     /// tick's number keys change it.
     tick_mob: Option<Option<(usize, f64, [f64; 3])>>,
+    /// The mobs picked while a frame is drawn, by eye, direction and reach: the crosshair, the
+    /// block outline, the name tags and the HUD all ask, and nothing moves meanwhile.
+    frame_picks: std::cell::RefCell<Option<Vec<FramePick>>>,
     /// Number keys queued by mods via `ClientHost::click_mapping`: FIFO, 64 per drain, 1,024 max.
     hotbar_presses: horizon_client::input_queue::InputQueue<(u64, usize)>,
     /// Physical keyboard/gamepad hotbar number keys (`keyHotbarSlots[i].consumeClick`):
@@ -5753,7 +5758,7 @@ impl Game<'_> {
         if let Some(sprite) = shadow_sprite {
             let ambient = self.dimension_type().ambient_light;
             let darken = self.sky_darken();
-            let casters = self.entity_shadow_casters(alpha);
+            let casters = self.entity_shadow_casters(alpha, Some(camera));
             // Packs may move vertices or draw from another view.
             let shadow_view = self
                 .view_frustum
@@ -6243,11 +6248,17 @@ impl Game<'_> {
     /// (`ProjectileUtil.getHitResultOnViewVector` with another range).
     pub(super) fn mob_hit_within(&self, reach: f64) -> Option<(usize, f64, [f64; 3])> {
         let (eye, dir) = self.aim()?;
+        let asked = (eye, dir, reach);
+        if let Some(picks) = &*self.frame_picks.borrow()
+            && let Some((_, hit)) = picks.iter().find(|(known, _)| *known == asked)
+        {
+            return *hit;
+        }
         // ProjectileUtil.getEntityHitResult also skips whatever shares the
         // camera entity's root vehicle chain: resolve that root and the
         // passenger links once for the whole pick.
         let parents = self.vehicle_parents();
-        pick_entity::pick_mob_within(
+        let hit = pick_entity::pick_mob_within(
             &self.mobs,
             eye,
             dir,
@@ -6255,7 +6266,11 @@ impl Game<'_> {
             [self.riding, self.remote_camera_id()],
             self.camera_root_vehicle(),
             &|id| parents.get(&id).copied(),
-        )
+        );
+        if let Some(picks) = &mut *self.frame_picks.borrow_mut() {
+            picks.push((asked, hit));
+        }
+        hit
     }
     /// `Player.isSweepAttack` with the player's speed as it is, then
     /// `native_sweep_attack`, on either side: whether the hit on `target` sweeps.
@@ -8516,6 +8531,15 @@ impl Game<'_> {
     /// Build the complete frame before handing its borrowed geometry and lighting to
     /// the consumer. Tests use the same boundary as GPU submission.
     fn render_with(
+        &mut self,
+        consume: impl FnOnce(&mut Renderer, &Frame<'_>) -> Result<bool>,
+    ) -> Result<bool> {
+        *self.frame_picks.get_mut() = Some(Vec::new());
+        let drawn = self.render_frame_with(consume);
+        *self.frame_picks.get_mut() = None;
+        drawn
+    }
+    fn render_frame_with(
         &mut self,
         consume: impl FnOnce(&mut Renderer, &Frame<'_>) -> Result<bool>,
     ) -> Result<bool> {
@@ -12297,6 +12321,7 @@ impl<'a> Game<'a> {
             forced_hit: None,
             tick_hit: Default::default(),
             tick_mob: None,
+            frame_picks: Default::default(),
             hotbar_presses: horizon_client::input_queue::InputQueue::new(hand::HOTBAR_PRESSES),
             physical_hotbar_presses: horizon_client::input_queue::HotbarQueue::new(
                 hand::PHYSICAL_HOTBAR_PRESSES,

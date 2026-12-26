@@ -387,6 +387,7 @@ pub(super) fn start_game<'a>(
                 game_dir: std::env::current_dir()?,
                 set: game.options.benchmark_set.clone(),
                 profile: game.options.benchmark_profile,
+                watched: horizon_threads::hotspots::Watched::current("render"),
             },
         );
     }

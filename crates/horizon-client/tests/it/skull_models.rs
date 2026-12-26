@@ -183,7 +183,7 @@ fn heads_drawn(root: &std::path::Path) -> Vec<Vec<horizon_client::item_render::I
         w: 64,
         h: 32,
     };
-    let sprites = std::collections::HashMap::from([
+    let sprites = horizon_client::hud::SpriteMap::from_iter([
         ("skulltest:entity/goblin".to_owned(), sprite(0.5, 0.0)),
         ("entity/zombie/zombie".to_owned(), sprite(0.0, 0.5)),
     ]);

@@ -2603,8 +2603,22 @@ pub fn json_text(v: &serde_json::Value, lang: &Language) -> String {
 fn coloured(v: &serde_json::Value) -> serde_json::Value {
     use serde_json::{Value, json};
     const NAMES: [&str; 16] = [
-        "black", "dark_blue", "dark_green", "dark_aqua", "dark_red", "dark_purple", "gold", "gray",
-        "dark_gray", "blue", "green", "aqua", "red", "light_purple", "yellow", "white",
+        "black",
+        "dark_blue",
+        "dark_green",
+        "dark_aqua",
+        "dark_red",
+        "dark_purple",
+        "gold",
+        "gray",
+        "dark_gray",
+        "blue",
+        "green",
+        "aqua",
+        "red",
+        "light_purple",
+        "yellow",
+        "white",
     ];
     const SHADES: [u32; 16] = [
         0x000000, 0x0000aa, 0x00aa00, 0x00aaaa, 0xaa0000, 0xaa00aa, 0xffaa00, 0xaaaaaa, 0x555555,
@@ -2627,7 +2641,10 @@ fn coloured(v: &serde_json::Value) -> serde_json::Value {
             let rgb = u32::from_str_radix(colour.strip_prefix('#')?, 16).ok()?;
             let away = |shade: u32| -> i32 {
                 let part = |v: u32, at: u32| (v >> at & 0xff) as i32;
-                [0, 8, 16].iter().map(|at| (part(shade, *at) - part(rgb, *at)).pow(2)).sum()
+                [0, 8, 16]
+                    .iter()
+                    .map(|at| (part(shade, *at) - part(rgb, *at)).pow(2))
+                    .sum()
             };
             (0..16).min_by_key(|i| away(SHADES[*i]))
         })?;
@@ -2641,7 +2658,10 @@ fn coloured(v: &serde_json::Value) -> serde_json::Value {
             Value::String(text) => Value::String(format!("{outer}{text}")),
             // The first one's look holds for those after it.
             Value::Array(all) => {
-                let first = all.first().and_then(|v| v.get("color")).and_then(Value::as_str);
+                let first = all
+                    .first()
+                    .and_then(|v| v.get("color"))
+                    .and_then(Value::as_str);
                 let inner = first
                     .and_then(code)
                     .map_or(outer.to_owned(), |code| format!("\u{a7}r\u{a7}{code}"));
@@ -2652,7 +2672,11 @@ fn coloured(v: &serde_json::Value) -> serde_json::Value {
                 let own = own.map_or(outer.to_owned(), |code| format!("\u{a7}r\u{a7}{code}"));
                 let mut alone = o.clone();
                 let extra = alone.remove("extra");
-                let extra = extra.as_ref().and_then(Value::as_array).into_iter().flatten();
+                let extra = extra
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten();
                 let mut all = vec![Value::Object(alone)];
                 all.extend(extra.map(|v| walk(v, &own, depth + 1)));
                 json!({ "text": own, "extra": all })
@@ -2660,7 +2684,11 @@ fn coloured(v: &serde_json::Value) -> serde_json::Value {
             other => other.clone(),
         }
     }
-    if has(v, 0) { walk(v, "\u{a7}r", 0) } else { v.clone() }
+    if has(v, 0) {
+        walk(v, "\u{a7}r", 0)
+    } else {
+        v.clone()
+    }
 }
 
 fn append_json_text(v: &serde_json::Value, lang: &Language, out: &mut String, depth: usize) {
@@ -3721,7 +3749,8 @@ mod tests {
         assert_eq!(shown.plain(), "Banned by x");
         let of = |word: &str| {
             let span = shown.spans.iter().find(|span| span.text.contains(word));
-            span.and_then(|span| span.style.color).map(|rgb| rgb & 0xff_ffff)
+            span.and_then(|span| span.style.color)
+                .map(|rgb| rgb & 0xff_ffff)
         };
         assert_eq!((of("Banned"), of("x")), (Some(0xff5555), Some(0x5555ff)));
     }
