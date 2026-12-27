@@ -27,6 +27,8 @@ pub fn prepare() -> Startup {
 
 /// Validate game arguments supplied by the embedding executable, excluding argv[0].
 pub fn prepare_with_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Startup {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    horizon_threads::last_words::install();
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     horizon_mod_package::holder::enter();
     game::exit_if_supervisor_is_gone();

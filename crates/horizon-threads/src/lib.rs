@@ -20,6 +20,8 @@ pub mod heap_owner;
 pub mod heap_sample;
 pub mod hotspots;
 pub mod jobs;
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub mod last_words;
 #[cfg(windows)]
 pub mod process_job;
 pub mod process_memory;
