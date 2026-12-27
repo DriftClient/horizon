@@ -1,11 +1,12 @@
 //! `--benchmark full`: what a player meets, scene by scene. Stills and flights over terrain, then
 //! crowds, containers and particles on a platform in the air, each with where its frame went.
 use super::{
-    Control, FLIGHT_SECONDS, Report, SCENES, SETTLE, fly, fps_metrics, frames_of, hold_scene,
+    Control, FLIGHT_SECONDS, Report, SCENES, SETTLE, flown, fps_metrics, frames_of, hold_scene,
     load_scene, near, time_passes, wait_loaded,
 };
 use horizon_hooks::benchmark::{Doing, Run, engine::set_run};
 use horizon_threads::hotspots::{Hotspots, Watched};
+use serde_json::Value;
 use std::time::{Duration, Instant};
 
 const STILL_SECONDS: f64 = 5.0;
@@ -13,9 +14,14 @@ const STILL_SECONDS: f64 = 5.0;
 /// those that take the most time are kept.
 const WATCH: Duration = Duration::from_secs(2);
 const FUNCTIONS: usize = 40;
+/// Between telling whoever shows the benchmark that it measures and the first frame that counts:
+/// what they draw anew then is no part of the scene.
+const CALM: Duration = Duration::from_millis(300);
 /// The first place is also looked at without the HUD and up into the sky, and the empty platform
 /// with frames submitted in place.
 const STEPS: u32 = (4 + SCENES.len() + BUILDS.len()) as u32;
+/// Milliseconds from which a frame is felt: two of a 120 Hz display.
+const SLOW: f64 = 16.0;
 /// Over the benchmark seed's spawn: the platform's height, and the block its scenes start from.
 const FLOOR: i32 = 289;
 const X: i32 = -520;
@@ -225,6 +231,7 @@ fn still(
         std::thread::sleep(SETTLE);
     }
     shown.doing(Doing::Measuring);
+    std::thread::sleep(CALM);
     let begin = Instant::now();
     let reply = control.call(&format!("bench {STILL_SECONDS} raw"))?;
     steady.push((begin, Instant::now()));
@@ -234,6 +241,7 @@ fn still(
         }
     }
     let frames = frames_of(&reply, name, 0)?;
+    stutter(report, name, &reply);
     fps_metrics(report, name, std::slice::from_ref(&frames));
     report.frames.push(frames);
     // Last, as watching has a cost of its own.
@@ -245,6 +253,31 @@ fn still(
         }
     }
     Ok(())
+}
+
+/// When the slowest frame came, in seconds from the start, and how many frames took over
+/// [`SLOW`]. One right at the start is left from the scene before; many are a stutter.
+fn stutter(report: &mut Report, scene: &str, reply: &Value) {
+    let times = reply["frame_ms"].as_array().into_iter().flatten();
+    let times: Vec<f64> = times.filter_map(Value::as_f64).collect();
+    let Some((worst, slow)) = slowest(&times) else {
+        return;
+    };
+    report.metric(&format!("slow_frames.{scene}.worst_at_s"), &[worst]);
+    report.metric(&format!("slow_frames.{scene}.count"), &[slow as f64]);
+}
+
+fn slowest(times: &[f64]) -> Option<(f64, usize)> {
+    let mut now = 0.0;
+    let mut worst = (0.0, None);
+    for ms in times {
+        if *ms > worst.0 {
+            worst = (*ms, Some(now / 1000.0));
+        }
+        now += ms;
+    }
+    let slow = times.iter().filter(|ms| **ms > SLOW).count();
+    Some((worst.1?, slow))
 }
 
 /// Where the render thread was, by function, in percent: running it (`function_own`), and it or
@@ -301,7 +334,10 @@ pub(super) fn measure(
             shown.scene(name);
         }
         shown.doing(Doing::Measuring);
-        let frames = fly(control, name, start, end, FLIGHT_SECONDS, pitch, steady)?;
+        std::thread::sleep(CALM);
+        let flight = flown(control, start, end, FLIGHT_SECONDS, pitch, steady)?;
+        stutter(report, name, &flight);
+        let frames = frames_of(&flight, name, 0)?;
         fps_metrics(report, name, std::slice::from_ref(&frames));
         report.frames.push(frames);
     }
@@ -343,6 +379,13 @@ pub(super) fn measure(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_frames_say_when_they_came() {
+        assert_eq!(slowest(&[]), None);
+        assert_eq!(slowest(&[500.0, 2.0, 2.0]), Some((0.0, 1)));
+        assert_eq!(slowest(&[500.0, 2.0, 700.0, 20.0]), Some((0.502, 3)));
+    }
 
     #[test]
     fn every_scene_is_built_from_whole_commands() {

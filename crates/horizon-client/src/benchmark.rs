@@ -588,13 +588,29 @@ fn fly(
     pitch: f64,
     steady: &mut Vec<(Instant, Instant)>,
 ) -> Result<Frames, String> {
+    frames_of(
+        &flown(control, start, end, seconds, pitch, steady)?,
+        phase,
+        0,
+    )
+}
+
+/// The same with the reply as it is.
+fn flown(
+    control: &Control,
+    start: [f64; 3],
+    end: [f64; 3],
+    seconds: f64,
+    pitch: f64,
+    steady: &mut Vec<(Instant, Instant)>,
+) -> Result<Value, String> {
     let ([x, y, z], [ex, ey, ez]) = (start, end);
     let begin = Instant::now();
     let flight = control.call(&format!(
         "fly {x} {y} {z} {ex} {ey} {ez} {seconds} {pitch} raw"
     ))?;
     steady.push((begin, Instant::now()));
-    frames_of(&flight, phase, 0)
+    Ok(flight)
 }
 
 /// The frames of a `fly ... raw` or `bench ... raw` reply.
