@@ -13,8 +13,9 @@ const STILL_SECONDS: f64 = 5.0;
 /// those that take the most time are kept.
 const WATCH: Duration = Duration::from_secs(2);
 const FUNCTIONS: usize = 40;
-/// The first place is also looked at without the HUD and up into the sky.
-const STEPS: u32 = (3 + SCENES.len() + BUILDS.len()) as u32;
+/// The first place is also looked at without the HUD and up into the sky, and the empty platform
+/// with frames submitted in place.
+const STEPS: u32 = (4 + SCENES.len() + BUILDS.len()) as u32;
 /// Over the benchmark seed's spawn: the platform's height, and the block its scenes start from.
 const FLOOR: i32 = 289;
 const X: i32 = -520;
@@ -249,6 +250,10 @@ fn still(
 /// Where the render thread was, by function, in percent: running it (`function_own`), and it or
 /// what it called (`function_total`). A function is where it begins in its program.
 fn functions(scene: &str, seen: Hotspots, report: &mut Report) {
+    report.metric(
+        &format!("function_samples.{scene}"),
+        &[seen.samples as f64],
+    );
     for function in seen.top(FUNCTIONS).functions {
         for (metric, share) in [
             ("function_own", function.own),
@@ -322,6 +327,14 @@ pub(super) fn measure(
         lines.extend(build());
         commands(control, &lines)?;
         still(control, watched, &mut shown, name, report, steady)?;
+        if name == "empty" {
+            let in_place = "empty_in_place";
+            shown.scene(in_place);
+            control.call("submit-thread off")?;
+            let measured = still(control, watched, &mut shown, in_place, report, steady);
+            control.call("submit-thread on")?;
+            measured?;
+        }
         commands(control, &clear())?;
     }
     Ok(())

@@ -148,15 +148,33 @@ mod tests {
         std::hint::black_box(busy(stop)).wrapping_add(1)
     }
 
+    /// The main thread of a game keeps megabytes on its stack.
+    #[inline(never)]
+    fn below_much(stop: &AtomicBool) -> u64 {
+        let much = std::hint::black_box([1u8; 3 << 20]);
+        caller(stop).wrapping_add(u64::from(much[much.len() / 2]))
+    }
+
     #[test]
     fn a_busy_function_and_its_caller_are_found_without_symbols() {
+        found_when("watched", caller);
+    }
+
+    #[test]
+    fn they_are_found_on_a_full_stack() {
+        found_when("watched deep", below_much);
+    }
+
+    fn found_when(name: &'static str, runs: fn(&AtomicBool) -> u64) {
         let stop = AtomicBool::new(false);
         let (sender, receiver) = mpsc::channel();
         std::thread::scope(|scope| {
-            scope.spawn(|| {
-                sender.send(Watched::current("watched")).unwrap();
-                caller(&stop);
-            });
+            let watched = || {
+                sender.send(Watched::current(name)).unwrap();
+                runs(&stop);
+            };
+            let thread = std::thread::Builder::new().stack_size(8 << 20);
+            thread.spawn_scoped(scope, watched).unwrap();
             let watched = receiver
                 .recv()
                 .unwrap()

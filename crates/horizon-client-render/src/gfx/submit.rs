@@ -14,12 +14,14 @@ use std::time::{Duration, Instant};
 /// Whether frames go to the submit thread, unless `HORIZON_SUBMIT_THREAD` says (`0` off, `1` on):
 /// on Linux, where it was measured faster (+32% FPS in a CPU-bound view on Vulkan, #5779). On
 /// macOS's Metal it stalled: offscreen at render distance 12, a tenth to a half of the frame rate
-/// with 20-180 ms p99 frames, against the same binary without it. Windows is not measured yet.
+/// with 20-180 ms p99 frames, against the same binary without it. On Windows submitting in place
+/// was a third to two thirds of the processor's part of a frame (GTX 1060, Vulkan);
+/// `--benchmark full` compares both.
 pub fn wanted() -> bool {
     match std::env::var("HORIZON_SUBMIT_THREAD").as_deref() {
         Ok("0") => false,
         Ok("1") => true,
-        _ => cfg!(target_os = "linux"),
+        _ => cfg!(any(target_os = "linux", windows)),
     }
 }
 

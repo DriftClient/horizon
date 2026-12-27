@@ -17,8 +17,9 @@ use windows_sys::Win32::System::Threading::{
 };
 
 const MAX_FRAMES: usize = 64;
-/// A deeper stack than this isn't looked at.
-const MAX_STACK: usize = 1 << 20;
+/// How much of the stack is looked at, from its pointer on. The main thread keeps more than a
+/// megabyte in use, most of it below all that ever runs.
+const MAX_STACK: usize = 128 << 10;
 /// `CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_FLOATING_POINT` of `CONTEXT_AMD64`.
 const REGISTERS: u32 = 0x10_000B;
 
@@ -79,7 +80,7 @@ impl Thread {
             std::thread::sleep(every);
             registers.0.ContextFlags = REGISTERS;
             if let Some(words) = self.copy(&mut registers.0, &mut copy)? {
-                let depth = unwind(&mut registers.0, &mut copy[..words], self.top, &mut frames);
+                let depth = unwind(&mut registers.0, &mut copy[..words], &mut frames);
                 each(&frames[..depth]);
             }
         }
@@ -98,9 +99,8 @@ impl Thread {
             // Also waits until the thread has really stopped.
             if GetThreadContext(self.handle, registers) != 0 {
                 let from = registers.Rsp as usize;
-                let size = self.top.wrapping_sub(from) / size_of::<usize>();
-                if from.is_multiple_of(size_of::<usize>()) && from < self.top && size <= copy.len()
-                {
+                if from.is_multiple_of(size_of::<usize>()) && from < self.top {
+                    let size = ((self.top - from) / size_of::<usize>()).min(copy.len());
                     // The stack from its pointer to its top is mapped, and nobody writes it now.
                     std::ptr::copy_nonoverlapping(from as *const usize, copy.as_mut_ptr(), size);
                     words = Some(size);
@@ -114,13 +114,9 @@ impl Thread {
 
 /// Walks the copied stack. What points into the real one is turned to point into the copy first,
 /// as the unwinder follows such pointers.
-fn unwind(
-    registers: &mut CONTEXT,
-    stack: &mut [usize],
-    top: usize,
-    out: &mut [usize; MAX_FRAMES],
-) -> usize {
-    let real = registers.Rsp as usize..top;
+fn unwind(registers: &mut CONTEXT, stack: &mut [usize], out: &mut [usize; MAX_FRAMES]) -> usize {
+    let start = registers.Rsp as usize;
+    let real = start..start + size_of_val(stack);
     let copied = stack.as_ptr() as usize;
     let end = copied + size_of_val(stack);
     let moved = |value: usize| {

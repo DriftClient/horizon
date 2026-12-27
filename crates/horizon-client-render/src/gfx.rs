@@ -1945,6 +1945,8 @@ pub struct Renderer {
     /// The last frame went to the submit thread; whether the swapchain doesn't pace it
     /// ([`Self::unpaced`]). The next frame takes it in ([`Self::land_frame`]).
     deferred: Option<bool>,
+    /// Frames may go to the submit thread, if there is one.
+    submit_apart: bool,
     /// Set by the device's lost callback. wgpu reports nothing else when an
     /// operation fails on a lost device (no error scope sees it).
     device_lost: Arc<std::sync::atomic::AtomicBool>,
@@ -5610,6 +5612,7 @@ impl Renderer {
             reuse,
             queue: submit::Queue::new(queue, submit::wanted()),
             deferred: None,
+            submit_apart: true,
             device_lost,
             config,
             solid,
@@ -6475,6 +6478,16 @@ impl Renderer {
     pub fn set_section_sides(&mut self, on: bool) {
         self.sides_on = on;
     }
+    /// Whether frames are submitted on a thread of their own.
+    pub fn submit_apart(&self) -> bool {
+        self.submit_apart && self.queue.threaded()
+    }
+
+    /// Submit frames in place from now on, or on the submit thread where there is one.
+    pub fn set_submit_apart(&mut self, apart: bool) {
+        self.submit_apart = apart;
+    }
+
     /// Whether solid sections are occlusion culled (`cull`).
     pub fn section_cull(&self) -> bool {
         self.cull_on
@@ -15991,7 +16004,8 @@ impl Renderer {
         if self.screenshot_result.is_none() {
             self.screenshot_result = self.screenshot_readbacks.poll();
         }
-        let (encoder, surface_frame, after) = if !exporting
+        let (encoder, surface_frame, after) = if self.submit_apart
+            && !exporting
             && readback.is_none()
             && !self.cube.has_drawn()
             && frame.pack.frame_timing.is_none()
