@@ -208,6 +208,13 @@ impl Shown {
 
     fn doing(&mut self, doing: Doing) {
         self.0.doing = doing;
+        // A game that ends here without a word can say where it was.
+        let step = match doing {
+            Doing::Preparing => "preparing",
+            Doing::Measuring => "measuring",
+            Doing::Profiling => "watching functions",
+        };
+        log::info!("Horizon: benchmark, {}: {step}", self.0.scene);
         set_run(Some(self.0));
     }
 }

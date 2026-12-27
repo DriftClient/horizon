@@ -20,6 +20,8 @@ const MAX_FRAMES: usize = 64;
 /// How much of the stack is looked at, from its pointer on. The main thread keeps more than a
 /// megabyte in use, most of it below all that ever runs.
 const MAX_STACK: usize = 128 << 10;
+/// A stack in use above this is not looked at. Only what is touched of it takes memory.
+const DEEPEST: usize = 64 << 20;
 /// `CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_FLOATING_POINT` of `CONTEXT_AMD64`.
 const REGISTERS: u32 = 0x10_000B;
 
@@ -72,7 +74,10 @@ impl Thread {
         each: &mut dyn FnMut(&[usize]),
     ) -> io::Result<()> {
         let every = Duration::from_secs(1) / hz.max(1);
-        let mut copy = vec![0usize; MAX_STACK / size_of::<usize>()];
+        // The unwinder reads where a frame ends, which for a large one is past what was copied.
+        // No frame is larger than its stack, so with room for a whole one behind the copy it
+        // finds zeros there, and stops.
+        let mut copy = vec![0usize; (MAX_STACK + DEEPEST) / size_of::<usize>()];
         // SAFETY: all-zero is a valid CONTEXT.
         let mut registers = Registers(unsafe { MaybeUninit::zeroed().assume_init() });
         let mut frames = [0usize; MAX_FRAMES];
@@ -99,8 +104,12 @@ impl Thread {
             // Also waits until the thread has really stopped.
             if GetThreadContext(self.handle, registers) != 0 {
                 let from = registers.Rsp as usize;
-                if from.is_multiple_of(size_of::<usize>()) && from < self.top {
-                    let size = ((self.top - from) / size_of::<usize>()).min(copy.len());
+                if from.is_multiple_of(size_of::<usize>())
+                    && from < self.top
+                    && self.top - from <= DEEPEST
+                {
+                    let most = MAX_STACK / size_of::<usize>();
+                    let size = ((self.top - from) / size_of::<usize>()).min(most);
                     // The stack from its pointer to its top is mapped, and nobody writes it now.
                     std::ptr::copy_nonoverlapping(from as *const usize, copy.as_mut_ptr(), size);
                     words = Some(size);
