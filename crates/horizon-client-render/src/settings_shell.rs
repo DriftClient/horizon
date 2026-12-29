@@ -50,7 +50,7 @@ const DOCK_INSET: f32 = 12.0;
 const DOCK_NAME_Y: f32 = 8.0;
 /// Left edge of the description, with the same inset as its right edge.
 fn dock_left(x: f32) -> f32 {
-    x + DOCK_INSET
+    x + ui::sizes().map_or(DOCK_INSET, |_| LIST_INSET + style::INSET)
 }
 /// The list from its plate's left edge.
 const LIST_INSET: f32 = 8.0;
@@ -402,14 +402,15 @@ pub(crate) fn search_field(
         );
     }
     if focused {
-        style::ring(batch, atlas, frame, style::WHITE);
+        let outline = if custom { rect } else { frame };
+        style::ring(batch, atlas, outline, style::WHITE);
     }
 }
 
 /// The open page's name (or the search's) and rule, over its already-painted plate.
 pub(crate) fn plate(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, heading: &str) {
     let [px, py, pw, _] = cols.plate;
-    let area = [cols.list_x, py + 3.0, cols.list_w, 20.0];
+    let area = [cols.list_x + 2.0, py + 3.0, cols.list_w - 4.0, 20.0];
     if style::skinned(batch, ui::Look::Heading, area, [heading, ""], (false, true)) {
         return;
     }
@@ -454,6 +455,7 @@ pub(crate) fn list<P: Copy, S: Copy>(
         let Some(setting) = line.setting else {
             let (name, color, dy) = match line.group {
                 Some((name, _)) => (lang::get(name), style::muted(), 3.0),
+                None if ui::sizes().is_some() => (page_name(line.page), style::WHITE, 4.0),
                 None => (page_name(line.page), style::accent(), 4.0),
             };
             let name = Text::literal(name);
@@ -1057,7 +1059,7 @@ pub(crate) fn dock_note(
     // push it out of the strip.
     let used = warning.is_some() as usize;
     if let Some(warning) = warning {
-        let warning = style::fit(atlas, warning, w - 24.0);
+        let warning = style::fit(atlas, warning, w - 2.0 * (left - x));
         batch.text_styled(
             atlas,
             &Text::literal(warning),
@@ -1070,7 +1072,7 @@ pub(crate) fn dock_note(
     let room = cols.note_lines.saturating_sub(used);
     let lines = atlas
         .font
-        .split(&Text::literal(text), w - 12.0 - (left - x));
+        .split(&Text::literal(text), w - 2.0 * (left - x));
     let cut = lines.len() > room;
     for (i, line) in lines.iter().take(room).enumerate() {
         let marked = (cut && i + 1 == room).then(|| Text::literal(cut_off(&line.plain())));
