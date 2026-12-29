@@ -25,8 +25,9 @@ pub(super) struct ExtrasState {
     mouse: [bool; 2],
     cps: [Cps; 2],
     minimap: Minimap,
-    /// The options last given to `horizon_hooks::options`, with toggle sprint and sneak.
-    published: Option<(horizon_client::extras::Extras, bool, bool)>,
+    /// The options last given to `horizon_hooks::options`, with toggle sprint and sneak
+    /// and the language.
+    published: Option<(horizon_client::extras::Extras, bool, bool, String)>,
     /// When `horizon_hooks::options` last changed something the files do not have yet.
     unsaved: Option<Instant>,
     /// The dimension the minimap's tiles belong to.
@@ -280,17 +281,25 @@ impl Game<'_> {
             .extras
             .published
             .as_ref()
-            .is_some_and(|(extras, sprint, crouch)| {
-                *extras == s.extras && *sprint == s.toggle_sprint && *crouch == s.toggle_crouch
+            .is_some_and(|(extras, sprint, crouch, language)| {
+                *extras == s.extras
+                    && *sprint == s.toggle_sprint
+                    && *crouch == s.toggle_crouch
+                    && *language == s.language
             })
         {
             return;
         }
-        self.extras.published = Some((s.extras.clone(), s.toggle_sprint, s.toggle_crouch));
+        self.extras.published = Some((
+            s.extras.clone(),
+            s.toggle_sprint,
+            s.toggle_crouch,
+            s.language.clone(),
+        ));
         let mut text = self.settings.extras.serialize();
         text.push_str(&format!(
-            "toggleSprint:{}\ntoggleCrouch:{}\n",
-            self.settings.toggle_sprint, self.settings.toggle_crouch
+            "toggleSprint:{}\ntoggleCrouch:{}\nlang:{}\n",
+            self.settings.toggle_sprint, self.settings.toggle_crouch, self.settings.language
         ));
         for (name, ..) in horizon_hooks::actions::engine::all()
             .iter()
