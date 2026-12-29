@@ -748,10 +748,14 @@ impl<'a> Ui<'a> {
 const BOOT_TEXT: u32 = color::hex(0xFFFFFF, 255);
 const BOOT_LOG: u32 = color::hex(0x9BA1A6, 255);
 
-/// The boot screen while the menu is not ready yet: the wordmark centred on
-/// pure black and the console's last lines at the bottom right, as the
-/// terminal prints them.
+/// The boot screen while the menu is not ready yet. When a product skin is attached, renders a
+/// minimal dark loading screen with an animated progress bar and no console log lines on screen.
+/// Stock Horizon keeps the original black wordmark and console tail.
 pub fn draw_boot(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
+    if horizon_hooks::widgets::engine::skin().is_some() {
+        draw_clean_boot(atlas, batch);
+        return;
+    }
     // Pure black under everything: the frame's panorama (the title artwork
     // once the bundle is in) must not leak through.
     batch.fill(
@@ -764,6 +768,51 @@ pub fn draw_boot(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
     );
     wordmark(atlas, batch);
     draw_boot_log(atlas, batch, logs);
+}
+
+fn draw_clean_boot(atlas: &HudAtlas, batch: &mut HudBatch) {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let elapsed = START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f32();
+    batch.fill(
+        atlas,
+        0.0,
+        0.0,
+        batch.width,
+        batch.height,
+        color::hex(0x0B0B12, 255),
+    );
+    let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
+    let size = (ui.w / 20.0).clamp(display(), 64.0);
+    let bar_w = (ui.w * 0.18).clamp(160.0, 260.0);
+    let bar_h = 4.0;
+    let gap = (size * 0.45).clamp(16.0, 28.0);
+    let block = size * 1.2 + gap + bar_h;
+    let top = (ui.h - block) / 2.0;
+    ui.text_centered(
+        Face::SemiBold,
+        size,
+        ui.w / 2.0,
+        top,
+        color::hex(0xF3F4F8, 255),
+        crate::window::window_title(),
+    );
+    let bar_x = (ui.w - bar_w) / 2.0;
+    let bar_y = top + size * 1.2 + gap;
+    ui.finish();
+    batch.fill(atlas, bar_x, bar_y, bar_w, bar_h, color::hex(0x282838, 255));
+    let pill_w = bar_w * 0.25;
+    let turn = (elapsed * 2.4).sin() * 0.5 + 0.5;
+    batch.fill(
+        atlas,
+        bar_x + (bar_w - pill_w) * turn,
+        bar_y,
+        pill_w,
+        bar_h,
+        color::hex(0x5A57FF, 255),
+    );
 }
 
 /// The wordmark with its tagline, centred.
