@@ -503,6 +503,7 @@ impl Game<'_> {
                     // snapshot right away so same-frame PlayerInfoRemove (NPCs)
                     // does not drop its skin before rendering.
                     if kind == "minecraft:player" {
+                        r.skin_cache.invalidate();
                         match r.skin_textures.get(&p.uuid) {
                             Some(textures) => {
                                 r.level_player_textures.insert(p.id, textures.clone());
@@ -523,7 +524,9 @@ impl Game<'_> {
                             None => r.level_player_names.remove(&p.id),
                         };
                     } else {
-                        r.level_players.remove(&p.id);
+                        if r.level_players.remove(&p.id).is_some() {
+                            r.skin_cache.invalidate();
+                        }
                         r.level_player_names.remove(&p.id);
                         r.level_player_textures.remove(&p.id);
                     }
@@ -591,6 +594,7 @@ impl Game<'_> {
                     self.forget_remote_entity_construction(id);
                     if let Some(r) = self.remote.as_mut() {
                         if let Some(uuid) = r.level_players.remove(&id) {
+                            r.skin_cache.invalidate();
                             r.attachments.remove(&Holder::Player(uuid));
                         }
                         r.level_player_names.remove(&id);
@@ -2105,6 +2109,7 @@ impl Game<'_> {
                                         Signature::Unsigned,
                                         skins::texture_uris(),
                                     );
+                                    r.skin_cache.invalidate();
                                     r.skin_textures.entry(e.uuid).or_insert(
                                         super::StoredTextures {
                                             textures,
@@ -2179,7 +2184,9 @@ impl Game<'_> {
                         r.tab_players.remove(&u);
                         r.chat_sessions.remove(&u);
                         r.chat_validators.remove(&u);
-                        r.skin_textures.remove(&u);
+                        if r.skin_textures.remove(&u).is_some() {
+                            r.skin_cache.invalidate();
+                        }
                         r.listed.remove(&u);
                         r.attachments.remove(&Holder::Player(u));
                     }

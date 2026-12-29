@@ -1464,6 +1464,7 @@ pub struct Downloader {
     failed: std::collections::HashMap<(Kind, String), std::time::Instant>,
     /// How long a failed texture download waits before it is tried again.
     retry_after: std::time::Duration,
+    ready_evictions: u64,
     /// The `states` keys, oldest first, so the oldest settled one can go ([`Bounds::states`]).
     state_order: std::collections::VecDeque<(Kind, String)>,
     /// The `resources` keys, oldest first ([`Bounds::resources`]).
@@ -1565,6 +1566,7 @@ impl Downloader {
             resources: Default::default(),
             failed: Default::default(),
             retry_after: std::time::Duration::from_secs(60),
+            ready_evictions: 0,
             state_order: Default::default(),
             resource_order: Default::default(),
             in_flight: 0,
@@ -1644,7 +1646,9 @@ impl Downloader {
                 break;
             };
             if let Some(old) = self.state_order.remove(at) {
-                self.states.remove(&old);
+                if self.states.remove(&old) == Some(Download::Ready) {
+                    self.ready_evictions = self.ready_evictions.wrapping_add(1);
+                }
                 self.failed.remove(&old);
             }
         }
@@ -1823,7 +1827,12 @@ impl Downloader {
             && let Some(key) = self.state_order.remove(i)
         {
             self.states.remove(&key);
+            self.ready_evictions = self.ready_evictions.wrapping_add(1);
         }
+    }
+    /// Changes when a previously ready texture needs another lookup.
+    pub fn ready_evictions(&self) -> u64 {
+        self.ready_evictions
     }
     /// Skins that finished since the last call: texture id and 64x64 RGBA.
     pub fn take_ready(&mut self) -> Vec<(String, Vec<u8>)> {
@@ -2624,7 +2633,9 @@ mod tests {
         // `state` loads it on a worker instead of `again` decoding it every frame.
         let key = (super::Kind::Skin, "gone".to_owned());
         d.set_state(key.clone(), super::Download::Ready);
+        let before = d.ready_evictions();
         assert!(!d.again(&super::skin_location("gone")));
+        assert_ne!(before, d.ready_evictions());
         assert!(!d.states.contains_key(&key) && !d.state_order.contains(&key));
     }
 
@@ -3483,6 +3494,17 @@ mod download_bound_tests {
         // The first one went: asked again, it starts again (and fails again).
         assert_eq!(d.state(Kind::Skin, &url(0)), Download::Pending);
         assert_eq!(d.in_flight, 1);
+    }
+
+    #[test]
+    fn only_dropping_a_ready_texture_invalidates_resolved_profiles() {
+        let mut d = super::Downloader::new(std::env::temp_dir());
+        d.bounds.states = 1;
+        d.set_state((Kind::Skin, "one".into()), Download::Failed);
+        d.set_state((Kind::Skin, "two".into()), Download::Ready);
+        assert_eq!(d.ready_evictions(), 0);
+        d.set_state((Kind::Skin, "three".into()), Download::Pending);
+        assert_eq!(d.ready_evictions(), 1);
     }
 
     /// A fetch that panics, as a decoder can on a body a server chose.

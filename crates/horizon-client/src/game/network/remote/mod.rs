@@ -805,6 +805,7 @@ pub(super) struct Remote {
     own_profile: OwnProfile,
     /// The skin texture each profile's players show, once its download is ready.
     skins: HashMap<u128, String>,
+    skin_cache: skins::SkinCache,
     skins_revision: u64,
     published_skins: Option<(usize, u128, u64, u64)>,
     listed: std::collections::HashSet<u128>,
@@ -2535,6 +2536,7 @@ impl Remote {
                     horizon_client::skins::verify_property(value, signature.as_deref(), &keys)
                         == horizon_client::skins::Signature::Signed;
             }
+            self.skin_cache.invalidate();
             stored.verified = true;
         }
     }
@@ -2690,11 +2692,11 @@ fn object_skin_changed(published: &HashMap<String, String>, key: &str, skin: &st
 /// entity whose entry is gone the profile it kept. `kept` first takes, for each
 /// player entity without one, its entry's textures (`AbstractClientPlayer.getPlayerInfo`
 /// looks the PlayerInfo up once and holds it, removed from the list or not).
-fn skin_entries(
+fn skin_entries<'a>(
     level_players: &HashMap<i32, u128>,
-    listed: &HashMap<u128, StoredTextures>,
-    kept: &mut HashMap<i32, StoredTextures>,
-) -> Vec<(u128, StoredTextures)> {
+    listed: &'a HashMap<u128, StoredTextures>,
+    kept: &'a mut HashMap<i32, StoredTextures>,
+) -> Vec<(u128, &'a StoredTextures)> {
     for (id, uuid) in level_players {
         if !kept.contains_key(id)
             && let Some(textures) = listed.get(uuid)
@@ -2702,13 +2704,15 @@ fn skin_entries(
             kept.insert(*id, textures.clone());
         }
     }
-    let mut entries: Vec<_> = listed.iter().map(|(u, t)| (*u, t.clone())).collect();
-    for (id, textures) in kept.iter() {
+    let mut entries: Vec<_> = listed.iter().map(|(u, t)| (*u, t)).collect();
+    // NPCs can share an unlisted UUID. Keep the first snapshot for each.
+    let mut seen = std::collections::HashSet::new();
+    for (id, stored) in kept.iter() {
         if let Some(uuid) = level_players.get(id)
             && !listed.contains_key(uuid)
-            && !entries.iter().any(|(u, _)| u == uuid)
+            && seen.insert(*uuid)
         {
-            entries.push((*uuid, textures.clone()));
+            entries.push((*uuid, stored));
         }
     }
     entries
