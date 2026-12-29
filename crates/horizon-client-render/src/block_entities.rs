@@ -346,6 +346,8 @@ pub enum Listed {
     Beacon,
     Vault,
     Campfire,
+    /// Suspicious sand and gravel that was brushed (`hit_direction`, set by [`BlockEntities::brush`]).
+    /// A world can hold thousands that nobody has touched.
     Brushable,
     Shelf,
     /// A client ticks spawners, trial spawners and vaults near the player, and potent sulfur
@@ -364,7 +366,7 @@ fn listed_kind(entity: &BlockEntity) -> Option<Listed> {
         BlockEntity::Beacon(_) => Some(Listed::Beacon),
         BlockEntity::Vault(_) => Some(Listed::Vault),
         BlockEntity::Campfire(_) => Some(Listed::Campfire),
-        BlockEntity::Brushable(_) => Some(Listed::Brushable),
+        BlockEntity::Brushable(b) if b.hit_direction.is_some() => Some(Listed::Brushable),
         BlockEntity::Shelf(_) => Some(Listed::Shelf),
         BlockEntity::Spawner(_) => Some(Listed::Spawner),
         BlockEntity::TrialSpawner(_) => Some(Listed::TrialSpawner),
@@ -1107,6 +1109,24 @@ impl BlockEntities {
             .iter()
             .filter_map(|pos| Some((pos, self.map.get(pos)?)))
     }
+    /// Those of [`Self::listed`] less than `radius` from `from`, by the corner of their block. Far
+    /// ones are never looked up: a world can hold thousands of one kind.
+    pub fn listed_near(
+        &self,
+        kind: Listed,
+        from: [f64; 3],
+        radius: f64,
+    ) -> impl Iterator<Item = (&Pos, &BlockEntity)> {
+        let near = move |pos: &&Pos| {
+            let [x, y, z] = [pos.0, pos.1, pos.2].map(f64::from);
+            let [dx, dy, dz] = [x - from[0], y - from[1], z - from[2]];
+            dx * dx + dy * dy + dz * dz < radius * radius
+        };
+        self.listed[kind as usize]
+            .iter()
+            .filter(near)
+            .filter_map(|pos| Some((pos, self.map.get(pos)?)))
+    }
     /// Keeps `pos` listed in `boxes` exactly while `entity` shows a box.
     fn note_box(&mut self, pos: Pos, entity: Option<&BlockEntity>) {
         if entity.is_some_and(shows_box) {
@@ -1206,6 +1226,14 @@ impl BlockEntities {
             self.sign_revision.0 = next_sign_revision();
         }
         Some(entity)
+    }
+    /// The brushable block at `pos` is brushed on `face`, and listed from now on.
+    pub fn brush(&mut self, pos: &Pos, face: i32) {
+        if let Some(BlockEntity::Brushable(b)) = self.get_mut(pos) {
+            b.hit_direction = Some(face);
+            let pos = self.stored(*pos);
+            self.listed[Listed::Brushable as usize].insert(pos);
+        }
     }
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&Pos, &mut BlockEntity)> {
         self.wake_all();
@@ -2813,6 +2841,30 @@ mod tests {
     }
 
     #[test]
+    fn a_brushable_block_is_listed_from_its_first_brushing() {
+        let sand = |hit_direction| {
+            BlockEntity::Brushable(Box::new(crate::chunk::block_entity::Brushable {
+                hit_direction,
+                ..Default::default()
+            }))
+        };
+        let listed = |b: &BlockEntities| b.listed(Listed::Brushable).count();
+        let mut b = level();
+        let (p, q) = ((0, 0, 0), (1, 0, 0));
+        b.load_chunk(vec![(p, sand(None)), (q, sand(None))]);
+        assert_eq!(listed(&b), 0);
+        b.brush(&p, 1);
+        assert_eq!(listed(&b), 1);
+        // A server sends the whole block entity again.
+        b.insert(q, sand(Some(2)));
+        assert_eq!(listed(&b), 2);
+        b.insert(q, sand(None));
+        assert_eq!(listed(&b), 1);
+        b.remove(&p);
+        assert_eq!(listed(&b), 0);
+    }
+
+    #[test]
     fn each_listed_kind_lists_exactly_its_block_entities() {
         let campfire = || BlockEntity::Campfire(Box::default());
         let shelf = || BlockEntity::Shelf(Box::default());
@@ -2833,6 +2885,14 @@ mod tests {
         b.insert(q, campfire());
         b.get_or_insert_with(r, campfire);
         assert_eq!(listed(&b, Listed::Campfire), [q, r]);
+        let near = |from: [f64; 3]| {
+            let near = b.listed_near(Listed::Campfire, from, 64.0);
+            near.filter(|(pos, _)| **pos == q).count()
+        };
+        let [x, y, z] = [q.0, q.1, q.2].map(f64::from);
+        assert_eq!(near([x + 63.9, y, z]), 1);
+        assert_eq!(near([x + 64.0, y, z]), 0);
+        assert_eq!(near([x + 40.0, y + 40.0, z - 40.0]), 0);
         let (lease, taken) = b.take(&q).unwrap();
         assert_eq!(listed(&b, Listed::Campfire), [r]);
         b.put(lease, taken);

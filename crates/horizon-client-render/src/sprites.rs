@@ -209,6 +209,12 @@ impl SpriteAnimation {
         }
         out
     }
+    /// Whether the frames are `width` x `height` as they are.
+    pub(crate) fn fits(&self, width: u32, height: u32) -> bool {
+        width == height
+            && self.shape.is_none_or(|[w, h]| w == h)
+            && self.pixels(0).len() == width as usize * height as usize * 4
+    }
     pub fn pixels(&self, frame: usize) -> &[u8] {
         self.frames.pixels(frame)
     }

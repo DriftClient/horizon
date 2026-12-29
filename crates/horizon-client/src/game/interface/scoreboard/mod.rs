@@ -1117,20 +1117,46 @@ impl Game<'_> {
             return;
         };
         let look = self.hud_layer_look;
+        let atlas = &self.gui.atlas;
+        let colours = [0.3, 0.4].map(|opacity| self.settings.text_background(opacity));
+        let looks = look.map(|look| (look.scale.to_bits(), look.background, look.shadow, look.numbers));
+        let Some(key) = board.sidebar_key(objective) else {
+            self.paint_sidebar(batch, objective, colours);
+            return;
+        };
+        let key = (key, colours, looks, atlas.font.epoch(), atlas.revision);
+        self.sidebar_kept.borrow_mut().draw(batch, key, |batch| {
+            self.paint_sidebar(batch, objective, colours)
+        });
+    }
+    /// Whether what it painted stays as it is: obfuscated text changes in every frame.
+    fn paint_sidebar(
+        &self,
+        batch: &mut HudBatch,
+        objective: &sb::Objective,
+        [background, header]: [u32; 2],
+    ) -> bool {
+        let look = self.hud_layer_look;
         let mut draws = hud_overlays::sidebar(
             batch.width as i32,
             batch.height as i32,
-            board,
+            &self.score.board,
             objective,
             &self.gui.atlas.font,
-            self.settings.text_background(0.3),
-            self.settings.text_background(0.4),
+            background,
+            header,
             look.is_none_or(|look| look.numbers),
         );
         if let Some(look) = look {
             hud_overlays::restyle(&mut draws, &look);
         }
         hud_layout::paint(batch, &self.gui.atlas, &draws);
+        !draws.iter().any(|draw| {
+            let hud_layout::GuiDraw::Text { text, .. } = draw else {
+                return false;
+            };
+            text.spans.iter().any(|span| span.style.obfuscated == Some(true))
+        })
     }
 }
 

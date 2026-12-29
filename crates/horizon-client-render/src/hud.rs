@@ -23,6 +23,7 @@ mod clip_corner;
 pub mod decode_cache;
 pub mod dynamic_textures;
 mod gui_sprite;
+pub mod kept;
 pub use gui_sprite::gui_id;
 mod mask;
 #[cfg(test)]
@@ -2680,7 +2681,9 @@ impl HudBatch {
     }
     /// Draw the vertices added since `start` with `blend`.
     pub fn blend_since(&mut self, start: usize, blend: Blend) {
-        let range = start as u32..self.vertices.len() as u32;
+        self.blend_range(start as u32..self.vertices.len() as u32, blend);
+    }
+    fn blend_range(&mut self, range: std::ops::Range<u32>, blend: Blend) {
         if range.is_empty() || blend == Blend::Alpha {
             return;
         }
@@ -4228,7 +4231,8 @@ pub struct HudRenderer {
     pictures: HashMap<u64, pictures::Shown>,
     dynamic_groups: HashMap<u32, (u64, wgpu::BindGroup)>,
     dynamic_missing_group: Option<wgpu::BindGroup>,
-    pub sprite_animations: Vec<(Rect, crate::sprites::SpriteAnimation, (usize, usize, u32))>,
+    pub sprite_animations: Vec<animate::Animated>,
+    mixed_frame: Vec<u8>,
     /// The shared atlas texture, for run-time glyph uploads.
     pub atlas_texture: Option<wgpu::Texture>,
     pipeline: Pipeline,
@@ -4554,6 +4558,7 @@ impl HudRenderer {
             dynamic_missing_group: None,
             atlas_texture: None,
             sprite_animations: Vec::new(),
+            mixed_frame: Vec::new(),
             pipeline,
             picture_pipeline,
             invert_pipeline,

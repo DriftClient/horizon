@@ -219,6 +219,43 @@ pub fn clear_detail(key: &'static str) {
 pub fn details() -> Vec<(&'static str, String)> {
     backend().map(|b| (b.details)()).unwrap_or_default()
 }
+type Describe = std::sync::Arc<dyn Fn() -> Vec<(&'static str, String)> + Send + Sync>;
+/// What is being done right now, inner things last: only a report puts it into words.
+static DESCRIBING: std::sync::Mutex<Vec<(u64, Describe)>> = std::sync::Mutex::new(Vec::new());
+
+/// Lines a report has while the returned guard lives, a panic's unwinding included. `lines` runs
+/// only when a report is made, so this suits what happens many times a frame.
+#[must_use]
+pub fn describe(
+    lines: impl Fn() -> Vec<(&'static str, String)> + Send + Sync + 'static,
+) -> Describing {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut describing = DESCRIBING.lock().unwrap_or_else(|e| e.into_inner());
+    describing.push((id, std::sync::Arc::new(lines)));
+    Describing(id)
+}
+/// Ends a [`describe`] when dropped.
+pub struct Describing(u64);
+impl Drop for Describing {
+    fn drop(&mut self) {
+        let mut describing = DESCRIBING.lock().unwrap_or_else(|e| e.into_inner());
+        let at = describing.iter().rposition(|(id, _)| *id == self.0);
+        let ended = at.map(|at| describing.remove(at));
+        drop(describing);
+        drop(ended);
+    }
+}
+
+/// What is being described right now, the innermost last.
+pub fn described() -> Vec<(&'static str, String)> {
+    // Asked outside the lock: what describes may describe more itself.
+    let all: Vec<_> = {
+        let describing = DESCRIBING.lock().unwrap_or_else(|e| e.into_inner());
+        describing.iter().map(|(_, lines)| lines.clone()).collect()
+    };
+    all.iter().flat_map(|lines| lines()).collect()
+}
 /// An allocation-free hosted package scope, restored by its owning backend.
 #[must_use]
 // exhaustive: the platform or fixture constructs this process-local record as a complete unit.

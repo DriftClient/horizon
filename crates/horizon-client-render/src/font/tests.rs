@@ -419,6 +419,20 @@ fn archive_fonts_keep_lazy_unihex_on_the_open_reload_snapshot() {
         5.0,
         "first lazy read uses the old nested archive"
     );
+    // The same table read in the background, before anything asks for it.
+    let warmed = Font::load(
+        &source,
+        &Default::default(),
+        &[],
+        (4096, 1024),
+        (512, 512),
+        white(),
+    );
+    warmed.warm();
+    warmed.warm();
+    assert_eq!(warmed.cache.borrow().unihex.coming.len(), 1);
+    assert_eq!(warmed.glyph_in("demo:hex", 'A').advance, 5.0);
+    assert!(warmed.cache.borrow().unihex.coming.is_empty());
     assert_eq!(metrics.glyph_in("demo:hex", 'A').advance, 5.0);
     assert!(metrics.glyph_in("demo:hex", 'A').rect.is_none());
     let reloaded_source = ResourceSource::archive(&jar).unwrap();
@@ -1992,7 +2006,7 @@ fn unihex_table_is_shared_across_filter_variants_and_font_sets() {
 
     // First filter variant lazily loads the archive from disk.
     assert_eq!(font.glyph('A').advance, 5.0);
-    assert_eq!(font.cache.borrow().unihex.len(), 1);
+    assert_eq!(font.cache.borrow().unihex.tables.len(), 1);
     let _ = std::fs::remove_dir_all(&root_dir);
 
     // Switching filter variants and resetting the glyph cache reuses the same Arc<HexTable>
@@ -2008,7 +2022,7 @@ fn unihex_table_is_shared_across_filter_variants_and_font_sets() {
         ..Style::default()
     };
     assert_eq!(font.random_glyph(&alt_style, 5.0).advance, 5.0);
-    assert_eq!(font.cache.borrow().unihex.len(), 1);
+    assert_eq!(font.cache.borrow().unihex.tables.len(), 1);
 
     // Distinct >255 size_overrides do not collide in the shared Unihex cache.
     // Reload from a live root for the two wide override sets.
@@ -2023,7 +2037,7 @@ fn unihex_table_is_shared_across_filter_variants_and_font_sets() {
     let wide_font = load(&root_dir);
     assert_eq!(wide_font.glyph_in("minecraft:wide_a", 'A').advance, 151.0);
     assert_eq!(wide_font.glyph_in("minecraft:wide_b", 'A').advance, 201.0);
-    assert_eq!(wide_font.cache.borrow().unihex.len(), 2);
+    assert_eq!(wide_font.cache.borrow().unihex.tables.len(), 2);
     let _ = std::fs::remove_dir_all(&root_dir);
 
     let cache = font.cache.borrow();
@@ -2065,7 +2079,7 @@ fn failed_unihex_load_is_not_cached_as_empty() {
     );
     let mut font = load(&root_missing);
     assert_eq!(font.glyph('A').advance, 6.0);
-    assert!(font.cache.borrow().unihex.is_empty());
+    assert!(font.cache.borrow().unihex.tables.is_empty());
 
     let archive_path = root_missing.join("assets/pack/font/unihex.zip");
     std::fs::create_dir_all(archive_path.parent().unwrap()).unwrap();
@@ -2073,7 +2087,7 @@ fn failed_unihex_load_is_not_cached_as_empty() {
     font.japanese = true;
     font.reset_cache();
     assert_eq!(font.glyph('A').advance, 5.0);
-    assert_eq!(font.cache.borrow().unihex.len(), 1);
+    assert_eq!(font.cache.borrow().unihex.tables.len(), 1);
     let _ = std::fs::remove_dir_all(&root_missing);
 
     // 2. Corrupt archive bytes: also treated as a read failure, never cached as empty.
@@ -2086,7 +2100,7 @@ fn failed_unihex_load_is_not_cached_as_empty() {
     );
     let mut font = load(&root_corrupt);
     assert_eq!(font.glyph('A').advance, 6.0);
-    assert!(font.cache.borrow().unihex.is_empty());
+    assert!(font.cache.borrow().unihex.tables.is_empty());
 
     std::fs::write(
         root_corrupt.join("assets/pack/font/unihex.zip"),
@@ -2096,7 +2110,7 @@ fn failed_unihex_load_is_not_cached_as_empty() {
     font.japanese = true;
     font.reset_cache();
     assert_eq!(font.glyph('A').advance, 5.0);
-    assert_eq!(font.cache.borrow().unihex.len(), 1);
+    assert_eq!(font.cache.borrow().unihex.tables.len(), 1);
     let _ = std::fs::remove_dir_all(&root_corrupt);
 
     // 3. Valid archive containing an empty .hex file IS cached and shared across variants.
@@ -2110,7 +2124,7 @@ fn failed_unihex_load_is_not_cached_as_empty() {
     );
     let mut font = load(&root_empty);
     assert_eq!(font.glyph('A').advance, 6.0);
-    assert_eq!(font.cache.borrow().unihex.len(), 1);
+    assert_eq!(font.cache.borrow().unihex.tables.len(), 1);
     let _ = std::fs::remove_dir_all(&root_empty);
 
     font.japanese = true;
@@ -2206,7 +2220,7 @@ fn unreadable_unihex_member_keeps_readable_glyphs_without_caching_partial() {
     let b_missing = font.glyph('B');
     assert_eq!(b_missing.advance, 6.0);
     assert!(b_missing.rect.is_none());
-    assert!(font.cache.borrow().unihex.is_empty());
+    assert!(font.cache.borrow().unihex.tables.is_empty());
 
     // Repair the archive: a later provider retries, loads all glyphs (including 'B'),
     // and populates the shared cache for subsequent providers.
@@ -2224,7 +2238,7 @@ fn unreadable_unihex_member_keeps_readable_glyphs_without_caching_partial() {
     assert!(b.rect.is_some());
     assert_eq!(font.glyph('C').advance, 2.0);
     assert_eq!(font.glyph('D').advance, 7.0);
-    assert_eq!(font.cache.borrow().unihex.len(), 1);
+    assert_eq!(font.cache.borrow().unihex.tables.len(), 1);
     let _ = std::fs::remove_dir_all(&root_dir);
 
     // Another font set reuses the cached complete table without touching disk.

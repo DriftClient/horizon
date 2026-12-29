@@ -10318,7 +10318,7 @@ impl Renderer {
                     .hud
                     .sprite_animations
                     .iter()
-                    .all(|(_, a, prev)| a.mode().is_none() && prev.0 != usize::MAX);
+                    .all(|sprite| sprite.shows_until_next_tick());
             if !same_tick {
                 self.hud.animate(
                     &mut self.uploads,

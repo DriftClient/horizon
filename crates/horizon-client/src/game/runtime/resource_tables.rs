@@ -168,6 +168,9 @@ impl UiResources {
             let atlas = startup::time("ui.atlas", || {
                 HudAtlas::build_over_with_image(root, root, mod_image)
             });
+            if let Ok(atlas) = &atlas {
+                atlas.font.warm();
+            }
             let panorama = panorama
                 .join()
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic));

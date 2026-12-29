@@ -1449,6 +1449,7 @@ struct Game<'a> {
     hud_draws: Vec<hud_layout::GuiDraw>,
     /// Reusable per-frame glyph scratch buffer shared across HUD text draws.
     hud_glyph_scratch: HudGlyphScratch,
+    sidebar_kept: std::cell::RefCell<horizon_client::hud::kept::Kept>,
     /// What ends the game with an error; kept as it is, so main can tell a debug crash.
     error: Option<held_error::HeldError>,
     message: Option<(String, Instant)>,
@@ -11885,6 +11886,7 @@ impl<'a> Game<'a> {
             hotbar_items: Default::default(),
             hud_draws: Vec::new(),
             hud_glyph_scratch: HudGlyphScratch::new(),
+            sidebar_kept: Default::default(),
             started: now,
             spectator_gui: Default::default(),
             previous: now,

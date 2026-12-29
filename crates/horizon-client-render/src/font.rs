@@ -460,6 +460,12 @@ struct Region {
     /// A glyph did not fit since the last `Font::begin_frame`.
     full: bool,
 }
+#[derive(Default)]
+struct Unihex {
+    tables: HashMap<UnihexKey, Arc<HexTable>>,
+    /// Those being read in the background.
+    coming: HashMap<UnihexKey, std::sync::mpsc::Receiver<HexLoad>>,
+}
 struct Cache {
     /// Every font by id, the default one first (the common lookup).
     sets: Vec<(String, FontSet)>,
@@ -467,7 +473,7 @@ struct Cache {
     strips: StripCache,
     /// Loaded Unihex tables shared across font sets and filter variants that
     /// reference the same archive and `size_overrides`.
-    unihex: HashMap<UnihexKey, Arc<HexTable>>,
+    unihex: Unihex,
     /// `Font.random`: picks obfuscated glyphs.
     random: horizon_core::random::LegacyRandom,
 }
@@ -1327,20 +1333,23 @@ fn ensure_unihex<'a>(
     source: &ResourceSource,
     lazy: &mut Option<Box<UnihexKey>>,
     loaded: &'a mut Option<Arc<HexTable>>,
-    unihex_cache: &mut HashMap<UnihexKey, Arc<HexTable>>,
+    unihex_cache: &mut Unihex,
 ) -> &'a HexTable {
     loaded.get_or_insert_with(|| {
         let Some(key) = lazy.take() else {
             return Arc::new(HexTable::empty());
         };
         let key = *key;
-        if let Some(table) = unihex_cache.get(&key) {
+        if let Some(table) = unihex_cache.tables.get(&key) {
             return table.clone();
         }
-        match load_hex(source, &key) {
+        // Started by `Font::warm`, which may still be at it.
+        let warmed = unihex_cache.coming.remove(&key);
+        let warmed = warmed.and_then(|table| table.recv().ok());
+        match warmed.unwrap_or_else(|| load_hex(source, &key)) {
             HexLoad::Complete(table) => {
                 let table = Arc::new(table);
-                unihex_cache.insert(key, table.clone());
+                unihex_cache.tables.insert(key, table.clone());
                 table
             }
             HexLoad::Partial(table) => Arc::new(table),
@@ -1529,7 +1538,7 @@ impl Font {
                     full: false,
                 },
                 strips: StripCache::default(),
-                unihex: HashMap::new(),
+                unihex: Unihex::default(),
                 // `Font.random`: `RandomSource.create()`.
                 random: crate::random_source::create(),
             }),
@@ -1551,6 +1560,33 @@ impl Font {
             .collect();
         font.cache.borrow_mut().sets = sets;
         font
+    }
+    /// Read the big tables of rare characters in the background, so that the first of them on
+    /// screen does not hold up a frame.
+    pub fn warm(&self) {
+        if self.metrics_only {
+            return;
+        }
+        let mut cache = self.cache.borrow_mut();
+        let Cache { sets, unihex, .. } = &mut *cache;
+        let providers = sets.iter().flat_map(|(_, set)| &set.providers);
+        for provider in providers {
+            let Provider::Unihex(filter, Some(key), None) = provider else {
+                continue;
+            };
+            let known = unihex.tables.contains_key(key) || unihex.coming.contains_key(key);
+            if known || !filter.passes(self.uniform, self.japanese) {
+                continue;
+            }
+            let (send, table) = std::sync::mpsc::channel();
+            let (source, wanted) = (self.source.clone(), key.clone());
+            let started = std::thread::Builder::new()
+                .name("Font tables".into())
+                .spawn(move || send.send(load_hex(&source, &wanted)));
+            if started.is_ok() {
+                unihex.coming.insert((**key).clone(), table);
+            }
+        }
     }
     /// `FontManager`: a font's providers with references expanded.
     fn load_set(&self, id: &str, pixels: &[u8]) -> FontSet {
@@ -1901,7 +1937,7 @@ impl Font {
         set: &mut FontSet,
         region: &mut Region,
         strips: &mut StripCache,
-        unihex_cache: &mut HashMap<UnihexKey, Arc<HexTable>>,
+        unihex_cache: &mut Unihex,
         c: char,
         non_fishy: bool,
     ) -> Option<Glyph> {
@@ -2066,7 +2102,7 @@ impl Font {
     fn glyphs_by_width(
         &self,
         set: &mut FontSet,
-        unihex_cache: &mut HashMap<UnihexKey, Arc<HexTable>>,
+        unihex_cache: &mut Unihex,
     ) -> HashMap<i32, Vec<char>> {
         let (uniform, japanese) = (self.uniform, self.japanese);
         let mut chars = std::collections::BTreeSet::new();
@@ -2104,7 +2140,7 @@ impl Font {
     fn provider_advance(
         &self,
         set: &mut FontSet,
-        unihex_cache: &mut HashMap<UnihexKey, Arc<HexTable>>,
+        unihex_cache: &mut Unihex,
         c: char,
     ) -> Option<f32> {
         let (uniform, japanese) = (self.uniform, self.japanese);

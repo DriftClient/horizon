@@ -2891,6 +2891,7 @@ impl Game<'_> {
         batch: &mut HudBatch,
         draw: impl FnOnce(&mut Self, &mut HudBatch) -> R,
     ) -> Option<R> {
+        let _span = horizon_client::spans::guard(horizon_client::gui_layers::span(layer));
         self.draw_mod_gui_layers(Some(layer), batch);
         let mut canceled = false;
         self.native_gui_layer_pre(layer, batch, &mut canceled);

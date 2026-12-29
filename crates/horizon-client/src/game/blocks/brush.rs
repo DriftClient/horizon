@@ -170,11 +170,8 @@ impl Game<'_> {
             [1, 0, 0] => 5,
             _ => return false,
         };
-        if let Some(BlockEntity::Brushable(b)) =
-            self.world.block_entities.get_mut(&(pos[0], pos[1], pos[2]))
-        {
-            b.hit_direction = Some(direction);
-        }
+        let key = (pos[0], pos[1], pos[2]);
+        self.world.block_entities.brush(&key, direction);
         brush.resets_at = time + 40;
         if time < brush.cooldown_ends_at {
             self.brushing.insert(pos, brush);
@@ -345,7 +342,11 @@ impl Game<'_> {
         for (key, entity) in self
             .world
             .block_entities
-            .listed(horizon_client::block_entities::Listed::Brushable)
+            .listed_near(
+                horizon_client::block_entities::Listed::Brushable,
+                camera.to_array(),
+                64.0,
+            )
         {
             let BlockEntity::Brushable(b) = entity else {
                 continue;
@@ -354,9 +355,6 @@ impl Game<'_> {
                 continue;
             };
             let at = glam::DVec3::new(f64::from(key.0), f64::from(key.1), f64::from(key.2));
-            if at.distance_squared(camera) >= 64.0 * 64.0 {
-                continue;
-            }
             let state = self.world.block(key.0, key.1, key.2);
             let progress = self
                 .pack

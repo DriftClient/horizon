@@ -132,6 +132,24 @@ impl GuiLayers {
     }
 }
 
+/// The name a recording has the time of a vanilla layer under.
+pub fn span(layer: &str) -> &'static str {
+    match layer {
+        "minecraft:crosshair" => "hud_crosshair",
+        "minecraft:hotbar" => "hud_hotbar",
+        "minecraft:effects" => "hud_effects",
+        "minecraft:boss_overlay" => "hud_boss_bars",
+        "minecraft:player_health" => "hud_health",
+        "minecraft:contextual_info_bar" => "hud_info_bar",
+        "minecraft:overlay_message" => "hud_action_bar",
+        "minecraft:title" => "hud_title",
+        "minecraft:scoreboard_sidebar" => "hud_sidebar",
+        "minecraft:chat" => "hud_chat",
+        "minecraft:tab_list" => "hud_tab_list",
+        _ => "hud_layer",
+    }
+}
+
 /// Where each HUD layer drew, measured from the vertices it pushed: the box of what it drew so far
 /// this frame, and the box of what it drew in the last frame, which `hud_layer_bounds` reads. A
 /// layer keeps its entry once it has drawn, so a frame allocates nothing.

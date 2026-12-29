@@ -11,6 +11,7 @@ use horizon_core::nbt::Tag;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+mod kept;
 #[path = "scoreboard_sync.rs"]
 pub mod sync;
 
@@ -550,6 +551,9 @@ impl Team {
     }
     /// `PlayerTeam.getFormattedName`: prefix, name and suffix in the team colour.
     pub fn formatted_name(&self, member: Text) -> Text {
+        kept::team_name(self, member, Self::build_formatted_name)
+    }
+    fn build_formatted_name(&self, member: Text) -> Text {
         let mut t = Text::empty();
         t.push(comp_text(&self.prefix));
         t.push(member);

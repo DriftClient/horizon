@@ -644,7 +644,7 @@ impl Game<'_> {
         // `GuiGraphicsExtractor.item`'s catch details, in force while this
         // draws: a panic's report (read by the crash hook at panic time)
         // names the item being rendered.
-        let _crash = ItemCrashGuard::new(stack, self.has_foil(stack));
+        let _crash = describe_item(stack, self.has_foil(stack));
         let renderer = &self.pack.item_renderer;
         if let Some(cached) = renderer.resolve_static_stack(stack, DisplayContext::Gui) {
             item_render::gui::draw(
@@ -1320,10 +1320,6 @@ fn item_hdr_light(state: &ItemRenderState, light: u32) -> u32 {
     item_hdr_light_level(state.hdr_light, light)
 }
 
-/// `GuiGraphicsExtractor.item`'s catch category ("Item being rendered"):
-/// the detail keys its `setDetail` calls use.
-const ITEM_CRASH_KEYS: [&str; 3] = ["Item Type", "Item Components", "Item Foil"];
-
 /// Those three details of `stack` (`ItemStack.getItem` / `getComponents` /
 /// `hasFoil`, with `foil` the game's answer for `hasFoil`).
 fn item_crash_details(stack: &ItemStack, foil: bool) -> [(&'static str, String); 3] {
@@ -1341,38 +1337,11 @@ fn item_crash_details(stack: &ItemStack, foil: bool) -> [(&'static str, String);
     ]
 }
 
-/// [`item_crash_details`] as crash details for one item draw: set on entry
-/// (the report is built at panic time, before any unwind), the values they
-/// replace restored on exit, unwind included.
-struct ItemCrashGuard {
-    previous: [Option<String>; 3],
-}
-
-impl ItemCrashGuard {
-    fn new(stack: &ItemStack, foil: bool) -> Self {
-        let current = mod_api::content::crash::details();
-        let previous = ITEM_CRASH_KEYS.map(|key| {
-            current
-                .iter()
-                .find(|(name, _)| *name == key)
-                .map(|(_, value)| value.clone())
-        });
-        for (key, value) in item_crash_details(stack, foil) {
-            mod_api::content::crash::set_detail(key, value);
-        }
-        Self { previous }
-    }
-}
-
-impl Drop for ItemCrashGuard {
-    fn drop(&mut self) {
-        for (key, previous) in ITEM_CRASH_KEYS.iter().zip(self.previous.iter()) {
-            match previous {
-                Some(value) => mod_api::content::crash::set_detail(key, value.clone()),
-                None => mod_api::content::crash::clear_detail(key),
-            }
-        }
-    }
+/// [`item_crash_details`] as crash details for one item draw, put into words only if a report is
+/// made meanwhile.
+fn describe_item(stack: &ItemStack, foil: bool) -> mod_api::content::crash::Describing {
+    let stack = stack.clone();
+    mod_api::content::crash::describe(move || item_crash_details(&stack, foil).to_vec())
 }
 
 fn item_hdr_light_level(hdr_light: u8, light: u32) -> u32 {
@@ -1831,7 +1800,8 @@ mod tests {
     /// item draws (so a panic's report names it), restored after, a panic
     /// included.
     #[test]
-    fn item_crash_guard_names_the_item_while_it_draws_and_restores_after() {
+    fn an_item_is_named_while_it_draws_and_not_after() {
+        const ITEM_CRASH_KEYS: [&str; 3] = ["Item Type", "Item Components", "Item Foil"];
         // `mod_api` here is the vocab alias: its crash writes go nowhere
         // until the platform backend is installed, which entering a mod
         // call through the platform does (once, process-wide).
@@ -1851,7 +1821,7 @@ mod tests {
             ]
         );
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = ItemCrashGuard::new(&stack, true);
+            let _guard = describe_item(&stack, true);
             let mut present: Vec<_> = mod_api::content::crash::details()
                 .into_iter()
                 .filter(|(key, _)| ITEM_CRASH_KEYS.contains(key))
