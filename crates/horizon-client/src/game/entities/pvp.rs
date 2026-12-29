@@ -841,6 +841,11 @@ impl Game<'_> {
         if let Some(name) = &self.options.player_name {
             add("username", name.clone());
         }
+        if self.titles.overlay_time > 0
+            && let Some(message) = &self.titles.overlay
+        {
+            add("actionbar", message.resolve_legacy().plain().chars().take(512).collect());
+        }
         add("fps", format!("{:.0}", self.fps));
         for (i, name) in ["left", "right"].into_iter().enumerate() {
             add(name, self.pvp.clicks[i].per_second(now).to_string());

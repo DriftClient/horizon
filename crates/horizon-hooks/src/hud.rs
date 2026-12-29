@@ -187,6 +187,12 @@ pub trait Presenter: Sync {
     fn action(&self, _mapping: &'static str) -> bool {
         false
     }
+    /// Local flight multiplier for private creative worlds. Called once per movement
+    /// tick, including inactive ticks so temporary choices can be cleared. The
+    /// engine checks permission and supplies the state of registered mappings.
+    fn creative_flight(&self, _active: bool, _down: &dyn Fn(&str) -> bool) -> f32 {
+        1.0
+    }
     /// How to draw a layer of the game's own (`minecraft:title`), which must be one of flat
     /// quads; `None` leaves it alone. Asked every frame, as the layer is about to be drawn.
     fn layer(&self, _id: &str) -> Option<LayerLook> {

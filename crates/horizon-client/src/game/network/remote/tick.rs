@@ -304,6 +304,27 @@ impl Game<'_> {
         // (`yRotO`/`xRotO`), as the local tick does; `tick` returns before it
         // reaches its own write when this window is a server client.
         self.rope_rot_old = (self.yaw, self.pitch);
+        // Only a private integrated world's own creative player may scale flight.
+        let flight = horizon_hooks::hud::engine::presenter().map_or(1.0, |presenter| {
+            let active = self.integrated.is_some()
+                && !self.is_multiplayer_server()
+                && !self.replay.playing()
+                && self.mode == horizon_client::command::args::GameMode::Creative
+                && self.riding.is_none()
+                && self.sleeping.is_none()
+                && self.player.as_ref().is_some_and(|p| {
+                    p.may_fly && p.flying && !p.fall_flying && !p.health.dead_or_dying()
+                });
+            let scale = presenter.creative_flight(active, &|key| {
+                self.screen == Screen::Playing
+                    && (self.is_key_down(self.settings.keys.get(key)) || self.input_holds(key))
+            });
+            if active && scale.is_finite() {
+                scale.clamp(1.0, 16.0)
+            } else {
+                1.0
+            }
+        });
         // Before the tick, and a rider's toggle in `remote_ride`.
         let was_flying = self.player.as_ref().is_some_and(|p| p.flying);
         self.sync_player_body();
@@ -386,12 +407,16 @@ impl Game<'_> {
                         tag_items: None,
                         block_registries: None,
                     };
-                    if bypass_square_movement {
-                        motion.controlled_simulation_tick_with_linear_stick(keys, sprint_window)?;
+                    // Scale both axes for this tick only. Preserve the ability even on error.
+                    let base = motion.player.flying_speed;
+                    motion.player.flying_speed = base * flight;
+                    let result = if bypass_square_movement {
+                        motion.controlled_simulation_tick_with_linear_stick(keys, sprint_window)
                     } else {
-                        motion.controlled_simulation_tick_with_sprint_window(keys, sprint_window)?;
-                    }
-                    Ok(())
+                        motion.controlled_simulation_tick_with_sprint_window(keys, sprint_window)
+                    };
+                    motion.player.flying_speed = base;
+                    result
                 })
             })?;
         } else if dead {
