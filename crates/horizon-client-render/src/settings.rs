@@ -556,7 +556,7 @@ impl Settings {
                 self.simulation_distance,
                 self.graphics_preset,
                 self.fov,
-                if self.max_fps >= 260 {
+                if self.max_fps == 0 {
                     "unlimited".to_owned()
                 } else {
                     self.max_fps.to_string()

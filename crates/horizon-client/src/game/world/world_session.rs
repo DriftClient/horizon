@@ -234,12 +234,8 @@ impl Game<'_> {
         let settings = horizon_telemetry::payload::Settings {
             render_distance: s.render_distance.clamp(0, 255) as u8,
             simulation_distance: s.simulation_distance.clamp(0, 255) as u8,
-            // 260 is the slider's "unlimited".
-            max_fps: if s.max_fps >= 260 {
-                0
-            } else {
-                s.max_fps.min(u32::from(u16::MAX)) as u16
-            },
+            // 0 is unlimited.
+            max_fps: s.max_fps.min(u32::from(u16::MAX)) as u16,
             vsync: s.vsync,
             fullscreen: s.fullscreen,
             graphics: s.graphics_preset.clone(),

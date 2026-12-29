@@ -23,26 +23,33 @@ pub(super) const CONTROL_HELP: &[&str] = &[
 #[derive(Clone, Copy)]
 pub(in crate::game) struct FrameLimit {
     pub(super) value: i32,
+    exact: bool,
     #[cfg(feature = "horizon-extras")]
     cap: Option<frame_cap::Source>,
 }
 
 impl FrameLimit {
-    pub(super) const UNLIMITED: Self = Self::plain(260);
+    pub(super) const UNLIMITED: Self = Self {
+        value: i32::MAX,
+        exact: true,
+        #[cfg(feature = "horizon-extras")]
+        cap: None,
+    };
 
     pub(in crate::game) const fn plain(value: i32) -> Self {
         Self {
             value,
+            exact: false,
             #[cfg(feature = "horizon-extras")]
             cap: None,
         }
     }
 }
 
-/// `DebugEntryFps.display`: 260 means unlimited.
+/// `DebugEntryFps.display`: `i32::MAX` (or vanilla `260` when not exact) means unlimited.
 impl std::fmt::Display for FrameLimit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.value == 260 {
+        if self.value == i32::MAX || (!self.exact && self.value == 260) {
             return f.write_str("inf");
         }
         write!(f, "{}", self.value)?;
@@ -88,6 +95,7 @@ mod frame_cap {
 /// Apply battery mode, title-screen graphics tuning and the native hook in order.
 fn resolve_framerate_limit(
     vanilla: i32,
+    exact: bool,
     battery_limit: impl FnOnce(i32) -> i32,
     tuning_active: bool,
     apply_mod: impl FnOnce(&mut i32),
@@ -98,12 +106,18 @@ fn resolve_framerate_limit(
     } else {
         battery
     };
-    // A native mod may replace it: lower, raise up to 260 (unlimited), or 0 to skip rendering.
+    // A native mod may replace it: lower, raise up to the cap, or 0 to skip rendering.
+    let ceiling = if exact { i32::MAX } else { 260 };
     let mut hooked = tuned;
     apply_mod(&mut hooked);
-    let value = if hooked >= 0 { hooked.min(260) } else { tuned };
+    let value = if hooked >= 0 {
+        hooked.min(ceiling)
+    } else {
+        tuned
+    };
     FrameLimit {
         value,
+        exact,
         #[cfg(feature = "horizon-extras")]
         cap: frame_cap::source(vanilla, battery, tuned, value),
     }
@@ -995,8 +1009,14 @@ impl Game<'_> {
             has_screen: self.title.is_some() || self.screen != super::Screen::Playing,
             has_overlay: false,
         };
+        let configured = if self.settings.max_fps == 0 {
+            i32::MAX
+        } else {
+            self.settings.max_fps.min(i32::MAX as u32) as i32
+        };
         resolve_framerate_limit(
-            framerate_limit(self.settings.max_fps as i32, context),
+            framerate_limit(configured, context),
+            true,
             |limit| {
                 self.settings
                     .horizon
@@ -1042,17 +1062,25 @@ impl Game<'_> {
     /// (`limit <= 0`) waits at 10 frames a second (vanilla's minimised pace)
     /// so ticks, input and the window loop keep running without spinning.
     pub(super) fn limit_frame(&mut self, limit: i32) {
-        if self.options.frames.is_some() || self.options.paced_by_split {
+        if self.options.frames.is_some() || self.options.paced_by_split || limit == i32::MAX {
             return;
         }
         let limit = if limit <= 0 { 10 } else { limit };
         match self.settings.horizon.pacing {
             horizon_client::graphics::Pacing::Precise => {
-                horizon_client::window::end_frame(&mut self.limiter, limit, &mut self.frame_clock)
+                horizon_client::window::end_frame_exact(
+                    &mut self.limiter,
+                    limit,
+                    &mut self.frame_clock,
+                );
             }
             horizon_client::graphics::Pacing::Efficient => {
                 let mut clock = horizon_client::window::SleepingClock(self.frame_clock);
-                horizon_client::window::end_frame_on_grid(&mut self.limiter, limit, &mut clock);
+                horizon_client::window::end_frame_on_grid_exact(
+                    &mut self.limiter,
+                    limit,
+                    &mut clock,
+                );
             }
         }
     }
@@ -1396,14 +1424,21 @@ mod frame_cap_tests {
             ] {
                 let limit = resolve_framerate_limit(
                     vanilla,
+                    false,
                     |fps| graphics.battery_limit(fps, true, focused),
                     false,
                     |_| {},
                 );
                 assert_limit(limit, expected, label);
             }
-            let unlimited = resolve_framerate_limit(260, |fps| fps, false, |_| {});
+            let unlimited = resolve_framerate_limit(260, false, |fps| fps, false, |_| {});
             assert_eq!(unlimited.to_string(), "inf");
+            let custom = resolve_framerate_limit(1000, true, |fps| fps, false, |_| {});
+            assert_limit(custom, 1000, "1000");
+            let custom_high = resolve_framerate_limit(10000, true, |fps| fps, false, |_| {});
+            assert_limit(custom_high, 10000, "10000");
+            let custom_260 = resolve_framerate_limit(260, true, |fps| fps, false, |_| {});
+            assert_limit(custom_260, 260, "260");
 
             for (vanilla, battery, tuning, input, request, expected, label) in [
                 (260, 260, false, 260, 45, 45, "45 (Мод)"),
@@ -1418,6 +1453,7 @@ mod frame_cap_tests {
                 let mut calls = 0;
                 let limit = resolve_framerate_limit(
                     vanilla,
+                    false,
                     |_| battery,
                     tuning,
                     |limit| {

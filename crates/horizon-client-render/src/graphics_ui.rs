@@ -1729,6 +1729,7 @@ fn row(setting: Setting, s: &Settings, out: &EffectiveOutput) -> Row<Item> {
             _ => None,
         },
         chosen: (chosen != about).then_some(chosen),
+        field: (item == Item::Vanilla(Opt::MaxFps)).then(|| s.max_fps.to_string()),
         ..Row::new(item, name, value)
             .about(about)
             .cost(setting.cost)
@@ -1893,6 +1894,23 @@ impl Screen for GraphicsScreen {
     }
     fn slide(&mut self, s: &mut Settings, item: Item, position: f32) {
         item.set_slider(s, position, &self.output);
+    }
+    fn set_field(&mut self, s: &mut Settings, item: Item, text: &str) -> Vec<Output> {
+        if item != Item::Vanilla(Opt::MaxFps) {
+            return Vec::new();
+        }
+        let next = if text.is_empty() {
+            0
+        } else if let Ok(v) = text.parse::<u128>() {
+            v.min(i32::MAX as u128) as u32
+        } else {
+            return Vec::new();
+        };
+        if s.max_fps == next {
+            return Vec::new();
+        }
+        s.max_fps = next;
+        vec![Output::Event(Event::Changed)]
     }
     /// With the "Scroll wheel changes settings" extra, the wheel steps a value between `<` `>`
     /// (up goes back); a slider and a tick box leave it to scroll the list.
@@ -2806,6 +2824,41 @@ mod tests {
 
         assert_eq!(press_shift(&mut ui, &mut s, at, true), [CLICK, CHANGED]);
         assert_eq!(s.horizon.entity_culling, EntityCullingMode::Off);
+    }
+
+    #[test]
+    fn max_fps_field_accepts_exact_values_above_the_slider_cap() {
+        let mut s = Settings::default();
+        let mut ui = Ui::default();
+        let item = Item::Vanilla(Opt::MaxFps);
+        let (_, y) = ui.point_at(&s, SIZE, item);
+        let cols = Columns::of(SIZE.0, SIZE.1);
+        let field_at = (cols.track().0 + cols.track().1 - 10.0, y);
+
+        assert!(!ui.typing());
+        press(&mut ui, &mut s, field_at);
+        assert!(ui.typing());
+        ui.type_text("14a40");
+        assert_eq!(ui.key(&mut s, K::Enter, None, false, SIZE), [CHANGED]);
+        assert!(!ui.typing());
+        assert_eq!(s.max_fps, 1440);
+        // Above the 1000 slider stop, handle stays at 1000 (not Unlimited at 1.0).
+        let pos = item.slider(&s).unwrap();
+        assert!(pos < 1.0 && pos > 0.9, "got {pos}");
+
+        // Escape cancels without changing max_fps.
+        press(&mut ui, &mut s, field_at);
+        ui.type_text("999");
+        assert_eq!(ui.key(&mut s, K::Escape, None, false, SIZE), []);
+        assert!(!ui.typing());
+        assert_eq!(s.max_fps, 1440);
+
+        // Clearing the field sets Unlimited (0), slider at far right (1.0).
+        press(&mut ui, &mut s, field_at);
+        assert_eq!(ui.key(&mut s, K::Backspace, None, false, SIZE), []);
+        assert_eq!(ui.key(&mut s, K::Enter, None, false, SIZE), [CHANGED]);
+        assert_eq!(s.max_fps, 0);
+        assert_eq!(item.slider(&s), Some(1.0));
     }
 
     #[test]

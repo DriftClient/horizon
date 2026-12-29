@@ -288,6 +288,28 @@ pub fn end_frame_on_grid(
     }
 }
 
+/// Like [`end_frame`], without treating 260 and above as unlimited.
+pub fn end_frame_exact(
+    limiter: &mut FramerateLimiter,
+    framerate_limit: i32,
+    clock: &mut impl LimiterClock,
+) {
+    if framerate_limit > 0 {
+        limiter.limit_display_fps(framerate_limit, clock);
+    }
+}
+
+/// Like [`end_frame_on_grid`], without treating 260 and above as unlimited.
+pub fn end_frame_on_grid_exact(
+    limiter: &mut FramerateLimiter,
+    framerate_limit: i32,
+    clock: &mut impl LimiterClock,
+) {
+    if framerate_limit > 0 {
+        limiter.limit_on_grid(framerate_limit, clock);
+    }
+}
+
 impl FramerateLimiter {
     pub fn new(now_ns: i64) -> Self {
         Self::with_state(now_ns, 0, 0)
@@ -1077,6 +1099,14 @@ mod tests {
             "vanilla: {} ns",
             clock.now / 300
         );
+    }
+    #[test]
+    fn exact_frame_limit_paces_above_260() {
+        let mut clock = Late::new(0);
+        let mut limiter = FramerateLimiter::new(0);
+        end_frame_exact(&mut limiter, 1000, &mut clock);
+        assert_eq!(limiter.last_framerate_limit(), 1000);
+        assert_eq!(clock.now, 1_000_000);
     }
     #[test]
     fn a_long_frame_starts_the_grid_again_without_a_burst() {
