@@ -1054,7 +1054,9 @@ impl super::Device {
 
 /// Horizon: what `Device::poll` asks of a fence on a lost device. wgpu panics on any error
 /// from a poll but a timeout, so the work reads as not finished, and the next submission or
-/// surface acquire reports the loss on a path that recovers.
+/// surface acquire reports the loss on a path that recovers. `wait` answers an unbounded wait
+/// with finished instead: taking down a surface panics on a timeout there, and a lost device
+/// never gets to its work.
 fn lost_as_unfinished<T>(
     result: Result<T, crate::DeviceError>,
     unfinished: T,
@@ -2835,12 +2837,11 @@ impl crate::Device for super::Device {
             self.shared.extension_fns.timeline_semaphore.as_ref(),
         );
         // Never below what a wait already answered: wgpu-core asserts the two agree.
-        lost_as_unfinished(
-            latest,
-            self.shared
-                .reached
-                .load(core::sync::atomic::Ordering::Relaxed),
-        )
+        let reached = self
+            .shared
+            .reached
+            .load(core::sync::atomic::Ordering::Relaxed);
+        lost_as_unfinished(latest, reached).map(|value| value.max(reached))
     }
     unsafe fn wait(
         &self,
@@ -2852,13 +2853,16 @@ impl crate::Device for super::Device {
             .unwrap_or(Duration::MAX)
             .as_nanos()
             .min(u64::MAX as _) as u64;
-        let result = self.shared.wait_for_fence(fence, wait_value, timeout_ns);
+        let result = lost_as_unfinished(
+            self.shared.wait_for_fence(fence, wait_value, timeout_ns),
+            timeout.is_none(),
+        );
         if let Ok(true) = result {
             self.shared
                 .reached
                 .fetch_max(wait_value, core::sync::atomic::Ordering::Relaxed);
         }
-        lost_as_unfinished(result, false)
+        result
     }
 
     unsafe fn start_graphics_debugger_capture(&self) -> bool {

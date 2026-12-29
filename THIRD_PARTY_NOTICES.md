@@ -93,7 +93,8 @@ not refused. Its GL backend copies depth and stencil textures with a framebuffer
 `glCopyTexSubImage` read only colour and left the copy empty. Its DirectX 12 backend leaves out
 an adapter that offers neither `IDXGIAdapter4` nor `IDXGIAdapter3`, where an `unwrap` ended the
 program. Its Vulkan backend answers a device poll on a lost device with unfinished work, where
-wgpu panicked on the error. It is licensed under MIT or
+wgpu panicked on the error, and an unbounded wait with finished work, where taking down the
+surface panicked. It is licensed under MIT or
 Apache-2.0; both licenses are in that folder
 (`LICENSE.MIT`, `LICENSE.APACHE`).
 
