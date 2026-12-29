@@ -79,6 +79,7 @@ impl Game<'_> {
         // player there.
         self.draw_narrator_toast(batch);
         self.draw_mod_toasts(batch);
+        horizon_client::hud::PLAIN_TEXT.store(0, std::sync::atomic::Ordering::Relaxed);
         // Gui.extractRenderState: the debug overlay comes after the screen
         // and the toasts, so it is over everything, menus included.
         self.draw_debug_overlay(batch, size);
@@ -315,6 +316,8 @@ impl Game<'_> {
             self.draw_music_toast(batch, false);
             return;
         }
+        // The level HUD (including chat) precedes the menu, even while paused.
+        let menu_scale = horizon_client::hud::PLAIN_TEXT.swap(0, std::sync::atomic::Ordering::Relaxed);
         // Hud.extractRenderState: F1 (keyToggleGui) hides camera overlays, the
         // crosshair, hotbar, effects, bars, sidebar, action bar, titles and chat;
         // the sleep overlay, debug screen and open screens still draw.
@@ -681,6 +684,7 @@ impl Game<'_> {
         // The mod layers above the last vanilla layer drawn.
         self.draw_mod_gui_layers(None, batch);
         self.hud_layer_next = None;
+        horizon_client::hud::PLAIN_TEXT.store(menu_scale, std::sync::atomic::Ordering::Relaxed);
         // Screen.extractBlurredBackground blurs the world and HUD, while the
         // screen's background, widgets, toasts and debug overlay stay sharp.
         batch.blur_at = batch.vertices.len() as u32;

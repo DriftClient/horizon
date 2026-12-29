@@ -2546,6 +2546,14 @@ impl<S: Screen + Default> Hosted for Shell<S> {
         }
         let cols = view.cols;
         backdrop(batch, atlas, in_world);
+        // Optional skin surface behind the navigation, including the footer buttons.
+        let side = [
+            cols.side_x - 4.0,
+            cols.side_y,
+            style::CONTROL_W + 8.0,
+            cols.dock[1] + cols.dock[3] - cols.side_y,
+        ];
+        ui::skinned(batch, "widget/sidebar", side, u32::MAX);
         style::around(batch, atlas, "widget/plate", cols.plate);
         style::around(batch, atlas, "widget/note", cols.dock);
         self.frame_draw = Some(view);
