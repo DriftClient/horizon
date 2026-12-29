@@ -628,7 +628,9 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
         // Where the control starts, and the value's text for a slider at rest.
         let start = match (switch, slider) {
             (Some(_), _) => right - style::control_h(),
-            (None, Some(_)) if active || style::vanilla_surfaces() => tx,
+            (None, Some(_)) if active || style::vanilla_surfaces() => {
+                slider_rect_for(cols, y, has_field)[0]
+            }
             (None, Some(_)) if has_field => right - FIELD_W,
             (None, Some(_)) => right - vw,
             (None, None) => right - style::value_w(atlas, value),
@@ -725,32 +727,41 @@ fn reset_rect(cols: &Columns, y: f32) -> [f32; 4] {
     ]
 }
 
-/// Width of an editable numeric field beside a slider, and gap before it (unskinned).
+/// Width of an editable numeric field beside a slider, gap before it (unskinned),
+/// and horizontal shift applied to the skinned slider so its handle clears the field.
 const FIELD_W: f32 = 46.0;
 const FIELD_GAP: f32 = 4.0;
+const FIELD_SHIFT: f32 = 16.0;
 
 /// An editable numeric field at the right edge of a row's control column.
 fn field_rect(cols: &Columns, y: f32) -> [f32; 4] {
     let (tx, tw) = cols.track();
-    let ch = style::control_h();
+    let fh = if ui::sizes().is_some() {
+        14.0
+    } else {
+        style::control_h()
+    };
     [
         tx + tw - FIELD_W,
-        y + (style::row_h() - ch) / 2.0,
+        y + (style::row_h() - fh) / 2.0,
         FIELD_W,
-        ch,
+        fh,
     ]
 }
 
-/// The slider rectangle for a row, shortened when an unskinned numeric field sits beside it.
+/// The slider rectangle for a row, shortened (unskinned) or shifted left (skinned)
+/// so its track and handle clear the inline numeric field.
 fn slider_rect_for(cols: &Columns, y: f32, has_field: bool) -> [f32; 4] {
     let (tx, tw) = cols.track();
     let ch = style::control_h();
-    let w = if has_field && ui::sizes().is_none() {
-        tw - FIELD_W - FIELD_GAP
+    let (x, w) = if has_field && ui::sizes().is_none() {
+        (tx, tw - FIELD_W - FIELD_GAP)
+    } else if has_field {
+        (tx - FIELD_SHIFT, tw)
     } else {
-        tw
+        (tx, tw)
     };
-    [tx, y + (style::row_h() - ch) / 2.0, w, ch]
+    [x, y + (style::row_h() - ch) / 2.0, w, ch]
 }
 
 /// The slider track groove for a row, matching `slider_rect_for`.
@@ -758,6 +769,9 @@ fn slider_groove(cols: &Columns, has_field: bool) -> [f32; 2] {
     if has_field && ui::sizes().is_none() {
         let (x, w) = cols.track();
         [x + 5.0, w - FIELD_W - FIELD_GAP - 10.0]
+    } else if has_field {
+        let (x, w) = cols.track();
+        [x - FIELD_SHIFT + 4.0, w - 50.0]
     } else {
         cols.groove()
     }
@@ -2926,8 +2940,9 @@ impl<S: Screen + Default> Hosted for Shell<S> {
             .editing
             .as_ref()
             .and_then(|(id, _)| {
-                self.row_at(&view, (x, y))
-                    .filter(|(r, _)| r.id == *id && r.live && x >= cols.track().0)
+                self.row_at(&view, (x, y)).filter(|(r, ry)| {
+                    r.id == *id && r.live && x >= slider_rect_for(&cols, *ry, r.field.is_some())[0]
+                })
             })
             .is_some();
         let pre = if undo_hit || same_slider_hit {
@@ -3001,7 +3016,9 @@ impl<S: Screen + Default> Hosted for Shell<S> {
             return with_pre(self.reset(s, row.id));
         }
         // A press on the track sets the value there; on the name, only focuses.
-        let track = (x >= cols.track().0).then(|| slider_at_for(&cols, x, row.field.is_some()));
+        let has_field = row.field.is_some();
+        let track = (x >= slider_rect_for(&cols, row_y, has_field)[0])
+            .then(|| slider_at_for(&cols, x, has_field));
         with_pre(self.activate(s, row, shift, track, self.clicks_step))
     }
     fn opened_focus(&self) -> Option<[f32; 4]> {

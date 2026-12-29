@@ -36,6 +36,7 @@ impl FrameLimit {
         cap: None,
     };
 
+    #[cfg(test)]
     pub(in crate::game) const fn plain(value: i32) -> Self {
         Self {
             value,

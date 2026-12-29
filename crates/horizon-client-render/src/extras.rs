@@ -81,10 +81,12 @@ pub struct Extras {
     pub zoom_sensitivity: bool,
     /// Adjust active zoom magnification with the mouse wheel while holding the zoom key.
     pub zoom_scroll: bool,
-    /// Allow holding [`Self::perspective_key`] to look around without turning the character.
+    /// Allow holding or toggling [`Self::perspective_key`] to look around without turning the character.
     pub perspective: bool,
     /// A vanilla key name (`key.keyboard.left.alt`).
     pub perspective_key: String,
+    /// `"hold"` or `"toggle"` activation for perspective freelook.
+    pub perspective_mode: String,
     /// Keep a scoped look's sideways screen speed near the poles: the yaw of a spyglass turn
     /// is scaled by `1/cos(pitch)`, capped at 8× (`spyglass_polar_look::yaw_scale`). Off by
     /// default: vanilla turns both axes at the same rate, and the maintainer decides whether
@@ -210,6 +212,7 @@ impl Default for Extras {
             zoom_scroll: true,
             perspective: true,
             perspective_key: "key.keyboard.left.alt".into(),
+            perspective_mode: "hold".into(),
             spyglass_polar_look: false,
             lod_zoom_detail: false,
             fps: false,
@@ -363,6 +366,9 @@ impl Extras {
                 "perspectiveKey" if value.starts_with("key.") => {
                     e.perspective_key = value.to_owned()
                 }
+                "perspectiveMode" if value == "hold" || value == "toggle" => {
+                    e.perspective_mode = value.to_owned()
+                }
                 "spyglassPolarLook" => e.spyglass_polar_look = flag(e.spyglass_polar_look),
                 "lodZoomDetail" => e.lod_zoom_detail = flag(e.lod_zoom_detail),
                 "fps" => e.fps = flag(e.fps),
@@ -511,6 +517,7 @@ impl Extras {
         text.push_str(&format!("zoomScroll:{}\n", bool_text(self.zoom_scroll)));
         text.push_str(&format!("perspective:{}\n", bool_text(self.perspective)));
         text.push_str(&format!("perspectiveKey:{}\n", self.perspective_key));
+        text.push_str(&format!("perspectiveMode:{}\n", self.perspective_mode));
         for (name, key) in &self.registered_keys {
             text.push_str(&format!("key_{name}:{key}\n"));
         }
@@ -1052,6 +1059,17 @@ mod tests {
             ..Extras::default()
         };
         assert!(Extras::parse(&on.serialize()).wheel_cycles_settings);
+    }
+
+    #[test]
+    fn perspective_mode_defaults_to_hold_and_round_trips() {
+        let mut e = Extras::default();
+        assert_eq!(e.perspective_mode, "hold");
+        e.perspective_mode = "toggle".into();
+        let parsed = Extras::parse(&e.serialize());
+        assert_eq!(parsed.perspective_mode, "toggle");
+        let invalid = Extras::parse("perspectiveMode:bogus\n");
+        assert_eq!(invalid.perspective_mode, "hold");
     }
 
     #[test]

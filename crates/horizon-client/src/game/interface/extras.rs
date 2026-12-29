@@ -43,8 +43,35 @@ pub(super) struct ExtrasState {
     pub(super) frame_partial_ticks: Option<(f32, f32)>,
     /// Active scrolled zoom factor while holding the zoom key.
     zoom_wheel_level: Option<f32>,
-    /// Active freelook camera state while holding the perspective key.
+    /// Active freelook camera state while perspective freelook is active.
     pub(super) freelook: Option<FreelookState>,
+    /// Last frame's raw perspective key state (for toggle edge detection).
+    perspective_key_down: bool,
+    /// Whether perspective freelook is toggled on.
+    perspective_toggled: bool,
+}
+
+fn next_freelook_active(
+    allowed: bool,
+    toggle_mode: bool,
+    key_down: bool,
+    was_down: bool,
+    was_toggled: bool,
+) -> (bool, bool) {
+    if !allowed {
+        return (false, false);
+    }
+    if toggle_mode {
+        let just_pressed = key_down && !was_down;
+        let toggled = if just_pressed {
+            !was_toggled
+        } else {
+            was_toggled
+        };
+        (toggled, toggled)
+    } else {
+        (key_down, false)
+    }
 }
 /// How long options changed through `horizon_hooks::options` rest before they are saved.
 const OPTIONS_REST: Duration = Duration::from_millis(500);
@@ -251,20 +278,30 @@ impl Game<'_> {
     pub(super) fn clear_zoom_wheel(&mut self) {
         self.extras.zoom_wheel_level = None;
     }
-    /// Keep freelook state aligned with the held key, open screen, and server policy.
+    /// Keep freelook state aligned with the key (hold or toggle), open screen, and server policy.
     pub(super) fn sync_freelook(&mut self) {
         if !self.built_in_zoom_active() {
             self.extras.zoom_wheel_level = None;
         }
         let e = &self.settings.extras;
-        let wants = horizon_hooks::options::engine::attached()
+        let key_down = horizon_client::keybinds::key_code(&e.perspective_key)
+            .is_some_and(|key| self.keys.raw(&key));
+        let was_down = self.extras.perspective_key_down;
+        self.extras.perspective_key_down = key_down;
+        let allowed = horizon_hooks::options::engine::attached()
             && e.perspective
             && !horizon_hooks::policy::held(horizon_hooks::seat(), "perspective")
             && self.screen == Screen::Playing
             && !self.replay.playing()
-            && !self.studio.flying()
-            && horizon_client::keybinds::key_code(&e.perspective_key)
-                .is_some_and(|key| self.keys.raw(&key));
+            && !self.studio.flying();
+        let (wants, toggled) = next_freelook_active(
+            allowed,
+            e.perspective_mode == "toggle",
+            key_down,
+            was_down,
+            self.extras.perspective_toggled,
+        );
+        self.extras.perspective_toggled = toggled;
         if wants {
             if self.extras.freelook.is_none() {
                 let previous_camera = self.camera_type;
@@ -282,6 +319,7 @@ impl Game<'_> {
         }
     }
     pub(super) fn reset_freelook(&mut self) {
+        self.extras.perspective_toggled = false;
         if let Some(state) = self.extras.freelook.take() {
             self.apply_camera_type(state.previous_camera);
         }
@@ -471,7 +509,7 @@ fn next_zoom_level(current: f32, wheel: i32) -> f32 {
 
 #[cfg(test)]
 mod zoom_scroll_tests {
-    use super::next_zoom_level;
+    use super::{next_freelook_active, next_zoom_level};
 
     #[test]
     fn wheel_zooms_smoothly_and_clamps() {
@@ -480,5 +518,24 @@ mod zoom_scroll_tests {
         assert!((next_zoom_level(zoomed_in, -1) - 4.0).abs() < 1e-4);
         assert_eq!(next_zoom_level(2.0, -50), 1.5);
         assert_eq!(next_zoom_level(10.0, 50), 30.0);
+    }
+
+    #[test]
+    fn freelook_supports_hold_and_toggle_modes() {
+        // Hold mode tracks the key directly and clears toggle state.
+        assert_eq!(next_freelook_active(true, false, true, false, true), (true, false));
+        assert_eq!(next_freelook_active(true, false, false, true, true), (false, false));
+
+        // Toggle mode flips only on the rising edge while allowed.
+        assert_eq!(next_freelook_active(true, true, true, false, false), (true, true));
+        assert_eq!(next_freelook_active(true, true, true, true, true), (true, true));
+        assert_eq!(next_freelook_active(true, true, false, true, true), (true, true));
+        assert_eq!(next_freelook_active(true, true, true, false, true), (false, false));
+
+        // Returning with the key already held (e.g. Alt-Tab) does not toggle on.
+        assert_eq!(next_freelook_active(true, true, true, true, false), (false, false));
+
+        // Screen open / disconnect / server denial resets toggle state.
+        assert_eq!(next_freelook_active(false, true, true, false, true), (false, false));
     }
 }
