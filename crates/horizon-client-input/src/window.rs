@@ -691,6 +691,18 @@ pub fn version_line(engine: &str) -> String {
     }
 }
 
+static BUILD_LABEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Supply the product's build label once, before opening a window or starting a capture.
+pub fn set_build_label(label: impl Into<String>) -> Result<(), String> {
+    BUILD_LABEL.set(label.into())
+}
+
+/// Build label supplied by the executable, if any.
+pub fn build_label() -> Option<&'static str> {
+    BUILD_LABEL.get().map(String::as_str)
+}
+
 static APP_ID: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
 /// Supply the desktop application identifier once, before the first window opens.

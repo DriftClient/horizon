@@ -294,7 +294,11 @@ fn header(
         .unwrap_or(0.0);
     let mut parts = vec![what.to_string(), format!("{seconds:.1} s")];
     if let Some(build) = start.and_then(|s| s.build.as_ref()) {
-        let mut text = String::from("Horizon");
+        let mut text = if build.version.contains(" · ") {
+            String::new()
+        } else {
+            String::from("Horizon")
+        };
         for piece in [
             non_empty(&build.version).map(str::to_string),
             non_empty(&build.commit).map(|c| format!("({c})")),
@@ -303,7 +307,9 @@ fn header(
         .into_iter()
         .flatten()
         {
-            text.push(' ');
+            if !text.is_empty() {
+                text.push(' ');
+            }
             text.push_str(&piece);
         }
         parts.push(text);
