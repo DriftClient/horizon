@@ -84,46 +84,106 @@ const ARROWS: [&str; 3] = [
 ];
 
 impl Game<'_> {
-    /// Whether the custom crosshair replaces vanilla's sprite.
-    pub(in crate::game) fn custom_crosshair(&self) -> bool {
-        self.settings.extras.pvp.crosshair.custom
-            || horizon_hooks::look::engine::crosshair().is_some()
+    /// Reuse the game's reach and occlusion checks. Never mark an invisible mob.
+    fn crosshair_tint(&self) -> Option<Colour> {
+        let c = self.settings.extras.pvp.crosshair;
+        if (c.hover.is_none() && c.passive.is_none()) || self.crosshair_living() != Some(true) {
+            return None;
+        }
+        let (index, distance, _) = self.mob_hit()?;
+        let mob = self.mobs.get(index)?;
+        if mob.invisible
+            || mob.has_effect("minecraft:invisibility")
+            || self
+                .armor_stand_hit()
+                .is_some_and(|(_, d, _)| d <= distance)
+        {
+            return None;
+        }
+        if mob.is_enemy() || &*mob.kind.id == "minecraft:player" {
+            c.hover
+        } else {
+            c.passive
+        }
     }
-    /// The custom crosshair, centred where vanilla's 15x15 sprite is (`Hud.extractCrosshair`):
-    /// its outline in black, then the shape, inverting what is under it when its colour is
-    /// `Inverted`. The runs are cached, so a frame only adds their quads.
-    pub(in crate::game) fn draw_custom_crosshair(&mut self, batch: &mut HudBatch, w: i32, h: i32) {
-        if let Some(drawn) = horizon_hooks::look::engine::crosshair() {
+
+    /// Return true when the first vanilla draw was replaced. For pack sprites
+    /// adjust the original draw so pack changes and atlas scaling still apply.
+    pub(in crate::game) fn draw_custom_crosshair(
+        &mut self,
+        batch: &mut HudBatch,
+        w: i32,
+        h: i32,
+        sprite: &mut horizon_client::hud_layout::GuiDraw,
+    ) -> bool {
+        use horizon_client::hud_layout::{Blend, GuiDraw};
+        let mut c = self.settings.extras.pvp.crosshair;
+        let drawn = horizon_hooks::look::engine::crosshair();
+        if !c.custom && drawn.is_none() {
+            return false;
+        }
+        let tint = self.crosshair_tint();
+        if c.custom && c.pack {
+            if let GuiDraw::Sprite {
+                x,
+                y,
+                w: width,
+                h: height,
+                color,
+                blend,
+                ..
+            } = sprite
+            {
+                let size = i32::from(c.pack_size);
+                *x = (w - size) / 2;
+                *y = (h - size) / 2;
+                *width = size;
+                *height = size;
+                if !c.invert || tint.is_some() {
+                    *blend = Blend::Textured;
+                }
+                if let Some(tint) = tint {
+                    *color = tint.argb();
+                }
+            }
+            return false;
+        }
+        if let Some(drawn) = drawn {
             let half = drawn.side as f32 * drawn.unit / 2.0;
             // Around the middle of vanilla's sprite.
             let (left, top) = (
                 ((w - 15) / 2) as f32 + 7.5 - half,
                 ((h - 15) / 2) as f32 + 7.5 - half,
             );
-            for (i, &argb) in drawn.pixels.iter().enumerate() {
-                let [a, r, g, b] = argb.to_be_bytes();
-                if a == 0 {
-                    continue;
-                }
-                let x = left + (i % drawn.side) as f32 * drawn.unit;
-                let y = top + (i / drawn.side) as f32 * drawn.unit;
-                let area = [x, y, drawn.unit, drawn.unit];
-                if argb == horizon_hooks::look::INVERT {
-                    let blend = horizon_client::hud::Blend::Invert;
-                    batch.fill_native(&self.gui.atlas, area, u32::MAX, blend);
-                } else {
-                    let colour = rgba(r, g, b, a);
-                    batch.fill(&self.gui.atlas, x, y, drawn.unit, drawn.unit, colour);
+            // Combine adjacent ink so even a filled 63-square costs one quad per row.
+            for (row, pixels) in drawn.pixels.chunks_exact(drawn.side).enumerate() {
+                let mut column = 0;
+                for run in pixels.chunk_by(|a, b| a == b) {
+                    let x = left + column as f32 * drawn.unit;
+                    column += run.len();
+                    if run[0] >> 24 == 0 {
+                        continue;
+                    }
+                    let y = top + row as f32 * drawn.unit;
+                    let width = run.len() as f32 * drawn.unit;
+                    let inverted = run[0] == horizon_hooks::look::INVERT;
+                    if inverted && c.invert && tint.is_none() {
+                        batch.fill_native(
+                            &self.gui.atlas,
+                            [x, y, width, drawn.unit],
+                            u32::MAX,
+                            horizon_client::hud::Blend::Invert,
+                        );
+                    } else {
+                        let base = if inverted { u32::MAX } else { run[0] };
+                        let [a, r, g, b] = tint.map_or(base, Colour::argb).to_be_bytes();
+                        batch.fill(&self.gui.atlas, x, y, width, drawn.unit, rgba(r, g, b, a));
+                    }
                 }
             }
-            return;
+            return true;
         }
-        let mut c = self.settings.extras.pvp.crosshair;
-        if let Some(hover) = c.hover
-            && self.crosshair_living() == Some(true)
-        {
-            c.colour = hover;
-        }
+        c.colour = tint.unwrap_or(c.colour);
         let (cx, cy) = ((w - 15) / 2 + 7, (h - 15) / 2 + 7);
         let atlas = &self.gui.atlas;
         let (shape, rim) = self.pvp.crosshair.runs(&c);
@@ -140,10 +200,11 @@ impl Game<'_> {
             fill(batch, run, rgba(0, 0, 0, 255), false);
         }
         let [a, r, g, b] = c.colour.argb().to_be_bytes();
-        let invert = c.colour == Colour::Inverted;
+        let invert = c.invert && c.colour == Colour::Inverted;
         for run in shape {
             fill(batch, run, rgba(r, g, b, a), invert);
         }
+        true
     }
     /// The block outline's fill: each box of the targeted block's shape (`getShape`, the boxes
     /// the outline's edges come from) as translucent faces drawn after translucent terrain,

@@ -371,22 +371,13 @@ impl Game<'_> {
                 self.gui_layer("minecraft:crosshair", batch, |g, batch| {
                     // The custom crosshair takes the sprite's place (the first draw); the
                     // attack indicator stays.
-                    if g.custom_crosshair() {
-                        g.draw_custom_crosshair(batch, wi, hi);
-                        hud_layout::paint_with_scratch(
-                            batch,
-                            &g.gui.atlas,
-                            &draws[1..],
-                            &mut glyph_scratch,
-                        );
-                    } else {
-                        hud_layout::paint_with_scratch(
-                            batch,
-                            &g.gui.atlas,
-                            &draws,
-                            &mut glyph_scratch,
-                        );
-                    }
+                    let replaced = g.draw_custom_crosshair(batch, wi, hi, &mut draws[0]);
+                    hud_layout::paint_with_scratch(
+                        batch,
+                        &g.gui.atlas,
+                        &draws[usize::from(replaced)..],
+                        &mut glyph_scratch,
+                    );
                 });
             }
             self.gui_layer("minecraft:hotbar", batch, |g, batch| {

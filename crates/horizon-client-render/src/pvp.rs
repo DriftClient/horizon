@@ -322,8 +322,14 @@ pub struct Crosshair {
     pub outline: bool,
     /// A dot in the middle.
     pub dot: bool,
-    /// The colour while the crosshair is over a living entity; `None` keeps `colour`.
+    /// Tint over players and enemies, and over other visible mobs.
     pub hover: Option<Colour>,
+    pub passive: Option<Colour>,
+    /// Use the active pack's full sprite at this GUI size.
+    pub pack: bool,
+    pub pack_size: u8,
+    /// Allow the pack sprite or inverted ink to blend against the world.
+    pub invert: bool,
 }
 pub const SIZES: (u8, u8) = (1, 12);
 pub const GAPS: (u8, u8) = (0, 8);
@@ -340,6 +346,10 @@ impl Default for Crosshair {
             outline: false,
             dot: false,
             hover: None,
+            passive: None,
+            pack: false,
+            pack_size: 15,
+            invert: true,
         }
     }
 }
@@ -1200,6 +1210,15 @@ impl Pvp {
             "crosshairColour" => c.colour = Colour::parse(value).unwrap_or(c.colour),
             "crosshairOutline" => c.outline = flag(value, c.outline),
             "crosshairDot" => c.dot = flag(value, c.dot),
+            "crosshairPack" => c.pack = flag(value, c.pack),
+            "crosshairPackSize" => c.pack_size = num(value, (5, 63), c.pack_size),
+            "crosshairInvert" => c.invert = flag(value, c.invert),
+            "crosshairPassive" => {
+                c.passive = match value {
+                    "off" => None,
+                    v => Colour::parse(v).or(c.passive),
+                }
+            }
             "crosshairHover" => {
                 c.hover = match value {
                     "off" => None,
@@ -1333,7 +1352,7 @@ impl Pvp {
         let c = &self.crosshair;
         let _ = write!(
             out,
-            "crosshair:{}\ncrosshairShape:{}\ncrosshairSize:{}\ncrosshairGap:{}\ncrosshairThickness:{}\ncrosshairColour:{}\ncrosshairOutline:{}\ncrosshairDot:{}\ncrosshairHover:{}\n",
+            "crosshair:{}\ncrosshairShape:{}\ncrosshairSize:{}\ncrosshairGap:{}\ncrosshairThickness:{}\ncrosshairColour:{}\ncrosshairOutline:{}\ncrosshairDot:{}\ncrosshairHover:{}\ncrosshairPassive:{}\ncrosshairPack:{}\ncrosshairPackSize:{}\ncrosshairInvert:{}\n",
             c.custom,
             c.shape.name(),
             c.size,
@@ -1343,6 +1362,10 @@ impl Pvp {
             c.outline,
             c.dot,
             off_or(c.hover),
+            off_or(c.passive),
+            c.pack,
+            c.pack_size,
+            c.invert,
         );
         let (o, h) = (&self.outline, &self.hit);
         let _ = write!(
@@ -2070,6 +2093,36 @@ mod tests {
         // (left of it, between, right of it) except where the arms meet it.
         assert!(rim.iter().all(|&(x0, _, x1)| x1 > x0));
         assert!(rim.iter().any(|&(_, y, _)| y == -8) && rim.iter().any(|&(_, y, _)| y == 8));
+    }
+
+    #[test]
+    fn pack_crosshair_and_independent_target_colours_round_trip() {
+        let mut p = Pvp::default();
+        for (key, value) in [
+            ("crosshairPack", "true"),
+            ("crosshairInvert", "false"),
+            ("crosshairPackSize", "200"),
+            ("crosshairHover", "red"),
+            ("crosshairPassive", "#FFABCDEF"),
+        ] {
+            assert!(p.parse_line(key, value));
+        }
+        let c = p.crosshair;
+        assert!(c.pack && !c.invert);
+        assert_eq!(c.pack_size, 63);
+        assert_eq!(c.hover, Some(Colour::Red));
+        assert_eq!(c.passive, Some(Colour::Custom(0xffabcdef)));
+        let mut text = String::new();
+        p.serialize(&mut text);
+        let mut back = Pvp::default();
+        for line in text.lines() {
+            let (k, v) = line.split_once(':').unwrap();
+            assert!(back.parse_line(k, v));
+        }
+        assert_eq!(back.crosshair, c);
+        assert!(back.parse_line("crosshairPassive", "off"));
+        assert_eq!(back.crosshair.passive, None);
+        assert_eq!(back.crosshair.hover, c.hover);
     }
 
     #[test]
