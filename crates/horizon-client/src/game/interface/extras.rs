@@ -12,7 +12,10 @@ use horizon_client::{
     hud::{HudBatch, MINIMAP_SPRITE},
     minimap::{self, Layer, Minimap, View},
 };
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 use winit::event::MouseButton;
 
 #[derive(Default)]
@@ -24,11 +27,15 @@ pub(super) struct ExtrasState {
     minimap: Minimap,
     /// The options last given to `horizon_hooks::options`, with toggle sprint and sneak.
     published: Option<(horizon_client::extras::Extras, bool, bool)>,
+    /// When `horizon_hooks::options` last changed something the files do not have yet.
+    unsaved: Option<Instant>,
     /// The dimension the minimap's tiles belong to.
     minimap_dim: Option<Dim>,
     /// Captured before pre listeners; shared by the draw and post listeners.
     pub(super) frame_partial_ticks: Option<(f32, f32)>,
 }
+/// How long options changed through `horizon_hooks::options` rest before they are saved.
+const OPTIONS_REST: Duration = Duration::from_millis(500);
 /// CPU time the minimap's tiles may take per frame.
 const MINIMAP_BUDGET: Duration = Duration::from_micros(300);
 
@@ -210,6 +217,16 @@ impl Game<'_> {
             (factor, e.zoom_smooth, turn)
         })
     }
+    fn save_attached_options(&mut self) {
+        self.extras.unsaved = None;
+        self.settings.save(&Self::options_path());
+    }
+    /// The game closes: what [`Self::attached_options`] has not written yet.
+    pub(in crate::game) fn flush_attached_options(&mut self) {
+        if horizon_hooks::options::engine::take_save() || self.extras.unsaved.is_some() {
+            self.save_attached_options();
+        }
+    }
     /// `horizon_hooks::options`: the changes the executable asked for, checked by the file's own
     /// parser, and the values in effect.
     fn attached_options(&mut self) {
@@ -251,7 +268,12 @@ impl Game<'_> {
                 }
             }
             self.settings.extras = horizon_client::extras::Extras::parse(&text);
-            self.settings.save(&Self::options_path());
+            self.extras.unsaved = Some(Instant::now());
+        }
+        // A dragged slider changes its option in every frame.
+        let rested = |since: Instant| since.elapsed() >= OPTIONS_REST;
+        if engine::take_save() || self.extras.unsaved.is_some_and(rested) {
+            self.save_attached_options();
         }
         let s = &self.settings;
         if self

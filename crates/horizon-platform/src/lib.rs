@@ -115,7 +115,7 @@ pub mod look {
 
 /// The game's extra options for an executable that shows them itself (`horizon_hooks::options`).
 pub mod options {
-    pub use horizon_hooks::options::{attach, get, items, set};
+    pub use horizon_hooks::options::{attach, get, items, save, set};
 }
 
 /// The full benchmark, for an executable that shows how it goes (`horizon_hooks::benchmark`).

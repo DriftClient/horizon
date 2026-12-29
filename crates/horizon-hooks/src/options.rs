@@ -1,8 +1,8 @@
 //! The game's extra options (`horizon-extras.txt`) for a crate above the engine that shows them
 //! its own way: it asks for a value and reads what is in effect, per seat, as the file's
 //! `key:value` text. The engine checks every value as it checks the file's, applies the changes
-//! at the next frame and saves them with the player's settings. With no [`attach`] nothing here
-//! runs.
+//! at the next frame and saves them with the player's settings once they rest, or at the next
+//! frame after [`save`]. With no [`attach`] nothing here runs.
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +12,7 @@ static ATTACHED: AtomicBool = AtomicBool::new(false);
 #[derive(Default)]
 struct Seat {
     asked: Vec<(String, String)>,
+    save: bool,
     values: HashMap<String, String>,
     text: String,
     items: Vec<(String, String)>,
@@ -43,6 +44,11 @@ pub fn set(key: &str, value: &str) {
     with(|seat| seat.asked.push((key.to_owned(), value.to_owned())));
 }
 
+/// Have the settings files written at the next frame, those of the settings stores included.
+pub fn save() {
+    with(|seat| seat.save = true);
+}
+
 /// An option's value as last applied; `None` before the first frame or for an unknown key.
 pub fn get(key: &str) -> Option<String> {
     with(|seat| seat.values.get(key).cloned())
@@ -66,6 +72,11 @@ pub mod engine {
     /// The changes asked for since the last call, in order.
     pub fn take() -> Vec<(String, String)> {
         with(|seat| std::mem::take(&mut seat.asked))
+    }
+
+    /// Whether [`super::save`] was called since the last call.
+    pub fn take_save() -> bool {
+        with(|seat| std::mem::take(&mut seat.save))
     }
 
     /// Whether [`super::items`] ends with `last`, so the engine lists them again only on a change.
@@ -107,6 +118,13 @@ mod tests {
         set("hudFps", "a\nb");
         assert_eq!(engine::take(), [("hudFps".to_owned(), "true".to_owned())]);
         assert!(engine::take().is_empty());
+        assert!(
+            !engine::take_save(),
+            "a change alone does not ask for a save"
+        );
+        save();
+        assert!(engine::take_save());
+        assert!(!engine::take_save());
         engine::publish("hudFps:true\nzoomKey:key.keyboard.c\n".to_owned());
         assert_eq!(get("hudFps").as_deref(), Some("true"));
         assert_eq!(get("zoomKey").as_deref(), Some("key.keyboard.c"));
