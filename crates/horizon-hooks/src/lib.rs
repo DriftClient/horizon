@@ -172,6 +172,8 @@ pub struct Server<'a> {
     pub name: &'a str,
     /// Found on the local network.
     pub lan: bool,
+    /// Joined from Realms, whose addresses are for one visit.
+    pub realm: bool,
 }
 
 impl<'a> Server<'a> {
@@ -180,6 +182,7 @@ impl<'a> Server<'a> {
             address,
             name,
             lan,
+            realm: false,
         }
     }
 }
