@@ -776,6 +776,10 @@ fn draw_clean_boot(atlas: &HudAtlas, batch: &mut HudBatch) {
         .get_or_init(std::time::Instant::now)
         .elapsed()
         .as_secs_f32();
+    draw_clean_boot_at(atlas, batch, elapsed);
+}
+
+fn draw_clean_boot_at(atlas: &HudAtlas, batch: &mut HudBatch, elapsed: f32) {
     batch.fill(
         atlas,
         0.0,
@@ -786,10 +790,11 @@ fn draw_clean_boot(atlas: &HudAtlas, batch: &mut HudBatch) {
     );
     let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
     let size = (ui.w / 20.0).clamp(display(), 64.0);
+    let line_h = (size * 1.45).round();
     let bar_w = (ui.w * 0.18).clamp(160.0, 260.0);
     let bar_h = 4.0;
     let gap = (size * 0.45).clamp(16.0, 28.0);
-    let block = size * 1.2 + gap + bar_h;
+    let block = line_h + gap + bar_h;
     let top = (ui.h - block) / 2.0;
     ui.text_centered(
         Face::SemiBold,
@@ -800,19 +805,26 @@ fn draw_clean_boot(atlas: &HudAtlas, batch: &mut HudBatch) {
         crate::window::window_title(),
     );
     let bar_x = (ui.w - bar_w) / 2.0;
-    let bar_y = top + size * 1.2 + gap;
-    ui.finish();
-    batch.fill(atlas, bar_x, bar_y, bar_w, bar_h, color::hex(0x282838, 255));
+    let bar_y = top + line_h + gap;
+    ui.rounded(
+        bar_x,
+        bar_y,
+        bar_w,
+        bar_h,
+        bar_h / 2.0,
+        color::hex(0x282838, 255),
+    );
     let pill_w = bar_w * 0.25;
     let turn = (elapsed * 2.4).sin() * 0.5 + 0.5;
-    batch.fill(
-        atlas,
+    ui.rounded(
         bar_x + (bar_w - pill_w) * turn,
         bar_y,
         pill_w,
         bar_h,
+        bar_h / 2.0,
         color::hex(0x5A57FF, 255),
     );
+    ui.finish();
 }
 
 /// The wordmark with its tagline, centred.
@@ -1032,6 +1044,84 @@ mod tests {
         let mut batch = HudBatch::scratch([1280, 720]);
         draw_boot_log(&atlas, &mut batch, &[]);
         assert!(batch.vertices.is_empty() && batch.patches.is_empty());
+        reset_atlas();
+    }
+
+    #[test]
+    fn the_clean_boot_screen_centres_the_wordmark_and_bar_at_every_scale() {
+        reset_atlas();
+        let atlas = HudAtlas::boot();
+        let bounds = |batch: &HudBatch, want: u32| -> Option<(f32, f32, f32, f32)> {
+            batch
+                .vertices
+                .iter()
+                .filter(|v| v.color == want)
+                .fold(None, |acc, v| {
+                    Some(match acc {
+                        None => (v.pos[0], v.pos[1], v.pos[0], v.pos[1]),
+                        Some((x0, y0, x1, y1)) => (
+                            x0.min(v.pos[0]),
+                            y0.min(v.pos[1]),
+                            x1.max(v.pos[0]),
+                            y1.max(v.pos[1]),
+                        ),
+                    })
+                })
+        };
+        let bg = color::hex(0x0B0B12, 255);
+        let text = color::hex(0xF3F4F8, 255);
+        let track = color::hex(0x282838, 255);
+        let pill = color::hex(0x5A57FF, 255);
+        for (size, scale) in [
+            ([1280, 720], 1),
+            ([1280, 720], 2),
+            ([1280, 720], 3),
+            ([1280, 720], 4),
+            ([1920, 1080], 2),
+            ([1920, 1080], 3),
+            ([854, 480], 1),
+            ([854, 480], 2),
+        ] {
+            for elapsed in [0.0_f32, 0.65, 1.3] {
+                let mut batch = HudBatch::new(
+                    size,
+                    crate::hud::GuiScale {
+                        requested: scale,
+                        unicode: false,
+                    },
+                );
+                draw_clean_boot_at(&atlas, &mut batch, elapsed);
+                let (bw, bh) = (batch.width, batch.height);
+                assert_eq!(bounds(&batch, bg), Some((0.0, 0.0, bw, bh)));
+                assert_eq!(bounds(&batch, BOOT_LOG), None);
+
+                let (tx0, ty0, tx1, ty1) = bounds(&batch, text).expect("title quads");
+                let (rx0, ry0, rx1, ry1) = bounds(&batch, track).expect("track quads");
+                let (px0, py0, px1, py1) = bounds(&batch, pill).expect("pill quads");
+
+                assert!(
+                    ((tx0 + tx1) / 2.0 - bw / 2.0).abs() <= 1.0,
+                    "title not centred at {size:?} scale {scale}: ({tx0}, {tx1}) vs {bw}"
+                );
+                assert!(
+                    rx0 >= 0.0 && rx1 <= bw && ry0 >= 0.0 && ry1 <= bh,
+                    "track out of bounds at {size:?} scale {scale}: ({rx0}, {ry0}, {rx1}, {ry1}) vs ({bw}, {bh})"
+                );
+                assert!(
+                    ((rx0 + rx1) / 2.0 - bw / 2.0).abs() <= 1.0,
+                    "track not centred at {size:?} scale {scale}: ({rx0}, {rx1}) vs {bw}"
+                );
+                assert!(
+                    ry0 > ty1,
+                    "track should sit below title at {size:?} scale {scale}: {ry0} <= {ty1}"
+                );
+                assert!(
+                    px0 >= rx0 - 0.01 && px1 <= rx1 + 0.01 && py0 >= ry0 - 0.01 && py1 <= ry1 + 0.01,
+                    "pill outside track at {size:?} scale {scale} elapsed {elapsed}: ({px0}, {py0}, {px1}, {py1}) vs ({rx0}, {ry0}, {rx1}, {ry1})"
+                );
+                let _ = ty0;
+            }
+        }
         reset_atlas();
     }
 
