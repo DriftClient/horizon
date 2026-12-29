@@ -28,6 +28,8 @@ use std::sync::Arc;
 /// the list's view.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Columns {
+    side_w: f32,
+    pad: f32,
     pub(crate) side_x: f32,
     pub(crate) side_y: f32,
     pub(crate) plate: [f32; 4],
@@ -46,10 +48,9 @@ const NOTE_LINE_H: f32 = 10.0;
 /// The strip's text from its left edge, and its first line (the name) from its top.
 const DOCK_INSET: f32 = 12.0;
 const DOCK_NAME_Y: f32 = 8.0;
-/// Where words over or under the list begin, on a plate whose left edge is `x`. A skin has them in
-/// line with those on its cards.
+/// Left edge of the description, with the same inset as its right edge.
 fn dock_left(x: f32) -> f32 {
-    ui::sizes().map_or(x + DOCK_INSET, |_| x + LIST_INSET + style::INSET)
+    x + DOCK_INSET
 }
 /// The list from its plate's left edge.
 const LIST_INSET: f32 = 8.0;
@@ -65,24 +66,45 @@ const MIN_LIST_H: f32 = 60.0;
 const FOOT_GAP: f32 = 4.0;
 impl Columns {
     pub(crate) fn of(w: f32, h: f32) -> Self {
-        let side_w = style::CONTROL_W;
-        let gap = if w >= 560.0 { 16.0 } else { 8.0 };
-        let pw = (w - 16.0 - side_w - gap).min(432.0).floor();
-        let side_x = ((w - side_w - gap - pw) / 2.0).floor();
-        let px = side_x + side_w + gap;
-        // A short screen (a 720p window at scale 3) gives the margin to the list.
-        let side_y = if h >= style::TITLED { 24.0 } else { 8.0 };
-        let dock = [px, h - 8.0 - style::DOCK_H, pw, style::DOCK_H];
-        let plate = [px, side_y, pw, dock[1] - 4.0 - side_y];
+        // A skinned sidebar includes its own padding. Keep the control column on
+        // the right independent of the width available to navigation.
+        let skinned = ui::sizes().is_some();
+        let pad = if skinned { LIST_INSET } else { 0.0 };
+        let side_w = if skinned && w < 400.0 {
+            96.0
+        } else {
+            style::CONTROL_W
+        };
+        let gap = if !skinned && w >= 560.0 { 16.0 } else { 8.0 };
+        let margin = if skinned && h >= style::TITLED {
+            16.0
+        } else {
+            8.0
+        };
+        let across = side_w + 2.0 * pad + gap;
+        let pw = (w - 2.0 * margin - across).min(432.0).floor();
+        let origin = ((w - across - pw) / 2.0).floor();
+        let side_x = origin + pad;
+        let px = origin + across;
+        let side_y = if !skinned && h >= style::TITLED {
+            24.0
+        } else {
+            margin
+        };
+        let dock = [px, h - margin - style::DOCK_H, pw, style::DOCK_H];
+        let gutter = if skinned { gap } else { 4.0 };
+        let plate = [px, side_y, pw, dock[1] - gutter - side_y];
         let list_x = px + LIST_INSET;
         Self {
+            side_w,
+            pad,
             side_x,
             side_y,
             plate,
             dock,
             list_x,
             list_w: pw - 16.0 - style::SCROLLER_W - 2.0,
-            top: side_y + 30.0,
+            top: side_y + if skinned { 26.0 } else { 30.0 },
             bottom: plate[1] + plate[3] - 6.0,
             note_lines: NOTE_LINES,
         }
@@ -105,7 +127,7 @@ impl Columns {
         [
             self.side_x,
             self.side_y + 26.0,
-            style::CONTROL_W,
+            self.side_w,
             style::search_h(),
         ]
     }
@@ -121,30 +143,45 @@ impl Columns {
     pub(crate) fn bar_x(&self) -> f32 {
         self.plate[0] + self.plate[2] - 8.0 - style::SCROLLER_W
     }
+    fn page_step(&self) -> f32 {
+        if self.pad == 0.0 {
+            return style::page_h()[1];
+        }
+        let available = self.button(1)[1] - FOOT_GAP - self.page_top();
+        (available / 6.0).floor().clamp(16.0, 23.0)
+    }
+    fn page_top(&self) -> f32 {
+        let [_, y, _, h] = self.search();
+        y + h + if self.pad > 0.0 { 6.0 } else { 14.0 }
+    }
     /// The `i`th place in the page list, under the search field: a page, or a line naming the
     /// pages under it.
     pub(crate) fn page(&self, i: usize) -> [f32; 4] {
         [
             self.side_x,
-            self.side_y + 40.0 + style::search_h() + i as f32 * style::page_h()[1],
-            style::CONTROL_W,
-            style::page_h()[0],
+            self.page_top() + i as f32 * self.page_step(),
+            self.side_w,
+            if self.pad > 0.0 {
+                self.page_step() - 1.0
+            } else {
+                style::page_h()[0]
+            },
         ]
     }
     /// How many places the page list has room for, from its first down to above Undo.
     pub(crate) fn page_room(&self) -> usize {
         let room = self.button(1)[1] - FOOT_GAP - self.page(0)[1];
-        (room / style::page_h()[1]).floor().max(0.0) as usize
+        (room / self.page_step()).floor().max(0.0) as usize
     }
     /// Done (`0`), and Undo over it (`1`): under the page list, level with the strip.
     pub(crate) fn button(&self, i: usize) -> [f32; 4] {
-        let foot = self.dock[1] + self.dock[3] - style::button_h();
+        let foot = self.dock[1] + self.dock[3] - self.pad - style::button_h();
         let y = if i == 0 {
             foot
         } else {
             foot - FOOT_GAP - style::button_h()
         };
-        [self.side_x, y, style::CONTROL_W, style::button_h()]
+        [self.side_x, y, self.side_w, style::button_h()]
     }
     /// A row's control column: its button, tick box or slider.
     pub(crate) fn track(&self) -> (f32, f32) {
@@ -252,7 +289,7 @@ pub(crate) fn backdrop(batch: &mut HudBatch, atlas: &HudAtlas, in_world: bool) {
 /// The mark and the screen's name over the search field.
 pub(crate) fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title: &str) {
     let (x, y) = (cols.side_x, cols.side_y);
-    let area = [x, y, style::CONTROL_W, 20.0];
+    let area = [x, y + 3.0, cols.side_w, 20.0];
     if style::skinned(batch, ui::Look::Heading, area, [title, ""], (false, true)) {
         return;
     }
@@ -289,14 +326,21 @@ pub(crate) fn page_tab(
     if open && draw_open_bg {
         style::open_page(batch, atlas, rect);
     }
+    if open {
+        ui::skinned(batch, "widget/page_current", rect, u32::MAX);
+    }
+    if hover && has && !open {
+        ui::skinned(batch, "widget/page_hover", rect, u32::MAX);
+    }
     let color = match (open || hover, has) {
         (true, _) => style::WHITE,
         (false, true) => style::soft(),
         (false, false) => style::muted(),
     };
     let ty = py + ((ph - 8.0) / 2.0).floor();
-    let inset = style::inset(8.0);
-    let name = Text::literal(style::fit(atlas, name, pw - inset - 4.0));
+    let inset = 8.0;
+    let end = if ui::sizes().is_some() { 18.0 } else { 4.0 };
+    let name = Text::literal(style::fit(atlas, name, pw - inset - end));
     batch.text_styled(atlas, &name, px + inset, ty, color, true);
     if focused {
         style::ring(batch, atlas, rect, style::WHITE);
@@ -313,11 +357,15 @@ pub(crate) fn search_field(
     focused: bool,
 ) {
     let rect = cols.search();
-    style::well(batch, atlas, rect);
+    let custom = ui::skinned(batch, "widget/search", rect, u32::MAX);
+    if !custom {
+        style::well(batch, atlas, rect);
+    }
     search.focused = focused;
     let [x, y, w, h] = rect;
     let clear = cols.clear();
-    (search.x, search.y) = (x + style::inset(5.0), y + ((h - 8.0) / 2.0).floor());
+    let inset = if custom { 20.0 } else { style::inset(5.0) };
+    (search.x, search.y) = (x + inset, y + ((h - 8.0) / 2.0).floor());
     search.width = clear[0] - search.x;
     search.text_color = style::WHITE;
     // The whole field, but for the clear button while it shows: a click there must not press it.
@@ -335,7 +383,7 @@ pub(crate) fn search_field(
     let hovered = search.hovered_at(cursor);
     search.draw_hovered(batch, atlas, None, hovered);
     if search.value.is_empty() && !focused {
-        let hint = Text::literal(search.message.clone());
+        let hint = Text::literal(style::fit(atlas, &search.message, w - inset - 4.0));
         batch.text_styled(atlas, &hint, search.x, search.y, style::muted(), true);
     }
     if !search.value.is_empty() {
@@ -361,6 +409,10 @@ pub(crate) fn search_field(
 /// The open page's name (or the search's) and rule, over its already-painted plate.
 pub(crate) fn plate(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, heading: &str) {
     let [px, py, pw, _] = cols.plate;
+    let area = [cols.list_x, py + 3.0, cols.list_w, 20.0];
+    if style::skinned(batch, ui::Look::Heading, area, [heading, ""], (false, true)) {
+        return;
+    }
     let heading = Text::literal(style::fit(atlas, heading, pw - 24.0));
     let x = dock_left(px);
     batch.text_styled(atlas, &heading, x, py + 10.0, style::WHITE, true);
@@ -2548,9 +2600,9 @@ impl<S: Screen + Default> Hosted for Shell<S> {
         backdrop(batch, atlas, in_world);
         // Optional skin surface behind the navigation, including the footer buttons.
         let side = [
-            cols.side_x - 4.0,
+            cols.side_x - cols.pad,
             cols.side_y,
-            style::CONTROL_W + 8.0,
+            cols.side_w + 2.0 * cols.pad,
             cols.dock[1] + cols.dock[3] - cols.side_y,
         ];
         ui::skinned(batch, "widget/sidebar", side, u32::MAX);
