@@ -304,11 +304,8 @@ impl Game<'_> {
         // (`yRotO`/`xRotO`), as the local tick does; `tick` returns before it
         // reaches its own write when this window is a server client.
         self.rope_rot_old = (self.yaw, self.pitch);
-        // Only a private integrated world's own creative player may scale flight.
         let flight = horizon_hooks::hud::engine::presenter().map_or(1.0, |presenter| {
-            let active = self.integrated.is_some()
-                && !self.is_multiplayer_server()
-                && !self.replay.playing()
+            let active = !self.replay.playing()
                 && self.mode == horizon_client::command::args::GameMode::Creative
                 && self.riding.is_none()
                 && self.sleeping.is_none()

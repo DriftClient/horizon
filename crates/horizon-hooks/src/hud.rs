@@ -187,7 +187,7 @@ pub trait Presenter: Sync {
     fn action(&self, _mapping: &'static str) -> bool {
         false
     }
-    /// Local flight multiplier for private creative worlds. Called once per movement
+    /// Local flight multiplier for Creative mode. Called once per movement
     /// tick, including inactive ticks so temporary choices can be cleared. The
     /// engine checks permission and supplies the state of registered mappings.
     fn creative_flight(&self, _active: bool, _down: &dyn Fn(&str) -> bool) -> f32 {
