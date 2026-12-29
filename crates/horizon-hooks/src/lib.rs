@@ -31,6 +31,7 @@ pub mod mod_links;
 pub mod options;
 pub mod pages;
 pub mod perf;
+pub mod pictures;
 pub mod players;
 mod registry;
 pub mod resources;
@@ -175,7 +176,11 @@ pub struct Server<'a> {
 
 impl<'a> Server<'a> {
     pub fn new(address: &'a str, name: &'a str, lan: bool) -> Self {
-        Self { address, name, lan }
+        Self {
+            address,
+            name,
+            lan,
+        }
     }
 }
 

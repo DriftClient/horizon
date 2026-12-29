@@ -297,6 +297,11 @@ impl Canvas for OverlayCanvas<'_, '_> {
             self.image = Some(image);
         }
     }
+    fn share_image(&mut self, sheet: &horizon_hooks::pictures::Sheet<'_>) {
+        if let Some(image) = Picture::shared(sheet) {
+            self.image = Some(image);
+        }
+    }
 
     fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32) {
         if let Some(image) = &self.image {

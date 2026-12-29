@@ -100,6 +100,9 @@ pub trait Stage {
     /// The presenter's own picture, as an overlay screen's
     /// ([`crate::screens::Canvas::set_image`]); kept while the game lives.
     fn set_image(&mut self, width: u32, height: u32, rgba: &[u8]);
+    /// Draw from this picture instead, which every surface shares ([`crate::pictures`]). Call it
+    /// again when the picture changed.
+    fn share_image(&mut self, _sheet: &crate::pictures::Sheet<'_>) {}
     fn has_image(&self) -> bool;
     fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32);
     /// A rectangle drawn with the executable's own shader (`crate::shaders::Pane`).

@@ -500,6 +500,11 @@ fn with_skin(
                 self.image = Some(image);
             }
         }
+        fn share_image(&mut self, sheet: &horizon_hooks::pictures::Sheet<'_>) {
+            if let Some(image) = Picture::shared(sheet) {
+                self.image = Some(image);
+            }
+        }
         fn has_image(&self) -> bool {
             self.image.is_some()
         }

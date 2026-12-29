@@ -4225,7 +4225,7 @@ pub struct HudRenderer {
     /// Made with the first pane; whether this part of the frame was looked at.
     pub(crate) panes: Option<crate::pane::PanePass>,
     pub(crate) panes_seen: bool,
-    pictures: HashMap<u64, (Arc<pictures::Picture>, wgpu::BindGroup)>,
+    pictures: HashMap<u64, pictures::Shown>,
     dynamic_groups: HashMap<u32, (u64, wgpu::BindGroup)>,
     dynamic_missing_group: Option<wgpu::BindGroup>,
     pub sprite_animations: Vec<(Rect, crate::sprites::SpriteAnimation, (usize, usize, u32))>,

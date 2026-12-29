@@ -118,6 +118,11 @@ pub mod options {
     pub use horizon_hooks::options::{attach, default_language, get, items, save, set};
 }
 
+/// The picture several surfaces draw from (`horizon_hooks::pictures`).
+pub mod pictures {
+    pub use horizon_hooks::pictures::{Change, Sheet};
+}
+
 /// The full benchmark, for an executable that shows how it goes (`horizon_hooks::benchmark`).
 pub mod benchmark {
     pub use horizon_hooks::benchmark::{Doing, Run, result, run, show_in};

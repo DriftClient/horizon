@@ -81,6 +81,9 @@ pub trait Canvas {
     /// The screen's own picture: `width` × `height` RGBA, kept until the screen closes or gives
     /// another. Ignored unless `rgba` has that size.
     fn set_image(&mut self, _width: u32, _height: u32, _rgba: &[u8]) {}
+    /// Draw from this picture instead, which every surface shares ([`crate::pictures`]). Call it
+    /// again when the picture changed.
+    fn share_image(&mut self, _sheet: &crate::pictures::Sheet<'_>) {}
     /// A quad of the screen's picture, smoothly filtered: `uv` from 0 to 1, tinted by `argb`.
     fn textured(&mut self, _points: [[f32; 2]; 4], _uv: [[f32; 2]; 4], _argb: u32) {}
     /// A rectangle drawn with the executable's own shader (`crate::shaders::Pane`).

@@ -2,7 +2,7 @@
 //! the renderer keep decoded pixels/textures alive, so leaving the screen frees both.
 use super::*;
 use std::sync::{
-    Weak,
+    Mutex, Weak,
     atomic::{AtomicU64, Ordering},
 };
 
@@ -12,7 +12,26 @@ pub struct Picture {
     pub(super) height: u32,
     pub(super) pixels: Vec<u8>,
     pub(super) flags: TextureFlags,
+    /// What was filled after `pixels`, in order. Only grows.
+    pub(super) patches: Mutex<Vec<Patch>>,
 }
+
+/// A filled part of a shared picture: left, top, width and height, and its pixels.
+pub(super) struct Patch {
+    area: [u32; 4],
+    pixels: Vec<u8>,
+}
+
+/// A picture on the graphics card, and how many of its patches are.
+pub(super) struct Shown {
+    pub(super) picture: Arc<Picture>,
+    pub(super) group: wgpu::BindGroup,
+    texture: wgpu::Texture,
+    patched: usize,
+}
+
+/// The picture surfaces share, with its id and the version of it that `patches` reach.
+static SHARED: Mutex<Option<(u64, u64, Arc<Picture>)>> = Mutex::new(None);
 
 /// See `horizon_hooks::widgets::Skin::tones`.
 type Tones = [u32; 7];
@@ -127,6 +146,7 @@ impl Cache {
                     height: 16,
                     pixels: missing_image(),
                     flags: TextureFlags::default(),
+                    patches: Default::default(),
                 })
             })
             .clone()
@@ -178,6 +198,7 @@ impl Cache {
             height,
             pixels,
             flags,
+            patches: Default::default(),
         }))
     }
     /// `name` in the skin's tones; `None` when a resource pack has its own.
@@ -201,6 +222,7 @@ impl Cache {
                     height,
                     pixels,
                     flags: TextureFlags::default(),
+                    patches: Default::default(),
                 }))
             });
         self.toned.insert(name.to_owned(), (tones, picture.clone()));
@@ -234,6 +256,7 @@ impl Cache {
                     height,
                     pixels,
                     flags,
+                    patches: Default::default(),
                 })
             });
         self.entries
@@ -256,8 +279,54 @@ impl Picture {
                     blur: true,
                     clamp: true,
                 },
+                patches: Default::default(),
             })
         })
+    }
+}
+
+impl Picture {
+    /// The picture surfaces share, brought to what `sheet` is.
+    pub fn shared(sheet: &horizon_hooks::pictures::Sheet<'_>) -> Option<Arc<Self>> {
+        let (width, height) = (sheet.width, sheet.height);
+        let whole = u64::from(width) * u64::from(height) * 4;
+        if sheet.rgba.len() as u64 != whole {
+            return None;
+        }
+        let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((id, version, picture)) = &mut *shared
+            && *id == sheet.id
+            && (picture.width, picture.height) == (width, height)
+        {
+            let new = sheet.changes.partition_point(|c| c.version <= *version);
+            let new = sheet.changes[new..]
+                .iter()
+                .filter_map(|change| Patch::cut(sheet, change.area));
+            let mut patches = picture.patches.lock().unwrap_or_else(|e| e.into_inner());
+            patches.extend(new);
+            *version = sheet.version.max(*version);
+            return Some(picture.clone());
+        }
+        let picture = Self::from_rgba(width, height, sheet.rgba.to_vec())?;
+        *shared = Some((sheet.id, sheet.version, picture.clone()));
+        Some(picture)
+    }
+}
+
+impl Patch {
+    /// The pixels of `area`; `None` where it leaves the picture or is empty.
+    fn cut(sheet: &horizon_hooks::pictures::Sheet<'_>, area: [u32; 4]) -> Option<Self> {
+        let [x, y, w, h] = area;
+        let inside = x.checked_add(w)? <= sheet.width && y.checked_add(h)? <= sheet.height;
+        if !inside || w == 0 || h == 0 {
+            return None;
+        }
+        let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
+        for row in y..y + h {
+            let at = (row as usize * sheet.width as usize + x as usize) * 4;
+            pixels.extend_from_slice(&sheet.rgba[at..at + w as usize * 4]);
+        }
+        Some(Self { area, pixels })
     }
 }
 
@@ -515,7 +584,7 @@ impl HudRenderer {
         range: std::ops::Range<u32>,
         coverage: bool,
     ) {
-        if let Some((_, group)) = self.pictures.get(&id) {
+        if let Some(Shown { group, .. }) = self.pictures.get(&id) {
             pass.set_bind_group(0, group, &[]);
             pass.set_pipeline(self.picture_pipeline.get(coverage));
             pass.draw(range, 0..1);
@@ -633,8 +702,8 @@ impl HudRenderer {
         encoder: &mut wgpu::CommandEncoder,
         batch: &HudBatch,
     ) {
-        self.pictures.retain(|id, (picture, _)| {
-            batch.pictures.iter().any(|p| p.id == *id) || Arc::strong_count(picture) > 1
+        self.pictures.retain(|id, shown| {
+            batch.pictures.iter().any(|p| p.id == *id) || Arc::strong_count(&shown.picture) > 1
         });
         self.pack_blit_groups
             .retain(|id, _| self.pictures.contains_key(id));
@@ -644,7 +713,7 @@ impl HudRenderer {
             {
                 continue;
             }
-            self.pictures.entry(picture.id).or_insert_with(|| {
+            let shown = self.pictures.entry(picture.id).or_insert_with(|| {
                 let texture = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("GUI picture"),
                     size: wgpu::Extent3d {
@@ -707,8 +776,21 @@ impl HudRenderer {
                         },
                     ],
                 });
-                (picture.clone(), group)
+                Shown {
+                    picture: picture.clone(),
+                    group,
+                    texture,
+                    patched: 0,
+                }
             });
+            let patches = picture.patches.lock().unwrap_or_else(|e| e.into_inner());
+            for Patch { area, pixels } in &patches[shown.patched..] {
+                let [x, y, width, height] = *area;
+                let mut to = shown.texture.as_image_copy();
+                to.origin = wgpu::Origin3d { x, y, z: 0 };
+                uploads.texture(encoder, to, width, height, pixels);
+            }
+            shown.patched = patches.len();
         }
     }
 }
