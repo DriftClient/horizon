@@ -160,7 +160,7 @@ pub mod title {
 
 /// Who makes the letters of the default font (`horizon_hooks::letters`).
 pub mod letters {
-    pub use horizon_hooks::letters::{Letter, Maker, register, set};
+    pub use horizon_hooks::letters::{Asked, Letter, Maker, Own, own, register, set};
 }
 /// Who draws the shared widgets (`horizon_hooks::widgets`).
 pub mod widgets {

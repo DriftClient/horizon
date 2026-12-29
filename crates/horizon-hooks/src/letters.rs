@@ -5,6 +5,8 @@
 use crate::TooLate;
 use crate::registry::Registry;
 use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// A letter as a picture.
@@ -20,6 +22,24 @@ pub struct Letter {
     pub height: u32,
     /// How much of each pixel is covered, row by row from the top.
     pub cover: Vec<u8>,
+}
+
+/// A letter of the game's own font, as its picture has it: `dense` pixels to a pixel of the font,
+/// which `left` and `up` count as well.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Own {
+    pub letter: Letter,
+    pub dense: f32,
+}
+
+/// What [`own`] answers.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Asked {
+    /// Ask again in a later frame.
+    Soon,
+    /// The game doesn't have it either.
+    Missing,
+    Here(Own),
 }
 
 /// Makes letters.
@@ -56,12 +76,38 @@ pub fn set(on: bool) {
     ON.store(on, Ordering::Relaxed);
 }
 
+/// No more are looked for at once.
+const WISHES: usize = 256;
+/// Letters asked for, and those that were found and not fetched yet.
+static WISHES_OPEN: Mutex<BTreeMap<char, Option<Asked>>> = Mutex::new(BTreeMap::new());
+
+/// The game's own letter `c`, for text an executable draws itself in a typeface that lacks it.
+/// Found by the next frame and given once.
+pub fn own(c: char) -> Asked {
+    let mut wishes = WISHES_OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    if wishes.get(&c).is_some_and(Option::is_some) {
+        return wishes.remove(&c).flatten().unwrap_or(Asked::Soon);
+    }
+    if wishes.len() < WISHES {
+        wishes.entry(c).or_default();
+    }
+    Asked::Soon
+}
+
 /// The engine's side. Only the engine calls it.
 pub mod engine {
     use super::*;
 
     /// Letters are made no larger than this: they have to fit where glyphs are kept.
     const LARGEST: f32 = 24.0;
+
+    /// Finds the letters [`own`] was asked for.
+    pub fn find_own(find: impl Fn(char) -> Option<Own>) {
+        let mut wishes = WISHES_OPEN.lock().unwrap_or_else(|e| e.into_inner());
+        for (c, found) in wishes.iter_mut().filter(|(_, found)| found.is_none()) {
+            *found = Some(find(*c).map_or(Asked::Missing, Asked::Here));
+        }
+    }
 
     /// How letters are made.
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -142,6 +188,19 @@ mod tests {
                 ..Letter::default()
             })
         }
+    }
+
+    #[test]
+    fn the_games_own_letters_come_a_frame_later_and_once() {
+        let found = Own {
+            dense: 2.0,
+            ..Own::default()
+        };
+        assert_eq!((own('語'), own('?')), (Asked::Soon, Asked::Soon));
+        engine::find_own(|c| (c == '語').then(|| found.clone()));
+        assert_eq!(own('語'), Asked::Here(found));
+        assert_eq!(own('?'), Asked::Missing);
+        assert_eq!(own('語'), Asked::Soon, "asked anew");
     }
 
     #[test]

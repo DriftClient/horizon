@@ -24,6 +24,7 @@ use std::{
     },
 };
 
+mod own;
 mod pages;
 pub(crate) use pages::{Baked as PageGlyph, FontPages, PageKind, nearest_repeat};
 #[cfg(test)]
@@ -474,6 +475,7 @@ struct Cache {
     /// Loaded Unihex tables shared across font sets and filter variants that
     /// reference the same archive and `size_overrides`.
     unihex: Unihex,
+    own_sheet: Option<own::Sheet>,
     /// `Font.random`: picks obfuscated glyphs.
     random: horizon_core::random::LegacyRandom,
 }
@@ -1539,6 +1541,7 @@ impl Font {
                 },
                 strips: StripCache::default(),
                 unihex: Unihex::default(),
+                own_sheet: None,
                 // `Font.random`: `RandomSource.create()`.
                 random: crate::random_source::create(),
             }),

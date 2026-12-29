@@ -433,6 +433,14 @@ fn archive_fonts_keep_lazy_unihex_on_the_open_reload_snapshot() {
     assert_eq!(warmed.cache.borrow().unihex.coming.len(), 1);
     assert_eq!(warmed.glyph_in("demo:hex", 'A').advance, 5.0);
     assert!(warmed.cache.borrow().unihex.coming.is_empty());
+    let own = warmed.own_letter('a').unwrap();
+    assert_eq!((own.dense, own.letter.advance), (1.0, 5.0));
+    assert_eq!(
+        (own.letter.width, own.letter.height, own.letter.up),
+        (4, 8, 7)
+    );
+    assert_eq!(own.letter.cover, [255; 32]);
+    assert_eq!(warmed.own_letter('b'), None);
     assert_eq!(metrics.glyph_in("demo:hex", 'A').advance, 5.0);
     assert!(metrics.glyph_in("demo:hex", 'A').rect.is_none());
     let reloaded_source = ResourceSource::archive(&jar).unwrap();
@@ -618,6 +626,40 @@ fn a_bitmap_sheet_outside_font_is_read_from_the_atlas() {
             "{ns}: the atlas sheet is not copied into the run-time region"
         );
     }
+}
+
+/// The game's own sheets are all in the atlas, whose pixels are gone by the time a letter is asked for.
+#[test]
+fn an_own_letter_of_a_stitched_sheet_is_read_from_its_file() {
+    let sheet = png(16, 8, |x, _| x < 2 || (8..14).contains(&x));
+    let atlas = png(32, 16, |x, y| {
+        y >= 8 && (16..18).contains(&x) || y >= 8 && (24..30).contains(&x)
+    });
+    let (_, _, pixels) = crate::hud::decode_bytes(&atlas).unwrap();
+    let def = br#"{"providers":[{"type":"bitmap","file":"minecraft:font/a.png","ascent":7,"chars":["ab"]}]}"#;
+    let root = root(
+        "own-stitched",
+        &[
+            ("assets/minecraft/font/default.json", def),
+            ("assets/minecraft/textures/font/a.png", &sheet),
+        ],
+    );
+    let sprites = crate::hud::SpriteMap::from_iter([(
+        "font/a".to_string(),
+        glyph_rect(16, 8, 16, 8, (32, 16)),
+    )]);
+    let source = ResourceSource::directory(root.clone());
+    let font = Font::load(&source, &sprites, &pixels, (32, 16), (0, 0), white());
+    for (letter, wide) in [('a', 2), ('b', 6), ('a', 2)] {
+        let own = font.own_letter(letter).unwrap();
+        let first: Vec<_> = own.letter.cover[..8].iter().map(|c| *c > 0).collect();
+        assert_eq!(
+            (own.letter.width, own.letter.height, own.dense),
+            (8, 8, 1.0)
+        );
+        assert_eq!(first, std::array::from_fn::<_, 8, _>(|x| x < wide));
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
