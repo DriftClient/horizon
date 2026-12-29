@@ -89,6 +89,12 @@ impl Game<'_> {
             C::CustomPayload(p) if p.channel == horizon_protocol::map_custom_data::CHANNEL => {
                 self.remote_map_custom_data(&p.data);
             }
+            C::CustomPayload(p)
+                if horizon_hooks::policy::engine::packet(
+                    horizon_hooks::seat(),
+                    &p.channel,
+                    &p.data,
+                ) => {}
             // PingDebugMonitor.onPongReceived.
             C::PongResponse(p) => {
                 let delay = self.debug_millis() - p.time;
@@ -125,6 +131,16 @@ impl Game<'_> {
                 }
             }
             C::Login(p) => {
+                let seat = horizon_hooks::seat();
+                horizon_hooks::policy::engine::reset(seat);
+                if let Some((channel, data)) = horizon_hooks::policy::engine::hello() {
+                    self.send(S::CustomPayload(
+                        horizon_protocol::packets::configuration::CustomPayload {
+                            channel: channel.to_owned(),
+                            data: data.to_vec(),
+                        },
+                    ));
+                }
                 // A client's parts, from the tags it plays with.
                 if let Err(e) = self.bind_parts() {
                     log::warn!("Horizon: {e}");

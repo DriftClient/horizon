@@ -928,6 +928,9 @@ impl Game<'_> {
             self.sky_darken_memo.set(None);
             r.session.disconnect();
         }
+        self.reset_freelook();
+        self.clear_zoom_wheel();
+        horizon_hooks::policy::engine::reset(horizon_hooks::seat());
         self.set_server_items(None);
         super::super::lan::sync::forget_sync_data();
         self.gui.atlas.clear_object_skins();

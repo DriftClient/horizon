@@ -316,7 +316,10 @@ impl Game<'_> {
                 self.screen == Screen::Playing
                     && (self.is_key_down(self.settings.keys.get(key)) || self.input_holds(key))
             });
-            if active && scale.is_finite() {
+            if active
+                && !horizon_hooks::policy::held(horizon_hooks::seat(), "flight-speed")
+                && scale.is_finite()
+            {
                 scale.clamp(1.0, 16.0)
             } else {
                 1.0

@@ -18,6 +18,13 @@ use std::{
 };
 use winit::event::MouseButton;
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FreelookState {
+    pub(super) yaw: f32,
+    pub(super) pitch: f32,
+    previous_camera: horizon_client::camera::CameraType,
+}
+
 #[derive(Default)]
 pub(super) struct ExtrasState {
     fps: FpsCounter,
@@ -34,6 +41,10 @@ pub(super) struct ExtrasState {
     minimap_dim: Option<Dim>,
     /// Captured before pre listeners; shared by the draw and post listeners.
     pub(super) frame_partial_ticks: Option<(f32, f32)>,
+    /// Active scrolled zoom factor while holding the zoom key.
+    zoom_wheel_level: Option<f32>,
+    /// Active freelook camera state while holding the perspective key.
+    pub(super) freelook: Option<FreelookState>,
 }
 /// How long options changed through `horizon_hooks::options` rest before they are saved.
 const OPTIONS_REST: Duration = Duration::from_millis(500);
@@ -199,17 +210,22 @@ impl Game<'_> {
         }
         self.built_in_zoom().unwrap_or((1.0, true, 1.0))
     }
+    fn built_in_zoom_active(&self) -> bool {
+        let e = &self.settings.extras;
+        horizon_hooks::options::engine::attached()
+            && e.zoom
+            && !horizon_hooks::policy::held(horizon_hooks::seat(), "zoom")
+            && self.screen == Screen::Playing
+            && horizon_client::keybinds::key_code(&e.zoom_key)
+                .is_some_and(|key| self.keys.raw(&key))
+    }
     /// The zoom an executable that shows the options itself offers (`horizon_hooks::options`),
     /// while its key is held.
     fn built_in_zoom(&self) -> Option<(f32, bool, f64)> {
         let e = &self.settings.extras;
-        let held = horizon_hooks::options::engine::attached()
-            && e.zoom
-            && self.screen == Screen::Playing
-            && horizon_client::keybinds::key_code(&e.zoom_key)
-                .is_some_and(|key| self.keys.raw(&key));
-        held.then(|| {
-            let factor = f32::from(e.zoom_level.max(1));
+        self.built_in_zoom_active().then(|| {
+            let base = f32::from(e.zoom_level.max(1));
+            let factor = self.extras.zoom_wheel_level.unwrap_or(base);
             let turn = if e.zoom_sensitivity {
                 1.0 / f64::from(factor)
             } else {
@@ -217,6 +233,58 @@ impl Game<'_> {
             };
             (factor, e.zoom_smooth, turn)
         })
+    }
+    /// Adjust active zoom magnification with the mouse wheel. Returns true when consumed.
+    pub(super) fn built_in_zoom_scroll(&mut self, wheel: i32) -> bool {
+        if !self.built_in_zoom_active() {
+            self.extras.zoom_wheel_level = None;
+            return false;
+        }
+        if !self.settings.extras.zoom_scroll || wheel == 0 {
+            return false;
+        }
+        let base = f32::from(self.settings.extras.zoom_level.max(1));
+        let current = self.extras.zoom_wheel_level.unwrap_or(base);
+        self.extras.zoom_wheel_level = Some(next_zoom_level(current, wheel));
+        true
+    }
+    pub(super) fn clear_zoom_wheel(&mut self) {
+        self.extras.zoom_wheel_level = None;
+    }
+    /// Keep freelook state aligned with the held key, open screen, and server policy.
+    pub(super) fn sync_freelook(&mut self) {
+        if !self.built_in_zoom_active() {
+            self.extras.zoom_wheel_level = None;
+        }
+        let e = &self.settings.extras;
+        let wants = horizon_hooks::options::engine::attached()
+            && e.perspective
+            && !horizon_hooks::policy::held(horizon_hooks::seat(), "perspective")
+            && self.screen == Screen::Playing
+            && !self.replay.playing()
+            && !self.studio.flying()
+            && horizon_client::keybinds::key_code(&e.perspective_key)
+                .is_some_and(|key| self.keys.raw(&key));
+        if wants {
+            if self.extras.freelook.is_none() {
+                let previous_camera = self.camera_type;
+                self.extras.freelook = Some(FreelookState {
+                    yaw: self.yaw,
+                    pitch: self.pitch,
+                    previous_camera,
+                });
+                if previous_camera.is_first_person() {
+                    self.apply_camera_type(horizon_client::camera::CameraType::ThirdPersonBack);
+                }
+            }
+        } else {
+            self.reset_freelook();
+        }
+    }
+    pub(super) fn reset_freelook(&mut self) {
+        if let Some(state) = self.extras.freelook.take() {
+            self.apply_camera_type(state.previous_camera);
+        }
     }
     fn save_attached_options(&mut self) {
         self.extras.unsaved = None;
@@ -393,5 +461,24 @@ impl Game<'_> {
                 .is_some_and(|d| d.category != horizon_client::brewing::Category::Beneficial)
         });
         if harmful { 50.0 } else { 25.0 }
+    }
+}
+
+/// Scale active zoom magnification by mouse-wheel notches, clamped to a usable range.
+fn next_zoom_level(current: f32, wheel: i32) -> f32 {
+    (current * 1.25_f32.powi(wheel)).clamp(1.5, 30.0)
+}
+
+#[cfg(test)]
+mod zoom_scroll_tests {
+    use super::next_zoom_level;
+
+    #[test]
+    fn wheel_zooms_smoothly_and_clamps() {
+        let zoomed_in = next_zoom_level(4.0, 1);
+        assert!((zoomed_in - 5.0).abs() < 1e-4);
+        assert!((next_zoom_level(zoomed_in, -1) - 4.0).abs() < 1e-4);
+        assert_eq!(next_zoom_level(2.0, -50), 1.5);
+        assert_eq!(next_zoom_level(10.0, 50), 30.0);
     }
 }

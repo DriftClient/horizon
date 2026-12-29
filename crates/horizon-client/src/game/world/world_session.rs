@@ -290,6 +290,9 @@ impl Game<'_> {
         if let Some(mut remote) = self.remote.take() {
             // Minecraft.disconnect closes the connection, so the host sees a clean leave.
             remote.session.disconnect();
+            self.reset_freelook();
+            self.clear_zoom_wheel();
+            horizon_hooks::policy::engine::reset(horizon_hooks::seat());
             self.saved_for_exit = true;
             return Ok(());
         }
