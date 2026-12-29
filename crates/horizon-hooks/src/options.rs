@@ -18,6 +18,7 @@ struct Seat {
     items: Vec<(String, String)>,
 }
 
+static LANGUAGE: Mutex<Option<String>> = Mutex::new(None);
 static SEATS: Mutex<Vec<Seat>> = Mutex::new(Vec::new());
 
 fn with<R>(body: impl FnOnce(&mut Seat) -> R) -> R {
@@ -34,6 +35,12 @@ fn with<R>(body: impl FnOnce(&mut Seat) -> R) -> R {
 /// off, on someone else's server, the options that see further than vanilla.
 pub fn attach() {
     ATTACHED.store(true, Ordering::Relaxed);
+}
+
+/// The language of a player whose `options.txt` names none, such as `pl_pl`, instead of `en_us`.
+/// Call it before the game starts.
+pub fn default_language(code: &str) {
+    *LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(code.to_owned());
 }
 
 /// Ask for an option's value. An unknown key, or a value the option can't take, changes nothing.
@@ -67,6 +74,11 @@ pub mod engine {
     /// Whether an executable shows the options itself.
     pub fn attached() -> bool {
         ATTACHED.load(Ordering::Relaxed)
+    }
+
+    /// What [`super::default_language`] was given.
+    pub fn default_language() -> Option<String> {
+        LANGUAGE.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// The changes asked for since the last call, in order.

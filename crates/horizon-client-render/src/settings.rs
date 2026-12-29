@@ -490,10 +490,12 @@ impl Settings {
             .parent()
             .map(|dir| crate::mod_list::ModList::load(&crate::logging::shared_dir(dir)))
             .unwrap_or_default();
+        let mut chosen = false;
         let mut settings = match fs::read(path) {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes);
                 extras.read_old_options(&extras_text, &text);
+                chosen = text.lines().any(|line| line.starts_with("lang:"));
                 let parsed = Self::parse(&text);
                 if horizon.api == crate::graphics::GraphicsApi::Auto {
                     horizon.api = parsed.horizon.api;
@@ -514,6 +516,9 @@ impl Settings {
                 ..Self::default()
             },
         };
+        if !chosen && let Some(language) = horizon_hooks::options::engine::default_language() {
+            settings.language = language;
+        }
         settings.better_grass = settings.extras.better_grass;
         // Horizon's own key bindings live in horizon-extras.txt, not in options.txt.
         let emote = settings.extras.emote_key.clone();
