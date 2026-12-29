@@ -1092,10 +1092,13 @@ impl Game<'_> {
     /// graphics screen's row. Each tick (`tick_frame_visuals`) and when settings apply, so
     /// joining or leaving a server needs no call of its own.
     pub(super) fn hold_fullbright(&mut self) {
-        let held = fullbright_held(
-            self.remote.as_ref().map(|_| self.integrated.is_some()),
-            self.replay.playing(),
-        ) || horizon_hooks::policy::held(horizon_hooks::seat(), "fullbright");
+        let seat = horizon_hooks::seat();
+        let unattached_hold = !horizon_hooks::options::engine::attached()
+            && fullbright_held(
+                self.remote.as_ref().map(|_| self.integrated.is_some()),
+                self.replay.playing(),
+            );
+        let held = unattached_hold || horizon_hooks::policy::held(seat, "fullbright");
         self.settings.fullbright_held = held;
         if let Some(r) = self.renderer.as_mut() {
             r.fullbright = self.settings.extras.fullbright && !held;

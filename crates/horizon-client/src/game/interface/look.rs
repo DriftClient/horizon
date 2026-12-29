@@ -85,7 +85,10 @@ impl Game<'_> {
     /// Lava's fog as with fire resistance, and water's as fully adapted.
     pub(super) fn clear_fluids(&self) -> (bool, bool) {
         let look = self.look();
-        (look.clear_lava, look.clear_water)
+        let seat = horizon_hooks::seat();
+        let lava = look.clear_lava && !horizon_hooks::policy::held(seat, "clear-lava");
+        let water = look.clear_water && !horizon_hooks::policy::held(seat, "clear-water");
+        (lava, water)
     }
     /// The chat's extras: Ctrl+F search, copy on click, timestamps, repeats counted.
     pub(super) fn chat_look(&self) -> Chat {
