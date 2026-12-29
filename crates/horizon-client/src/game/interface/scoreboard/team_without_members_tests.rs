@@ -87,5 +87,11 @@ fn team_pass_by_members_equals_the_full_pass() {
         assert_eq!(check(game, "the pig moved to b"), 2);
         game.score.board.remove_from_team(&texts[1]);
         assert_eq!(check(game, "the cow removed"), 1);
+        for i in 0..500 {
+            game.score.board.add_to_team(&format!("somebody{i}"), "a");
+        }
+        assert_eq!(check(game, "more names than entities"), 1);
+        game.score.board.add_to_team(&texts[3], "a");
+        assert_eq!(check(game, "a chicken among many names"), 2);
     }
 }

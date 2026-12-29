@@ -28,6 +28,27 @@ pub fn verify_property(value: &str, signature: Option<&str>, keys: &[RsaPublicKe
     let Some(signature) = signature else {
         return Signature::Unsigned;
     };
+    let key = (value.to_owned(), signature.to_owned());
+    let known =
+        VERIFIED.with_borrow(|(with, known)| known.get(&key).copied().filter(|_| with == keys));
+    if let Some(verdict) = known {
+        return verdict;
+    }
+    let verdict = check_property(value, signature, keys);
+    VERIFIED.with_borrow_mut(|(with, known)| {
+        if with != keys {
+            *known = SkinMemo::default();
+            keys.clone_into(with);
+        }
+        let bytes = key.0.capacity() + key.1.capacity();
+        known.remember(key, verdict, bytes);
+    });
+    verdict
+}
+
+fn check_property(value: &str, signature: &str, keys: &[RsaPublicKey]) -> Signature {
+    #[cfg(test)]
+    CHECKS.set(CHECKS.get() + 1);
     let Some(signature) = base64_decode(signature) else {
         return Signature::Invalid;
     };
@@ -203,6 +224,12 @@ impl<K: Eq + std::hash::Hash, V> SkinMemo<K, V> {
     }
 }
 thread_local! {
+    /// What [`verify_property`] found with these keys, by value and signature. It is asked again
+    /// for every mannequin in every frame, and an RSA check is slow.
+    static VERIFIED: std::cell::RefCell<(Vec<RsaPublicKey>, SkinMemo<(String, String), Signature>)> =
+        std::cell::RefCell::default();
+    #[cfg(test)]
+    static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNPACKED: std::cell::RefCell<SkinMemo<(String, u8), Textures>> =
         std::cell::RefCell::default();
     static LOCATIONS: std::cell::RefCell<SkinMemo<(String, String), String>> =
@@ -2978,6 +3005,37 @@ mod tests {
             super::lookup_with(&textures, true, |_, _| super::Download::Ready, false),
             Some(Some(super::skin_location("skin1")))
         );
+    }
+
+    /// A verdict is worked out once, for exactly this value, signature and set of keys.
+    #[test]
+    fn a_signature_is_checked_once_until_the_keys_change() {
+        use base64::Engine;
+        use horizon_protocol::rsa::{RsaPrivateKey, SignatureHash};
+        let key = RsaPrivateKey::generate(1024).unwrap();
+        let sign = |payload: &str| {
+            base64::engine::general_purpose::STANDARD
+                .encode(key.sign(SignatureHash::Sha1, payload.as_bytes()).unwrap())
+        };
+        let (keys, valid) = ([key.public.clone()], sign("once"));
+        let checks = || super::CHECKS.get();
+        let ask = |value: &str, signature: &str, keys: &[_]| {
+            super::verify_property(value, Some(signature), keys)
+        };
+        // Without keys nothing is signed, and that is not remembered once they are there.
+        assert_eq!(ask("once", &valid, &[]), super::Signature::Invalid);
+        let before = checks();
+        for _ in 0..5 {
+            assert_eq!(ask("once", &valid, &keys), super::Signature::Signed);
+            assert_eq!(ask("twice", &valid, &keys), super::Signature::Invalid);
+            assert_eq!(ask("once", "bad", &keys), super::Signature::Invalid);
+        }
+        assert_eq!(checks() - before, 3);
+        for i in 0..5000 {
+            ask("once", &i.to_string(), &keys);
+        }
+        super::VERIFIED.with_borrow(|(_, known)| assert!(known.values.len() <= 4096));
+        assert_eq!(ask("once", &valid, &keys), super::Signature::Signed);
     }
 
     /// Authlib's property check with a test RSA key: its own signature over

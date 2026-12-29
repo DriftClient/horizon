@@ -886,7 +886,14 @@ impl Game<'_> {
         // owner's. Its name is its UUID's text (or a remote player's name), so the holders that
         // are such texts are read once, and an entity none of them names, with no tame owner,
         // has no team: the answer `team_with_owner` gives, without formatting its name.
-        let members: Vec<&str> = self.score.board.team_members().collect();
+        // Servers put far more names on teams than there are entities here; then asking for each
+        // entity is less work than reading every name, several times a tick.
+        let few = self.score.board.team_member_count() <= self.persist.uuids.len();
+        let members: Vec<&str> = if few {
+            self.score.board.team_members().collect()
+        } else {
+            Vec::new()
+        };
         let uuids: horizon_client::fast_hash::FxHashSet<[i32; 4]> = members
             .iter()
             .filter_map(|m| uuid_from_text(m).filter(|u| uuid_text(*u) == *m))
@@ -899,7 +906,7 @@ impl Game<'_> {
                 .uuids
                 .keys()
                 .filter_map(|id| {
-                    if !tame_owners.contains_key(id) {
+                    if few && !tame_owners.contains_key(id) {
                         let own = match self.remote_player_name(*id) {
                             Some(name) => names.contains(name),
                             None => self

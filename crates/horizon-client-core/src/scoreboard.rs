@@ -1116,6 +1116,9 @@ impl Scoreboard {
         self.holder_order.stream().cloned().collect()
     }
     /// Every holder on a team (`teamsByPlayer.keySet()`).
+    pub fn team_member_count(&self) -> usize {
+        self.team_of.len()
+    }
     pub fn team_members(&self) -> impl Iterator<Item = &str> {
         self.team_of.keys().map(String::as_str)
     }
