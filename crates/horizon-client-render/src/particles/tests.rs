@@ -2072,3 +2072,46 @@ fn a_registered_provider_moves_its_particle_from_the_packed_atlas() {
         "uv {uv:?} outside the provider-chosen spark_b frame {b:?}"
     );
 }
+
+#[test]
+fn particle_phases_nest_under_engine_time() {
+    with_empty_particle_level(|level| {
+        let mut engine = ParticleEngine::new(
+            &ResourceSource::indexed(Default::default()),
+            &Default::default(),
+            &HashSet::new(),
+        );
+        engine.parallel_min = 0;
+        engine.parallel_threads = 2;
+        let flame = ParticleOptions::simple(ParticleType::from_name("flame").unwrap());
+        for _ in 0..4 {
+            engine.add(&flame, [0.0; 3], [0.0; 3]);
+        }
+        engine.tick(level);
+        engine.add(&flame, [0.0; 3], [0.0; 3]);
+        crate::spans::take_raw();
+        crate::spans::record_here(true);
+        let mut laps = crate::spans::laps();
+        engine.tick(level);
+        laps.lap("tp_engine");
+        crate::spans::record_here(false);
+        let spans = crate::spans::take_raw();
+        let phases: Vec<_> = spans
+            .iter()
+            .filter(|s| s.name.starts_with("tp_"))
+            .map(|s| (s.name, s.depth))
+            .collect();
+        assert_eq!(
+            phases,
+            [
+                ("tp_emitters", 1),
+                ("tp_parallel", 2),
+                ("tp_finish", 2),
+                ("tp_live", 1),
+                ("tp_children", 1),
+                ("tp_admit", 1),
+                ("tp_engine", 0),
+            ]
+        );
+    });
+}

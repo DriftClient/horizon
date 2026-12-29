@@ -131,6 +131,7 @@ impl ParticleEngine {
             }
             return;
         }
+        let mut laps = crate::spans::laps();
         let sets = &self.set_sprites;
         let per = particles.len().div_ceil(self.parallel_threads);
         let mut handled = vec![Simple::No; particles.len()];
@@ -151,11 +152,13 @@ impl ParticleEngine {
                 run(part, done, level);
             }
         });
+        laps.lap("tp_parallel");
         for (p, done) in particles.iter_mut().zip(handled) {
             match done {
                 Simple::No => self.tick_particle(p, level),
                 simple => self.finish_simple(p, simple),
             }
         }
+        laps.lap("tp_finish");
     }
 }
