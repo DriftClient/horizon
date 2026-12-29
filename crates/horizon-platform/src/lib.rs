@@ -123,6 +123,11 @@ pub mod pictures {
     pub use horizon_hooks::pictures::{Change, Sheet};
 }
 
+/// Performance captures, for an executable that has a switch for them.
+pub mod profiler {
+    pub use horizon_hooks::profiler::{Doing, Now, now, start, stop};
+}
+
 /// The full benchmark, for an executable that shows how it goes (`horizon_hooks::benchmark`).
 pub mod benchmark {
     pub use horizon_hooks::benchmark::{Doing, Run, result, run, show_in};

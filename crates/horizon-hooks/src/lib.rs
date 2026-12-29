@@ -33,6 +33,7 @@ pub mod pages;
 pub mod perf;
 pub mod pictures;
 pub mod players;
+pub mod profiler;
 mod registry;
 pub mod resources;
 pub mod screens;

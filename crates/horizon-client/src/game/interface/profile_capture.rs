@@ -1062,6 +1062,7 @@ impl Game<'_> {
 
     /// Once per loop turn: the captures whose files are whole, told to whoever waits for them.
     pub(super) fn poll_profile(&mut self) {
+        self.hear_profile_wish();
         self.poll_server_link();
         self.poll_chat_answer();
         self.poll_progress();
@@ -1070,6 +1071,48 @@ impl Game<'_> {
             self.profile_saved(saved);
         }
         self.poll_profile_job();
+        self.tell_profile();
+    }
+
+    /// What the executable asked for through `horizon_hooks::profiler`.
+    fn hear_profile_wish(&mut self) {
+        use horizon_hooks::profiler::{Wish, engine};
+        if horizon_hooks::seat() != 0 {
+            return;
+        }
+        let result = match engine::wish() {
+            None => return,
+            Some(Wish::Stop) if !self.profile.perf.capturing() => return,
+            Some(Wish::Stop) => self.stop_profile(StopReason::Normal),
+            Some(Wish::Start) => {
+                // Someone else's server is not asked to record itself.
+                let side = self.integrated.is_none().then_some(ProfileSide::Client);
+                let options = StartOptions {
+                    threads: request::Threads::All,
+                    wall: true,
+                    gpu: GpuSwitch::Passes,
+                    ..StartOptions::default()
+                };
+                self.start_profile(side, &options, Trigger::Ctl).map(|_| ())
+            }
+        };
+        let trouble = result.err().map(|e| e.to_string());
+        engine::ended(trouble.as_deref().map_or(Ok(None), Err));
+    }
+
+    fn tell_profile(&self) {
+        use horizon_hooks::profiler::{Doing, engine};
+        if horizon_hooks::seat() != 0 {
+            return;
+        }
+        let perf = &self.profile.perf;
+        engine::doing(if perf.capturing() {
+            Doing::Recording(perf.status(perf.now()).map_or(0.0, |s| s.elapsed_s as f32))
+        } else if perf.saving() {
+            Doing::Saving
+        } else {
+            Doing::Nothing
+        });
     }
 
     /// Ends the capture a closing game still has, and waits for its file.
@@ -1099,6 +1142,7 @@ impl Game<'_> {
                     log::info!("Horizon: removed the oldest capture {}", path.display());
                 }
                 log::info!("Horizon: {}", files::saved_line(&saved.path));
+                horizon_hooks::profiler::engine::ended(Ok(Some(&saved.path)));
                 self.profile.last_capture =
                     Some(horizon_client::logging::game_home().join(shown(&saved.path)));
                 if let Some(reply) = reply {
@@ -1123,6 +1167,7 @@ impl Game<'_> {
             }
             Err(e) => {
                 log::error!("Horizon: could not write the performance capture: {e}");
+                horizon_hooks::profiler::engine::ended(Err(&e.to_string()));
                 if let Some(reply) = reply {
                     let _ = reply.send(reply_text(&Failed {
                         error: e.to_string(),
