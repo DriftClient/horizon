@@ -66,6 +66,34 @@ pub struct Facts {
     pub on_ground: bool,
     /// How much day there is, 0 to 1.
     pub day: f32,
+    pub camera: Camera,
+    /// The server or the player hides coordinates (`reducedDebugInfo`).
+    pub hides_position: bool,
+}
+
+/// What this frame is seen from.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Camera {
+    pub position: [f64; 3],
+    /// Degrees, as the game counts them.
+    pub yaw: f32,
+    pub pitch: f32,
+    /// From top to bottom, in degrees.
+    pub fov: f32,
+    /// Turns a direction in the world into the camera's, which looks along -z, with bobbing,
+    /// spin and roll. Column by column.
+    pub turn: [[f32; 4]; 4],
+}
+
+/// Which world the player is in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// The folder of an own world, or the address of a server.
+    pub world: String,
+    /// It is an own world.
+    pub own: bool,
+    /// Such as `minecraft:the_nether`.
+    pub dimension: String,
 }
 
 /// Something that happened.
@@ -105,6 +133,7 @@ struct Seat {
     slots: [Option<Arc<Pass>>; SLOTS],
     fog: Fog,
     facts: Option<Facts>,
+    place: Option<Arc<Place>>,
     events: Vec<(Event, [f64; 3])>,
 }
 
@@ -156,6 +185,11 @@ pub fn facts() -> Option<Facts> {
     with(|seat| seat.facts)
 }
 
+/// Which world the player is in, or `None` outside one that has a name.
+pub fn place() -> Option<Arc<Place>> {
+    with(|seat| seat.place.clone())
+}
+
 /// What happened since this was asked last, the oldest first, and where.
 pub fn events() -> Vec<(Event, [f64; 3])> {
     with(|seat| std::mem::take(&mut seat.events))
@@ -189,6 +223,26 @@ pub mod engine {
                 seat.events.clear();
             }
             seat.facts = facts;
+        });
+    }
+    /// Which world it is: own or not, its folder or address, and its dimension.
+    pub fn set_place(place: Option<(bool, &str, &str)>) {
+        with(|seat| {
+            let same = match (&seat.place, place) {
+                (Some(old), Some((own, world, dimension))) => {
+                    old.own == own && old.world == world && old.dimension == dimension
+                }
+                (old, new) => old.is_none() && new.is_none(),
+            };
+            if !same {
+                seat.place = place.map(|(own, world, dimension)| {
+                    Arc::new(Place {
+                        world: world.to_owned(),
+                        own,
+                        dimension: dimension.to_owned(),
+                    })
+                });
+            }
         });
     }
     /// Keep an event until it is asked for; the oldest go when nobody asks.
@@ -234,6 +288,24 @@ mod tests {
         crate::engine::set_seat(9);
         assert_eq!(events().len(), EVENTS);
         assert!(events().is_empty());
+        crate::engine::set_seat(0);
+    }
+
+    #[test]
+    fn a_place_is_a_seats_own_and_kept_while_it_stays_the_same() {
+        crate::engine::set_seat(11);
+        assert_eq!(place(), None);
+        engine::set_place(Some((true, "world", "minecraft:overworld")));
+        let first = place().unwrap();
+        engine::set_place(Some((true, "world", "minecraft:overworld")));
+        assert!(Arc::ptr_eq(&first, &place().unwrap()));
+        engine::set_place(Some((false, "world", "minecraft:overworld")));
+        assert!(!place().unwrap().own);
+        crate::engine::set_seat(12);
+        assert_eq!(place(), None);
+        crate::engine::set_seat(11);
+        engine::set_place(None);
+        assert_eq!(place(), None);
         crate::engine::set_seat(0);
     }
 

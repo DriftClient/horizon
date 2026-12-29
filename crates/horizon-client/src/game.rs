@@ -2653,6 +2653,30 @@ impl Game<'_> {
             horizon_core::LevelKey::parse(dim.id()).unwrap_or(horizon_core::LevelKey::OVERWORLD),
         )
     }
+    /// Tells the executable how things stand, before its HUD is drawn. Without a camera there is
+    /// no world to see.
+    fn publish_facts(&self, camera: Option<horizon_hooks::shaders::Camera>, day: f32) {
+        use horizon_hooks::shaders::{Facts, engine};
+        let player = self.player.as_ref().zip(camera);
+        engine::set_facts(player.map(|(player, camera)| Facts {
+            position: [player.position.x, player.position.y, player.position.z],
+            velocity: [player.velocity.x, player.velocity.y, player.velocity.z],
+            on_ground: player.ground.on_ground,
+            day,
+            camera,
+            hides_position: self.reduced_debug_info(),
+        }));
+        let world = match &self.integrated {
+            Some(own) => Some((true, own.save_folder.as_str())),
+            None => self.last_server.address().map(|address| (false, address)),
+        };
+        let level = self.level_key().to_string();
+        engine::set_place(
+            world
+                .filter(|_| player.is_some())
+                .map(|(own, world)| (own, world, level.as_str())),
+        );
+    }
     fn eye_position(&self) -> Option<[f64; 3]> {
         let p = self.player.as_ref()?;
         Some([
@@ -9207,6 +9231,17 @@ impl Game<'_> {
             self.extract_arm_poses();
             self.apply_local_player_skin_override();
         }
+        self.publish_facts(
+            (!title).then_some(horizon_hooks::shaders::Camera {
+                position: camera.to_array(),
+                yaw,
+                pitch,
+                fov: fov_degrees,
+                turn: (bob * spin * horizon_client::camera::view_matrix(yaw, pitch))
+                    .to_cols_array_2d(),
+            }),
+            sky.sky_light_factor,
+        );
         // GUI hooks project against this frame's camera, including its bob/spin and FOV.
         let mut hud = self.prepare_frame_hud(size, reload_frame);
         pr.lap("pr_hud");
@@ -9501,17 +9536,6 @@ impl Game<'_> {
         let skin = std::mem::take(self.skin_frame.get_mut());
         let shader_game_time =
             horizon_client::gfx::shader_game_time(self.world.game_time, alpha as f32);
-        let facts =
-            self.player
-                .as_ref()
-                .filter(|_| !title)
-                .map(|player| horizon_hooks::shaders::Facts {
-                    position: [player.position.x, player.position.y, player.position.z],
-                    velocity: [player.velocity.x, player.velocity.y, player.velocity.z],
-                    on_ground: player.ground.on_ground,
-                    day: sky.sky_light_factor,
-                });
-        horizon_hooks::shaders::engine::set_facts(facts);
         let own_sky = self.overworld_skybox() && horizon_hooks::shaders::engine::hides_bodies();
         let frame = Frame {
             weather: &weather,

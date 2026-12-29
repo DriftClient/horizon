@@ -166,8 +166,8 @@ pub mod widgets {
 /// (`horizon_hooks::shaders`).
 pub mod shaders {
     pub use horizon_hooks::shaders::{
-        Event, Facts, Fog, NUMBERS, PANE_NUMBERS, Pane, PaneShader, Pass, Point, SLOTS, clock,
-        events, facts, set, set_fog, set_pane_shader,
+        Camera, Event, Facts, Fog, NUMBERS, PANE_NUMBERS, Pane, PaneShader, Pass, Place, Point,
+        SLOTS, clock, events, facts, place, set, set_fog, set_pane_shader,
     };
 }
 
