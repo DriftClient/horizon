@@ -111,6 +111,22 @@ fn worker() {
     }
 }
 
+// The server has already verified this account. Publish its badge once,
+// without waiting for every batch of the first roster query.
+fn accept_ready(text: &str, profile: u128, visible: bool, epoch: u64) -> bool {
+    let Ok(reply) = serde_json::from_str::<Value>(text) else {
+        return false;
+    };
+    if reply["type"] != "ready" || reply["uuid"].as_str().and_then(parse_uuid) != Some(profile) {
+        return false;
+    }
+    let (show, still_visible, _, current_epoch) = badges::config();
+    if visible && show && still_visible && current_epoch == epoch {
+        badges::set_online(HashSet::from([profile]));
+    }
+    true
+}
+
 fn run_connection(url: &str, session: &auth::AuthSession, visible: bool, start_epoch: u64) -> bool {
     let Ok((mut socket, _)) = tungstenite::connect(url) else {
         return false;
@@ -151,13 +167,10 @@ fn run_connection(url: &str, session: &auth::AuthSession, visible: bool, start_e
     }
 
     // 4. Wait for ready confirmation.
-    let ready = match socket.read() {
-        Ok(Message::Text(text)) => serde_json::from_str::<Value>(&text)
-            .ok()
-            .is_some_and(|v| v.get("type").and_then(Value::as_str) == Some("ready")),
-        _ => false,
+    let Ok(Message::Text(text)) = socket.read() else {
+        return false;
     };
-    if !ready {
+    if !accept_ready(&text, session.uuid, visible, start_epoch) {
         return false;
     }
 
@@ -250,5 +263,29 @@ fn run_connection(url: &str, session: &auth::AuthSession, visible: bool, start_e
             Err(_) => return false,
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ready_shows_only_the_verified_visible_account_before_roster_replies() {
+        let ready = serde_json::json!({"type":"ready", "uuid":format_uuid(42)}).to_string();
+        badges::configure(true, true, "ws://localhost");
+        let epoch = badges::config().3;
+        assert!(!accept_ready(&ready, 43, true, epoch));
+        assert!(!accept_ready(r#"{"type":"ready"}"#, 42, true, epoch));
+        assert!(accept_ready(&ready, 42, false, epoch));
+        assert!(!badges::is_drift_player(42));
+        assert!(accept_ready(&ready, 42, true, epoch));
+        assert!(badges::is_drift_player(42));
+        assert!(!badges::is_drift_player(43));
+        badges::clear();
+        badges::configure(true, false, "ws://localhost");
+        assert!(accept_ready(&ready, 42, true, epoch));
+        assert!(!badges::is_drift_player(42));
+        badges::configure(false, false, "");
     }
 }
