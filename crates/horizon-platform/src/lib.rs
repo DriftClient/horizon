@@ -77,7 +77,7 @@ pub mod hooks {
     };
     pub use horizon_hooks::{
         Activity, Client, Dimension, Ended, GameMode, GetTheGame, Hooks, Play, Reconnect, Server,
-        Started, TooLate, perf, policy, register, seat, tunnel,
+        Started, TooLate, badges, perf, policy, register, seat, tunnel,
     };
 }
 
