@@ -5613,7 +5613,14 @@ impl Game<'_> {
             Some((yaw, pitch)) => {
                 camera_rotation(horizon_client::camera::CameraType::FirstPerson, yaw, pitch)
             }
-            None => camera_rotation(self.camera_type, self.yaw, self.pitch),
+            None => match self.extras.freelook {
+                Some(f) => camera_rotation(
+                    horizon_client::camera::CameraType::FirstPerson,
+                    f.yaw,
+                    f.pitch,
+                ),
+                None => camera_rotation(self.camera_type, self.yaw, self.pitch),
+            },
         };
         rolled_camera(rotation, self.posed_roll)
     }

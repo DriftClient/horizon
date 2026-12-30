@@ -834,10 +834,13 @@ impl Game<'_> {
         let (view_yaw, view_pitch) = match self.posed_rotation {
             // The frame's camera, already turned round in front view.
             Some(rotation) => rotation,
-            None if self.camera_type == mod_api::CameraType::ThirdPersonFront => {
-                (self.yaw + 180.0, -self.pitch)
-            }
-            None => (self.yaw, self.pitch),
+            None => match self.extras.freelook {
+                Some(f) => (f.yaw, f.pitch),
+                None if self.camera_type == mod_api::CameraType::ThirdPersonFront => {
+                    (self.yaw + 180.0, -self.pitch)
+                }
+                None => (self.yaw, self.pitch),
+            },
         };
         let forward = glam::DVec3::from_array(view_vector(view_yaw, view_pitch));
         let right = forward.cross(glam::DVec3::Y).normalize_or_zero();
