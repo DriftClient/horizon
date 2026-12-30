@@ -335,11 +335,10 @@ impl GraphicsApi {
 /// What the frame limiter does in the last half millisecond before a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Pacing {
-    /// Sleep the whole wait: no CPU spent spinning, a little less precise; frames
-    /// keep to a fixed grid of slots, so late wake-ups don't lower the frame rate.
+    /// Sleep the whole wait at ordinary caps; use a spin tail above 240 FPS.
     #[default]
     Efficient,
-    /// Vanilla's `FramerateLimiter`: sleep, then spin until the deadline.
+    /// Sleep, then spin until the frame deadline.
     Precise,
 }
 

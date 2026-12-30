@@ -603,7 +603,7 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                         h(
                             H::Pacing,
                             None,
-                            "Efficient sleeps until the next frame; Precise spins, like vanilla.",
+                            "Efficient sleeps up to 240 FPS; higher caps and Precise use short spin waits.",
                         ),
                         h(
                             H::GraphicsApi,

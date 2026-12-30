@@ -1057,32 +1057,25 @@ impl Game<'_> {
     pub(super) fn skips_render(&self, limit: i32) -> bool {
         limit == 0 && self.options.frames.is_none() && self.options.world_frames.is_none()
     }
-    /// `Minecraft.runTick`'s frame limiter: `FramerateLimiter.limitDisplayFPS`
-    /// below 260 frames per second, sleeping then spin-waiting until the
-    /// frame's slot ends (not in scripted frame-count runs). A skipped frame
-    /// (`limit <= 0`) waits at 10 frames a second (vanilla's minimised pace)
-    /// so ticks, input and the window loop keep running without spinning.
+    /// Pace on frame deadlines except in scripted or externally paced runs.
+    /// A skipped frame waits at vanilla's minimised rate. Very high caps use
+    /// a spin tail so timer wake-up latency cannot dominate the short slots.
     pub(super) fn limit_frame(&mut self, limit: i32) {
         if self.options.frames.is_some() || self.options.paced_by_split || limit == i32::MAX {
             return;
         }
         let limit = if limit <= 0 { 10 } else { limit };
-        match self.settings.horizon.pacing {
-            horizon_client::graphics::Pacing::Precise => {
-                horizon_client::window::end_frame_exact(
-                    &mut self.limiter,
-                    limit,
-                    &mut self.frame_clock,
-                );
-            }
-            horizon_client::graphics::Pacing::Efficient => {
-                let mut clock = horizon_client::window::SleepingClock(self.frame_clock);
-                horizon_client::window::end_frame_on_grid_exact(
-                    &mut self.limiter,
-                    limit,
-                    &mut clock,
-                );
-            }
+        if self.settings.horizon.pacing == horizon_client::graphics::Pacing::Efficient
+            && limit <= horizon_client::window::SLEEP_ONLY_MAX_FPS
+        {
+            let mut clock = horizon_client::window::SleepingClock(self.frame_clock);
+            horizon_client::window::end_frame_on_grid_exact(&mut self.limiter, limit, &mut clock);
+        } else {
+            horizon_client::window::end_frame_exact(
+                &mut self.limiter,
+                limit,
+                &mut self.frame_clock,
+            );
         }
     }
 }
