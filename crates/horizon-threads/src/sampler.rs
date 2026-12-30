@@ -9,17 +9,30 @@ use std::sync::atomic::{
 };
 use std::sync::atomic::{Ordering::*, compiler_fence};
 use std::sync::{Arc, Mutex};
+#[cfg(target_os = "linux")]
 use std::time::Instant;
 
 use crate::unwind::{self, MAX_FRAMES, StackBounds};
 
+#[cfg(target_os = "linux")]
 mod eh;
+#[cfg(target_os = "linux")]
 mod linux;
-#[cfg(any(test, feature = "sampling-test-support"))]
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+mod windows;
+#[cfg(all(test, target_os = "linux"))]
+pub mod test_support;
+#[cfg(all(not(test), target_os = "linux", feature = "sampling-test-support"))]
 pub mod test_support;
 
+#[cfg(target_os = "linux")]
 pub(crate) use eh::{Loaded, StackUnwinder, loaded_modules};
+#[cfg(target_os = "linux")]
 use linux as os;
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+use windows as os;
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+pub(crate) use windows::symbolize as symbolize_windows;
 
 pub const DEFAULT_HZ: u32 = 250;
 const TIME_EVERY: u32 = 64;
@@ -62,6 +75,7 @@ impl Record {
     }
 }
 
+#[derive(Default)]
 struct Cells {
     tick: AtomicU64,
     span: AtomicU16,
@@ -69,6 +83,30 @@ struct Cells {
     chunk: (AtomicI32, AtomicI32),
     block: AtomicU16,
     dim: AtomicU8,
+}
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+impl Cells {
+    fn snapshot(&self) -> Context {
+        Context {
+            tick: self.tick.load(Relaxed),
+            span: self.span.load(Relaxed),
+            entity_type: self.entity.load(Relaxed),
+            chunk: (self.chunk.0.load(Relaxed), self.chunk.1.load(Relaxed)),
+            block: self.block.load(Relaxed),
+            dim: self.dim.load(Relaxed),
+        }
+    }
+
+    fn store(&self, ctx: Context) {
+        self.tick.store(ctx.tick, Relaxed);
+        self.span.store(ctx.span, Relaxed);
+        self.entity.store(ctx.entity_type, Relaxed);
+        self.chunk.0.store(ctx.chunk.0, Relaxed);
+        self.chunk.1.store(ctx.chunk.1, Relaxed);
+        self.block.store(ctx.block, Relaxed);
+        self.dim.store(ctx.dim, Relaxed);
+    }
 }
 
 thread_local! {
@@ -81,7 +119,12 @@ thread_local! {
 macro_rules! setter {
     ($name:ident, $field:ident, $t:ty) => {
         pub fn $name(v: $t) {
-            CTX.with(|c| c.$field.store(v, Relaxed))
+            CTX.with(|c| c.$field.store(v, Relaxed));
+            #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+            // SAFETY: LOCAL points at the state this thread's GUARD keeps alive while non-null.
+            if let Some(state) = unsafe { LOCAL.with(Cell::get).as_ref() } {
+                state.win_ctx.$field.store(v, Relaxed);
+            }
         }
     };
 }
@@ -93,9 +136,16 @@ setter!(set_dim, dim, u8);
 
 pub fn set_chunk(x: i32, z: i32) {
     CTX.with(|c| (c.chunk.0.store(x, Relaxed), c.chunk.1.store(z, Relaxed)));
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    // SAFETY: LOCAL points at the state this thread's GUARD keeps alive while non-null.
+    if let Some(state) = unsafe { LOCAL.with(Cell::get).as_ref() } {
+        state.win_ctx.chunk.0.store(x, Relaxed);
+        state.win_ctx.chunk.1.store(z, Relaxed);
+    }
 }
 
 /// The name the calling thread opted in to sampling under, if it did.
+#[cfg(target_os = "linux")]
 pub(crate) fn sampled_name() -> Option<&'static str> {
     // SAFETY: LOCAL points at the state this thread's GUARD keeps alive, and is cleared before the guard drops.
     unsafe { LOCAL.with(Cell::get).as_ref() }.map(|s| s.name)
@@ -118,6 +168,7 @@ pub fn context() -> Context {
 
 /// The interrupted registers; `lr` is the link register on aarch64 and 0 elsewhere.
 #[derive(Clone, Copy, Debug, Default)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) struct Regs {
     pub(crate) pc: usize,
     pub(crate) fp: usize,
@@ -128,6 +179,7 @@ pub(crate) struct Regs {
 
 const TAG_PAD: u8 = 0;
 const TAG_FRAMES: u8 = 1;
+#[cfg(target_os = "linux")]
 const TAG_COPY: u8 = 2;
 const TAG_TICK: u8 = 3;
 /// Set in a stack entry's `value` for a wall sample; bit 0 is then "was running".
@@ -163,11 +215,15 @@ impl Slot {
     }
 
     fn write(&self, tag: u8, payload: usize, value: u64, regs: Regs) {
+        self.write_with_ctx(tag, payload, value, regs, context());
+    }
+
+    fn write_with_ctx(&self, tag: u8, payload: usize, value: u64, regs: Regs, ctx: Context) {
         let header = Header {
             len: self.total as u32,
             tag,
             payload: payload as u32,
-            ctx: context(),
+            ctx,
             value,
             regs,
         };
@@ -291,6 +347,16 @@ struct ThreadState {
         reason = "`ring` points at a Ring, which must not move"
     )]
     rings: Mutex<Vec<Box<Ring>>>,
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    tick_ring: AtomicPtr<Ring>,
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    #[expect(
+        clippy::vec_box,
+        reason = "`tick_ring` points at a Ring, which must not move"
+    )]
+    tick_rings: Mutex<Vec<Box<Ring>>>,
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    win_ctx: Cells,
     armed: AtomicBool,
     /// Bytes of stack each sample copies; 0 means the handler walks frame pointers instead.
     copy_bytes: AtomicUsize,
@@ -302,9 +368,13 @@ struct ThreadState {
     cpu_last_ns: AtomicU64,
     timed: AtomicU64,
     timed_ns: AtomicU64,
+    #[cfg(target_os = "linux")]
     timer: Mutex<Option<os::Timer>>,
+    #[cfg(target_os = "linux")]
     wall_timer: Mutex<Option<os::Timer>>,
+    #[cfg(target_os = "linux")]
     wall_period_ns: AtomicU64,
+    #[cfg(target_os = "linux")]
     wall_cpu_ns: AtomicU64,
 }
 
@@ -312,6 +382,12 @@ impl ThreadState {
     fn ring(&self) -> Option<&Ring> {
         // SAFETY: a non-null pointer is a box in `rings`, which only grows while self lives.
         unsafe { self.ring.load(Acquire).as_ref() }
+    }
+
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    fn tick_ring(&self) -> Option<&Ring> {
+        // SAFETY: a non-null pointer is a box in `tick_rings`, which only grows while self lives.
+        unsafe { self.tick_ring.load(Acquire).as_ref() }
     }
 
     /// The ring, made anew when the current one is smaller than `bytes`.
@@ -326,8 +402,24 @@ impl ThreadState {
         Ok(self.ring().unwrap())
     }
 
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    fn tick_ring_of(&self, bytes: usize) -> io::Result<&Ring> {
+        if let Some(ring) = self
+            .tick_ring()
+            .filter(|r| r.cap >= align8(bytes.max(2 * HDR)))
+        {
+            return Ok(ring);
+        }
+        let ring = Box::new(Ring::new(bytes)?);
+        let at = std::ptr::from_ref(&*ring).cast_mut();
+        self.tick_rings.lock().unwrap().push(ring);
+        self.tick_ring.store(at, Release);
+        Ok(self.tick_ring().unwrap())
+    }
+
     fn disarm(&self) {
         self.armed.store(false, Release);
+        #[cfg(target_os = "linux")]
         for slot in [&self.timer, &self.wall_timer] {
             if let Some(timer) = slot.lock().unwrap().take() {
                 os::disarm(timer);
@@ -365,6 +457,8 @@ pub fn sampled_thread(name: &'static str) -> bool {
             bounds,
             ..Default::default()
         });
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        state.win_ctx.store(context());
         REGISTRY.lock().unwrap().push(state.clone());
         LOCAL.with(|l| l.set(Arc::as_ptr(&state)));
         *g = Some(Registered(state));
@@ -373,6 +467,7 @@ pub fn sampled_thread(name: &'static str) -> bool {
 }
 
 /// Called from the signal handler on the sampled thread with the interrupted registers; `wall` is the wall-clock timer's signal.
+#[cfg(target_os = "linux")]
 fn on_sample(regs: Regs, wall: bool) {
     // SAFETY: LOCAL points at the state this thread's GUARD keeps alive, and is cleared before the guard drops.
     let Some(state) = (unsafe { LOCAL.with(Cell::get).as_ref() }) else {
@@ -450,7 +545,12 @@ pub fn tick_end(duration_ns: u64) {
     let Some(state) = (unsafe { LOCAL.with(Cell::get).as_ref() }) else {
         return;
     };
+    #[cfg(target_os = "linux")]
     let Some(ring) = state.ring().filter(|_| state.armed.load(Acquire)) else {
+        return;
+    };
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    let Some(ring) = state.tick_ring().filter(|_| state.armed.load(Acquire)) else {
         return;
     };
     // The handler drops its sample, rather than interleave with ours, while busy is set.
@@ -524,7 +624,10 @@ pub fn sampling() -> bool {
 /// Threads being sampled; dropping it (or `stop`) cancels their timers.
 pub struct Session {
     threads: Vec<Arc<ThreadState>>,
+    #[cfg(target_os = "linux")]
     unwinder: Option<eh::StackUnwinder>,
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    driver: Option<os::Driver>,
     unwound: u64,
     unwind_ns: u64,
     /// Whether it counts in [`SESSIONS`]: only a session `start` returned.
@@ -533,6 +636,7 @@ pub struct Session {
 
 /// Starts sampling every registered thread `select` accepts and that no other session samples.
 pub fn start(config: Config, select: impl Fn(&str) -> bool) -> io::Result<Session> {
+    #[cfg(target_os = "linux")]
     os::install_handler()?;
     let copy = match config.unwind {
         Unwind::FramePointer => 0,
@@ -543,11 +647,17 @@ pub fn start(config: Config, select: impl Fn(&str) -> bool) -> io::Result<Sessio
         0 => 2 * config.hz as usize,
         n => n,
     } * (1 + usize::from(config.wall));
+    #[cfg(target_os = "linux")]
     let ring_bytes = samples.max(2) * align8(HDR + copy.max(MAX_FRAMES * 8));
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    let ring_bytes = samples.max(2) * align8(HDR + MAX_FRAMES * 8);
     let registry = REGISTRY.lock().unwrap();
     let mut session = Session {
         threads: Vec::new(),
+        #[cfg(target_os = "linux")]
         unwinder: None,
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        driver: None,
         unwound: 0,
         unwind_ns: 0,
         counted: false,
@@ -557,6 +667,8 @@ pub fn start(config: Config, select: impl Fn(&str) -> bool) -> io::Result<Sessio
         .filter(|s| select(s.name) && !s.armed.load(Acquire))
     {
         state.ring_of(ring_bytes)?.clear();
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        state.tick_ring_of(os::tick_ring_bytes(samples))?.clear();
         state.seen.store(0, Relaxed);
         for counter in [
             &state.samples,
@@ -571,12 +683,15 @@ pub fn start(config: Config, select: impl Fn(&str) -> bool) -> io::Result<Sessio
         state.copy_bytes.store(copy, Relaxed);
         state.armed.store(true, Release);
         session.threads.push(state.clone());
-        *state.timer.lock().unwrap() = Some(os::arm(&state.target, config.hz)?);
-        if config.wall {
-            let period = 1_000_000_000 / u64::from(config.hz.max(1));
-            state.wall_period_ns.store(period, Relaxed);
-            state.wall_cpu_ns.store(0, Relaxed);
-            *state.wall_timer.lock().unwrap() = Some(os::arm_wall(&state.target, config.hz)?);
+        #[cfg(target_os = "linux")]
+        {
+            *state.timer.lock().unwrap() = Some(os::arm(&state.target, config.hz)?);
+            if config.wall {
+                let period = 1_000_000_000 / u64::from(config.hz.max(1));
+                state.wall_period_ns.store(period, Relaxed);
+                state.wall_cpu_ns.store(0, Relaxed);
+                *state.wall_timer.lock().unwrap() = Some(os::arm_wall(&state.target, config.hz)?);
+            }
         }
     }
     if session.threads.is_empty() {
@@ -584,6 +699,10 @@ pub fn start(config: Config, select: impl Fn(&str) -> bool) -> io::Result<Sessio
             io::ErrorKind::NotFound,
             "no sampled thread matches",
         ));
+    }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    {
+        session.driver = Some(os::spawn(session.threads.clone(), config)?);
     }
     SESSIONS.fetch_add(1, Relaxed);
     session.counted = true;
@@ -593,9 +712,10 @@ pub fn start(config: Config, select: impl Fn(&str) -> bool) -> io::Result<Sessio
 impl Session {
     /// Hands every record written so far, thread by thread, to `f`; stack copies are unwound here, on the calling thread.
     pub fn drain(&mut self, mut f: impl FnMut(&str, &Record)) {
+        #[cfg(target_os = "linux")]
         let mut refreshed = false;
         for state in &self.threads {
-            state.ring().unwrap().drain(|header, payload| {
+            let mut emit = |header: &Header, payload: &[u8]| {
                 let mut record = Record {
                     kind: Kind::Cpu,
                     depth: 0,
@@ -620,20 +740,31 @@ impl Session {
                         payload.len() / 8
                     }
                     _ => {
-                        let unwinder = self.unwinder.get_or_insert_with(eh::StackUnwinder::new);
-                        if !std::mem::replace(&mut refreshed, true) {
-                            unwinder.refresh();
+                        #[cfg(target_os = "linux")]
+                        {
+                            let unwinder =
+                                self.unwinder.get_or_insert_with(eh::StackUnwinder::new);
+                            if !std::mem::replace(&mut refreshed, true) {
+                                unwinder.refresh();
+                            }
+                            let started = Instant::now();
+                            let depth = unwinder.unwind(&header.regs, payload, &mut record.frames);
+                            self.unwind_ns += started.elapsed().as_nanos() as u64;
+                            self.unwound += 1;
+                            depth
                         }
-                        let started = Instant::now();
-                        let depth = unwinder.unwind(&header.regs, payload, &mut record.frames);
-                        self.unwind_ns += started.elapsed().as_nanos() as u64;
-                        self.unwound += 1;
-                        depth
+                        #[cfg(not(target_os = "linux"))]
+                        0
                     }
                 };
                 record.depth = depth as u8;
                 f(state.name, &record);
-            });
+            };
+            state.ring().unwrap().drain(&mut emit);
+            #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+            if let Some(tick_ring) = state.tick_ring() {
+                tick_ring.drain(&mut emit);
+            }
         }
     }
 
@@ -667,6 +798,10 @@ impl Session {
     /// Cancels the timers, then drains what is left.
     pub fn stop(mut self, f: impl FnMut(&str, &Record)) -> Stats {
         self.threads.iter().for_each(|s| s.disarm());
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        if let Some(mut driver) = self.driver.take() {
+            driver.stop();
+        }
         self.drain(f);
         self.stats()
     }
@@ -675,6 +810,10 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.threads.iter().for_each(|s| s.disarm());
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        if let Some(mut driver) = self.driver.take() {
+            driver.stop();
+        }
         if self.counted {
             SESSIONS.fetch_sub(1, Relaxed);
         }
@@ -693,5 +832,5 @@ pub fn slow_tick_samples(records: &[Record], over_ns: u64) -> impl Iterator<Item
         .filter(move |r| r.kind == Kind::Cpu && slow.contains(&r.ctx.tick))
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests;

@@ -25,9 +25,9 @@ pub mod last_words;
 #[cfg(windows)]
 pub mod process_job;
 pub mod process_memory;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(target_os = "windows", target_arch = "x86_64")))]
 pub mod profile;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(target_os = "windows", target_arch = "x86_64")))]
 pub mod sampler;
 pub mod server_core;
 pub mod sizing;

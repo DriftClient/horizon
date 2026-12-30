@@ -31,7 +31,17 @@ impl StackBounds {
         }
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    pub fn current() -> Option<Self> {
+        let (mut lo, mut hi) = (0usize, 0usize);
+        // SAFETY: `lo` and `hi` are live locals; GetCurrentThreadStackLimits has no failure return.
+        unsafe {
+            windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits(&mut lo, &mut hi);
+        }
+        (hi > lo).then_some(Self { lo, hi })
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     pub fn current() -> Option<Self> {
         None
     }
