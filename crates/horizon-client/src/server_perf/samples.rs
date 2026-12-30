@@ -8,7 +8,7 @@ pub const MAX_WINDOW_S: f64 = 600.0;
 
 /// Seconds per time block: 5 s, longer when the window would need more than 32 of them. Only the Linux
 /// sampler (`mod linux`, below) starts a session, so it is built there only.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(target_os = "windows", target_arch = "x86_64")))]
 fn block_s(window_s: f64) -> f32 {
     (window_s / 32.0).ceil().max(5.0) as f32
 }
@@ -18,21 +18,28 @@ pub struct Finished {
     pub overhead: Overhead,
 }
 
-#[cfg(target_os = "linux")]
-pub use linux::{Sampling, Stopped};
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "linux", all(target_os = "windows", target_arch = "x86_64")))]
+pub use active::{Sampling, Stopped};
+#[cfg(not(any(target_os = "linux", all(target_os = "windows", target_arch = "x86_64"))))]
 pub use other::{Sampling, Stopped};
 
-#[cfg(target_os = "linux")]
-mod linux {
+#[cfg(any(target_os = "linux", all(target_os = "windows", target_arch = "x86_64")))]
+mod active {
     use super::*;
     use horizon_client_render::perf_capture;
+    #[cfg(target_os = "linux")]
     use horizon_threads::heap_sample::{self, HeapProfile};
     use horizon_threads::profile::{self, Profile, SymbolQuality};
     use horizon_threads::sampler;
 
+    #[cfg(not(target_os = "linux"))]
+    use perf_capture::HeapProfile;
+
     /// The CPU sampler, and the process's heap session when this capture was the first to start one.
+    #[cfg(target_os = "linux")]
     pub struct Sampling(profile::Session, Option<heap_sample::Session>);
+    #[cfg(not(target_os = "linux"))]
+    pub struct Sampling(profile::Session);
 
     /// A stopped session, not yet converted: the part that can take seconds.
     pub struct Stopped(Profile, Option<HeapProfile>);
@@ -67,10 +74,13 @@ mod linux {
                 ..profile::Config::default()
             };
             match profile::start(config) {
+                #[cfg(target_os = "linux")]
                 Ok(session) => Some(Self(
                     session,
                     heap_sample::start(heap_sample::Config::from_env(block_s(window_s))),
                 )),
+                #[cfg(not(target_os = "linux"))]
+                Ok(session) => Some(Self(session)),
                 Err(e) => {
                     log::warn!(
                         "Horizon: could not start the sampler ({e}); capturing without samples"
@@ -94,7 +104,10 @@ mod linux {
 
         /// Cancels the timers and drains what is left; quick.
         pub fn stop(self) -> Option<Stopped> {
+            #[cfg(target_os = "linux")]
             let heap = self.1.and_then(heap_sample::Session::stop);
+            #[cfg(not(target_os = "linux"))]
+            let heap = None;
             match self.0.stop() {
                 Ok(profile) => Some(Stopped(profile, heap)),
                 Err(e) => {
@@ -130,7 +143,7 @@ mod linux {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", all(target_os = "windows", target_arch = "x86_64"))))]
 mod other {
     use super::*;
 

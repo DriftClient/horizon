@@ -6,11 +6,19 @@ use horizon_perf_format::v1::{
     BlockUnits, Contexts, Functions, Nodes, Overhead, SampleKind, SampleProfile, SampleSource,
     SampleUnit, SampledThread, Side, Unit, Weights,
 };
+#[cfg(target_os = "linux")]
 use horizon_threads::heap_sample::HeapProfile;
 use horizon_threads::profile::{Aggregate, Frame, Profile, State, Symbols, symbolize};
 use horizon_threads::work::{self, Space};
 
-#[cfg(test)]
+#[cfg(not(target_os = "linux"))]
+pub struct HeapProfile {
+    pub agg: Aggregate,
+    pub samples: u64,
+    pub sample_ns: u64,
+}
+
+#[cfg(all(test, target_os = "linux"))]
 mod tests;
 
 const UNKNOWN: &str = "[unknown]";

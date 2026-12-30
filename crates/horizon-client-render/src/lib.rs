@@ -117,7 +117,7 @@ pub mod paged_maps;
 pub(crate) mod pane;
 pub mod par;
 pub mod particles;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(target_os = "windows", target_arch = "x86_64")))]
 pub mod perf_capture;
 pub mod perf_gpu;
 pub mod picture;
