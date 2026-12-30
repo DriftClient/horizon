@@ -136,6 +136,12 @@ impl Game<'_> {
                 if let Some((channel, data)) = horizon_hooks::policy::engine::hello() {
                     self.send(S::CustomPayload(
                         horizon_protocol::packets::configuration::CustomPayload {
+                            channel: "minecraft:register".to_owned(),
+                            data: channel.as_bytes().to_vec(),
+                        },
+                    ));
+                    self.send(S::CustomPayload(
+                        horizon_protocol::packets::configuration::CustomPayload {
                             channel: channel.to_owned(),
                             data: data.to_vec(),
                         },
