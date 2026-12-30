@@ -33,6 +33,9 @@ pub(crate) use pages::{marker_font_atlas, marker_text};
 struct PageFonts {
     textures: FontPages,
     sets: HashMap<String, pages::PageSet>,
+    /// Providers read ahead for sets nobody has asked for yet (`Font::warm_pages`).
+    ready: HashMap<String, Vec<Provider>>,
+    coming: Option<std::sync::mpsc::Receiver<(String, Vec<Provider>)>>,
     missing: Option<pages::PageSet>,
     native_missing: Option<Rect>,
     gui_metrics: bool,
@@ -854,6 +857,49 @@ fn hex_advance(h: &HexGlyph) -> f32 {
     let width = h.right.saturating_sub(h.left) + 1;
     (width / 2 + 1) as f32
 }
+/// A font's providers with references expanded. Bitmaps missing from `sheets` are decoded.
+fn load_providers(
+    source: &ResourceSource,
+    id: &str,
+    sheets: &crate::hud::SpriteMap,
+    pixels: &[u8],
+    atlas: (u32, u32),
+    metrics_only: bool,
+) -> Vec<Provider> {
+    let all = providers(source, id);
+    all.iter()
+        .filter_map(|p| match p["type"].as_str()? {
+            "space" => Some(Provider::Space(
+                Filter::of(p),
+                p["advances"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(k, v)| {
+                        let advance = v.as_f64()? as f32;
+                        // A huge number casts to infinity, which would break every
+                        // line that holds the glyph.
+                        advance.is_finite().then_some((k.chars().next()?, advance))
+                    })
+                    .collect(),
+            )),
+            "bitmap" => Some(Provider::Bitmap(
+                Filter::of(p),
+                load_bitmap(source, p, sheets, pixels, atlas, metrics_only),
+            )),
+            "unihex" => Some(Provider::Unihex(
+                Filter::of(p),
+                Some(Box::new(UnihexKey::of(p))),
+                None,
+            )),
+            "ttf" => Some(Provider::TrueType(
+                Filter::of(p),
+                Box::new(load_true_type(source, p)?),
+            )),
+            _ => None,
+        })
+        .collect()
+}
 /// `BitmapProvider.Definition.load`: each character's glyph, from the atlas
 /// when the sheet is in it (`pixels` its RGBA), else from the sheet's own
 /// pixels, copied into the atlas when first drawn.
@@ -1607,52 +1653,49 @@ impl Font {
         sheets: &crate::hud::SpriteMap,
         pixels: &[u8],
     ) -> Vec<Provider> {
-        let all = providers(&self.source, id);
-        all.iter()
-            .filter_map(|p| match p["type"].as_str()? {
-                "space" => Some(Provider::Space(
-                    Filter::of(p),
-                    p["advances"]
-                        .as_object()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|(k, v)| {
-                            let advance = v.as_f64()? as f32;
-                            // A huge number casts to infinity, which would break every
-                            // line that holds the glyph.
-                            advance.is_finite().then_some((k.chars().next()?, advance))
-                        })
-                        .collect(),
-                )),
-                "bitmap" => Some(Provider::Bitmap(
-                    Filter::of(p),
-                    load_bitmap(
-                        &self.source,
-                        p,
-                        sheets,
-                        pixels,
-                        self.atlas,
-                        self.metrics_only,
-                    ),
-                )),
-                "unihex" => Some(Provider::Unihex(
-                    Filter::of(p),
-                    Some(Box::new(UnihexKey::of(p))),
-                    None,
-                )),
-                "ttf" => Some(Provider::TrueType(
-                    Filter::of(p),
-                    Box::new(load_true_type(&self.source, p)?),
-                )),
-                _ => None,
+        load_providers(
+            &self.source,
+            id,
+            sheets,
+            pixels,
+            self.atlas,
+            self.metrics_only,
+        )
+    }
+    /// Reads every font's own images in the background. Text in a pack's font would
+    /// otherwise wait for them the first time it is measured.
+    fn warm_pages(&self) -> Option<std::sync::mpsc::Receiver<(String, Vec<Provider>)>> {
+        let ids: Vec<_> = self
+            .cache
+            .borrow()
+            .sets
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect();
+        let (source, atlas) = (self.source.clone(), self.atlas);
+        let (send, ready) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("Font pages".into())
+            .spawn(move || {
+                for id in ids {
+                    let made = load_providers(&source, &id, &Default::default(), &[], atlas, false);
+                    if send.send((id, made)).is_err() {
+                        return;
+                    }
+                }
             })
-            .collect()
+            .ok()?;
+        Some(ready)
     }
     /// Forget rasterized glyphs (after changing font options).
     pub fn reset_cache(&self) {
         self.reset_native_cache();
         if let Some(pages) = self.pages.borrow_mut().as_mut() {
-            pages.sets.clear();
+            if !pages.sets.is_empty() {
+                pages.sets.clear();
+                pages.ready.clear();
+                pages.coming = self.warm_pages();
+            }
             pages.missing = None;
             pages.textures.reset();
         }
@@ -1736,6 +1779,8 @@ impl Font {
         let textures = FontPages::default();
         *self.pages.borrow_mut() = Some(Box::new(PageFonts {
             textures: textures.clone(),
+            ready: HashMap::new(),
+            coming: self.warm_pages(),
             sets: HashMap::new(),
             missing: None,
             native_missing: None,
@@ -1760,7 +1805,13 @@ impl Font {
         if !pages.sets.contains_key(id) && cache.sets.iter().any(|(key, _)| key == id) {
             // The shared HUD atlas may hold a cropped or animated sprite.
             // Read the original provider image on first use.
-            let providers = self.load_providers(id, &Default::default(), &[]);
+            if let Some(coming) = &pages.coming {
+                pages.ready.extend(coming.try_iter());
+            }
+            let providers = pages
+                .ready
+                .remove(id)
+                .unwrap_or_else(|| self.load_providers(id, &Default::default(), &[]));
             let set = pages::PageSet::new(pages.textures.clone(), providers, self.missing);
             pages.sets.insert(id.to_owned(), set);
         }

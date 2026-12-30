@@ -465,14 +465,10 @@ impl Game<'_> {
     /// `name`/`id` lookup.
     pub(super) fn update_mannequin_skins(&mut self) {
         // `ClientMannequin` resolves through `PlayerSkinRenderCache` into
-        // `SkinManager.get`, which has no require-secure filter; the
-        // signature state is still verified (never presence) so `signed`
-        // stays truthful for any secure consumer of the same textures.
-        let property_keys = self
-            .remote
-            .as_ref()
-            .map(|r| r.property_keys())
-            .unwrap_or_default();
+        // `SkinManager.get`, which has no require-secure filter: nobody asks
+        // whether these textures are signed, so they are called unsigned
+        // instead of checking each signature.
+        use horizon_client::skins::Signature::Unsigned;
         let mut resolved: Vec<(usize, Option<String>, bool)> = Vec::new();
         for (i, m) in self.mobs.iter().enumerate() {
             if &*m.kind.id != "minecraft:mannequin" {
@@ -494,12 +490,7 @@ impl Game<'_> {
             }
             let t = profile.properties.iter().find(|p| p.name == "textures");
             let textures = if let Some(t) = t {
-                let signature = horizon_client::skins::verify_property(
-                    &t.value,
-                    t.signature.as_deref(),
-                    &property_keys,
-                );
-                horizon_client::skins::unpack_known(&t.value, signature)
+                horizon_client::skins::unpack_known(&t.value, Unsigned)
             } else {
                 // `ResolvableProfile.resolveProfile`: no `textures` and
                 // only a name or an id resolves through the services.
@@ -512,10 +503,8 @@ impl Game<'_> {
                     |key| match self.skin_profiles.borrow_mut().state_for_game(&key) {
                         horizon_client::skins::Resolve::Done(Some(resolved_profile)) => {
                             resolved_profile
-                                .textures(&property_keys)
-                                .map(|(value, signature)| {
-                                    horizon_client::skins::unpack_known(&value, signature)
-                                })
+                                .packed_textures()
+                                .map(|value| horizon_client::skins::unpack_known(value, Unsigned))
                         }
                         _ => None,
                     },
@@ -812,6 +801,48 @@ mod tests {
             assert_eq!(r.skins[&0], horizon_client::skins::skin_location("test"));
             r.resolve_skins(true, 0, |_, _| Download::Ready);
             assert!(r.skins.is_empty());
+        });
+    }
+
+    /// A worker checks signatures. Nobody is signed before it answers, and a
+    /// player who came meanwhile is checked next.
+    #[test]
+    #[ignore = "daily"]
+    fn signatures_are_checked_off_the_frame() {
+        use crate::game::native_entity_refs::tests::with_client_game;
+        use horizon_protocol::rsa::{RsaPrivateKey, SignatureHash};
+        use horizon_server_files::profiles::ServicesKeySets;
+        with_client_game(|game| {
+            let (client, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(client, "signed-skins").unwrap();
+            let r = game.remote.as_mut().unwrap();
+            let key = RsaPrivateKey::generate(1024).unwrap();
+            let signature = key.sign(SignatureHash::Sha1, b"real").unwrap();
+            let signature = horizon_client::lan::base64(&signature);
+            *r.services_keys.lock().unwrap() = super::ServicesKeys::Ready(ServicesKeySets {
+                profile_property: vec![key.public.clone()],
+                player_certificate: vec![],
+            });
+            let stored = |value: &str| super::StoredTextures {
+                textures: Textures::default(),
+                property: Some((value.into(), Some(signature.clone()))),
+                verified: false,
+            };
+            r.skin_textures.insert(1, stored("real"));
+            r.skin_textures.insert(2, stored("forged"));
+            r.settle_skin_signatures();
+            assert!(!r.skin_textures[&1].verified && !r.skin_textures[&1].textures.signed);
+            r.skin_textures.insert(3, stored("real"));
+            for _ in 0..500 {
+                r.settle_skin_signatures();
+                if r.skin_textures.values().all(|s| s.verified) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let signed = |id| (r.skin_textures[&id].verified, r.skin_textures[&id].textures.signed);
+            assert_eq!([1, 2, 3].map(signed), [(true, true), (true, false), (true, true)]);
+            assert!(r.skin_checks.is_none());
         });
     }
 

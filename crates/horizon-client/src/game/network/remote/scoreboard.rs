@@ -7,7 +7,7 @@ impl Game<'_> {
     /// past the objective count/byte caps (`MAX_OBJECTIVES`,
     /// `MAX_SCOREBOARD_BYTES`) ends the connection.
     pub(super) fn remote_objective_body(&mut self, p: play::SetObjective) -> Result<()> {
-        use horizon_client::scoreboard::{MAX_SCOREBOARD_BYTES, RenderType, tag_to_json};
+        use horizon_client::scoreboard::{RenderType, tag_to_json};
         let board = &mut self.score.board;
         match (p.method, p.display) {
             (1, _) => board.remove_objective(&p.name),
@@ -31,12 +31,14 @@ impl Game<'_> {
                     {
                         return Err("server exceeded the scoreboard objective limits".into());
                     }
-                } else if let Some(o) = board.objective_mut(&p.name) {
-                    o.display_name = tag_to_json(&name);
-                    o.render_type = render;
-                    o.number_format = format;
+                } else {
+                    board.change_objective(&p.name, |o| {
+                        o.display_name = tag_to_json(&name);
+                        o.render_type = render;
+                        o.number_format = format;
+                    });
                 }
-                if board.state_bytes() > MAX_SCOREBOARD_BYTES {
+                if !board.within_budget() {
                     return Err("server exceeded the scoreboard size limits".into());
                 }
             }
@@ -48,15 +50,13 @@ impl Game<'_> {
     /// (`MAX_SCOREBOARD_BYTES`) ends the connection; team count is uncapped,
     /// as in vanilla.
     pub(super) fn remote_team_body(&mut self, p: play::SetPlayerTeam) -> Result<()> {
-        use horizon_client::scoreboard::{
-            CollisionRule, MAX_SCOREBOARD_BYTES, Visibility, tag_to_json,
-        };
+        use horizon_client::scoreboard::{CollisionRule, Visibility, tag_to_json};
         let board = &mut self.score.board;
         if p.method == 1 {
-            board.remove_team(&p.name);
+            board.drop_team(&p.name);
             return Ok(());
         }
-        if p.method == 0 && board.try_add_team(&p.name).is_none() {
+        if p.method == 0 && !board.try_add_team(&p.name) {
             return Err("server exceeded the scoreboard team limits".into());
         }
         // Vanilla's `ClientPacketListener.handleSetPlayerTeamPacket` returns
@@ -65,9 +65,8 @@ impl Game<'_> {
         if p.method != 0 && board.team(&p.name).is_none() {
             return Ok(());
         }
-        if let Some(params) = &p.parameters
-            && let Some(team) = board.team_mut(&p.name)
-        {
+        if let Some(params) = &p.parameters {
+            board.change_team(&p.name, |team| {
             team.display_name = tag_to_json(&params.display_name);
             team.prefix = tag_to_json(&params.prefix);
             team.suffix = tag_to_json(&params.suffix);
@@ -85,6 +84,7 @@ impl Game<'_> {
                 .get(params.collision_rule as usize)
                 .copied()
                 .unwrap_or(CollisionRule::Always);
+            });
         }
         match p.method {
             0 | 3 => {
@@ -103,7 +103,7 @@ impl Game<'_> {
             }
             _ => {}
         }
-        if board.state_bytes() > MAX_SCOREBOARD_BYTES {
+        if !board.within_budget() {
             return Err("server exceeded the scoreboard size limits".into());
         }
         Ok(())
