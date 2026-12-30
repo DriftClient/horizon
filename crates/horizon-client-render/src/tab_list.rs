@@ -268,27 +268,15 @@ fn italic_root(c: &Comp) -> Comp {
     }
 }
 
-/// Prepends the crisp Drift badge glyph (`drift:badge`) for verified online Drift players.
-pub fn with_drift_badge(uuid: u128, text: Text) -> Text {
-    if !horizon_hooks::badges::is_drift_player(uuid) {
-        return text;
-    }
-    let style = crate::text::Style {
-        color: Some(0xFF_FFFF),
-        font: Some("drift:badge".into()),
-        bold: Some(false),
-        italic: Some(false),
-        ..Default::default()
-    };
-    let mut out = Text::styled("\u{E000} ", style);
-    out.push(text);
-    out
-}
+/// Full-width player mark, independent of server fonts and text components.
+pub const PLAYER_BADGE: &str = "drift/badge";
+pub const BADGE_WIDTH: i32 = 12;
+pub const BADGE_HEIGHT: i32 = 8;
 
 /// `PlayerTabOverlay.getNameForDisplay`.
 pub fn name_for_display(p: &TabPlayer, board: &Scoreboard) -> Text {
     let spectator = p.game_mode == SPECTATOR;
-    let name = match &p.display_name {
+    match &p.display_name {
         Some(d) if spectator => comp_text(&italic_root(d)),
         Some(d) => comp_text(d),
         None => {
@@ -298,8 +286,7 @@ pub fn name_for_display(p: &TabPlayer, board: &Scoreboard) -> Text {
             };
             if spectator { base.italic() } else { base }
         }
-    };
-    with_drift_badge(p.uuid, name)
+    }
 }
 
 /// `PlayerTabOverlay.extractPingIcon`'s sprite.
@@ -455,6 +442,7 @@ impl std::fmt::Debug for LayoutCache {
     }
 }
 struct Entry {
+    badge: bool,
     name: Text,
     score: i32,
     formatted: Option<Text>,
@@ -610,6 +598,7 @@ impl TabList {
             let name = name_for_display(p, i.board).resolve_legacy();
             max_name = max_name.max(width(&name));
             let mut entry = Entry {
+                badge: horizon_hooks::badges::is_drift_player(p.uuid),
                 name,
                 score: 0,
                 formatted: None,
@@ -663,7 +652,17 @@ impl TabList {
         let sw = i.screen_width;
         let head = if show_head { 9 } else { 0 };
         let max_slot_width = sw.saturating_sub(50) / cols;
-        let content_width = head + max_name + width_for_score;
+        let base_width = head + max_name + width_for_score;
+        // Reserve one column for the entire list. Preserve the rank and latency
+        // lanes on narrow screens by dropping the decoration first.
+        let badge = if entries.iter().any(|e| e.badge)
+            && base_width + BADGE_WIDTH + 2 + LATENCY_WIDTH <= max_slot_width
+        {
+            BADGE_WIDTH + 2
+        } else {
+            0
+        };
+        let content_width = base_width + badge;
         let latency_width = latency_width.min(
             max_slot_width
                 .saturating_sub(content_width)
@@ -737,6 +736,10 @@ impl TabList {
                 );
                 xo += 9;
             }
+            if badge > 0 && entry.badge {
+                out.push(sprite(PLAYER_BADGE, xo, yo, BADGE_WIDTH, BADGE_HEIGHT));
+            }
+            xo += badge;
             let spectator = p.game_mode == SPECTATOR;
             out.push(GuiDraw::Text {
                 text: entry.name.clone(),
@@ -772,7 +775,7 @@ impl TabList {
                 }
             }
             if COLLECT_SLOTS {
-                let right = xo - head + slot_width;
+                let right = xo - head - badge + slot_width;
                 // On a narrow GUI the vanilla content can run past the row.
                 // Never let a custom paint cover the name or score lane.
                 let content_right = xo
@@ -795,7 +798,7 @@ impl TabList {
             }
             out.push(sprite(
                 ping_sprite(p.latency),
-                xo - head + slot_width - 11,
+                xo - head - badge + slot_width - 11,
                 yo,
                 10,
                 8,
@@ -929,6 +932,71 @@ mod tests {
         assert!(!list.set_visible(true), "only as it comes up");
         assert!(!list.set_visible(false));
         assert!(list.set_visible(true));
+    }
+
+    #[test]
+    fn badges_leave_custom_ranks_aligned_and_out_of_narration() {
+        let font = Font::metrics(&horizon_assets::resource_source::ResourceSource::directory(
+            std::path::PathBuf::from("missing-tab-test-resources"),
+        ));
+        let board = Scoreboard::default();
+        let mut players = [
+            TabPlayer::new(987654, "Alice"),
+            TabPlayer::new(987655, "Bob"),
+        ];
+        players[0].display_name =
+            Some(serde_json::json!({"text":"\u{e000} Alice","font":"server:ranks"}));
+        let mut inputs = TabInputs {
+            players: &players,
+            board: &board,
+            objective: None,
+            screen_width: 400,
+            online_mode: true,
+            gui_ticks: 0,
+            background: 0,
+            upside_down: &|_| false,
+            mark: &|_| None,
+        };
+        let mut list = TabList::default();
+        let original = list.layout(&inputs, &font);
+        let names = |draws: &[GuiDraw]| {
+            draws
+                .iter()
+                .filter_map(|d| match d {
+                    GuiDraw::Text { text, x, .. } => Some((*x, text.clone())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = names(&original);
+        let narration = listed_names(&players, &board);
+        horizon_hooks::badges::configure(true, false, "");
+        horizon_hooks::badges::set_online([987654].into_iter().collect());
+        let draws = list.layout(&inputs, &font);
+        let after = names(&draws);
+        let badges = draws
+            .iter()
+            .filter_map(|d| match d {
+                GuiDraw::Sprite {
+                    sprite, x, w, h, ..
+                } if sprite == PLAYER_BADGE => Some((*x, *w, *h)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(badges, [(after[0].0 - 14, 12, 8)]);
+        assert_eq!(after[0].0, after[1].0);
+        assert_eq!(after[0].1, before[0].1);
+        assert_eq!(listed_names(&players, &board), narration);
+        inputs.screen_width = 70;
+        assert!(
+            !list
+                .layout(&inputs, &font)
+                .iter()
+                .any(|d| matches!(d, GuiDraw::Sprite {sprite, ..} if sprite == PLAYER_BADGE))
+        );
+        horizon_hooks::badges::configure(false, false, "");
+        inputs.screen_width = 400;
+        assert_eq!(list.layout(&inputs, &font), original);
     }
 
     #[test]
