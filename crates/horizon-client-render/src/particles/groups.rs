@@ -114,7 +114,7 @@ mod tests {
     /// the one sprite `<ns>:particle/one`, and an atlas that holds every sprite.
     struct Pack {
         dir: std::path::PathBuf,
-        atlas: HashMap<String, Rect>,
+        atlas: crate::hud::SpriteMap,
     }
     impl Pack {
         fn new(name: &str) -> Self {
@@ -145,7 +145,7 @@ mod tests {
                 w: 16,
                 h: 16,
             };
-            let atlas = HashMap::from([
+            let atlas = crate::hud::SpriteMap::from_iter([
                 ("particle/flame".to_owned(), rect),
                 ("mymod:particle/one".to_owned(), rect),
             ]);

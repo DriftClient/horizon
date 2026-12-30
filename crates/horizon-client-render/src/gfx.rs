@@ -770,6 +770,7 @@ pub use hdr::{Calibration as HdrCalibration, Output as HdrOutput};
 pub use output::{DisplayReading, EffectiveOutput, FrameConfiguration, FrameRequest};
 
 pub mod block_light;
+mod brought;
 mod custom_sky;
 mod displace;
 mod frame_policy;
@@ -864,6 +865,12 @@ pub use world_warp::WorldWarp;
 /// `apply_fog` mixes, and what a shader pack that fogs its stages itself reads
 /// (`Frame.fog_environment`, `fog_render`).
 pub(crate) fn fog_uniform(frame: &Frame) -> ([f32; 4], [f32; 4]) {
+    let fog = plain_fog_uniform(frame);
+    let open = sky_visible(frame) && !frame.end_sky && !frame.underwater;
+    if open { brought::fogged(fog) } else { fog }
+}
+
+fn plain_fog_uniform(frame: &Frame) -> ([f32; 4], [f32; 4]) {
     if let Some(f) = frame.fog {
         (
             f.color,
@@ -1975,6 +1982,8 @@ pub struct Renderer {
     /// The last frame went to the submit thread; whether the swapchain doesn't pace it
     /// ([`Self::unpaced`]). The next frame takes it in ([`Self::land_frame`]).
     deferred: Option<bool>,
+    /// Frames may go to the submit thread, if there is one.
+    submit_apart: bool,
     /// Set by the device's lost callback. wgpu reports nothing else when an
     /// operation fails on a lost device (no error scope sees it).
     device_lost: Arc<std::sync::atomic::AtomicBool>,
@@ -2056,6 +2065,9 @@ pub struct Renderer {
     depth_reset: wgpu::RenderPipeline,
     lines: wgpu::RenderPipeline,
     lines_secondary: wgpu::RenderPipeline,
+    /// The outline's depth alone, before its colour: of edges that cross only the nearest is
+    /// drawn, so a translucent outline is even.
+    lines_depth: wgpu::RenderPipeline,
     /// A resource pack's `core/rendertype_lines`, which draws the block outline in their place.
     core_lines: Option<core_lines::CoreLines>,
     core_text: Option<core_text::CoreText>,
@@ -2151,6 +2163,8 @@ pub struct Renderer {
     stars: stars::Stars,
     /// Custom sky layers (`crate::custom_sky`), and the frame's from the game.
     custom_sky: custom_sky::CustomSky,
+    /// The executable's passes.
+    brought: brought::Brought,
     custom_sky_draws: Vec<crate::custom_sky::Draw>,
     /// The glowing entities' outline (`LevelRenderer.entityOutlineTarget`).
     entity_outline: entity_outline::EntityOutline,
@@ -2497,6 +2511,9 @@ pub struct Renderer {
     pub hud: HudRenderer,
     /// Vanilla's menu background blur, made on first use.
     menu_blur: Option<crate::menu_blur::MenuBlur>,
+    /// Sharpness, colours and motion blur of the world, made on first use.
+    picture: Option<crate::picture::PicturePass>,
+    motion_blur: Option<crate::motion_blur::MotionBlur>,
     /// `post_effect` chains, made on first use.
     post_effects: Option<crate::post_chain::PostEffects>,
     /// Where a screenshot's frame is drawn when the swapchain cannot be read back.
@@ -3923,6 +3940,25 @@ impl Renderer {
             false,
             true,
             Some(alpha_blend),
+        );
+        let unseen = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let lines_depth = pipeline(
+            "Block outline depth",
+            "vs_line",
+            "fs_line",
+            &debug_line_buffers,
+            wgpu::PrimitiveTopology::TriangleStrip,
+            None,
+            true,
+            true,
+            Some(wgpu::BlendState {
+                color: unseen,
+                alpha: unseen,
+            }),
         );
         // RenderPipelines.LINES: DepthStencilState.DEFAULT, so an opaque hitbox or
         // chunk border keeps the water and clouds drawn after it behind it.
@@ -5544,6 +5580,7 @@ impl Renderer {
         let section_uploads = upload::Uploads::with_chunk(&device, SECTION_UPLOAD_CHUNK);
         let stars = stars::Stars::new(&device, (frame_format, linear_light));
         let custom_sky = custom_sky::CustomSky::new(&device, (frame_format, linear_light));
+        let brought = brought::Brought::new(&device, (frame_format, linear_light));
         let entity_outline = entity_outline::EntityOutline::new(
             &device,
             (&entity_shader, &entity_layout, &entity_vertex),
@@ -5612,6 +5649,7 @@ impl Renderer {
             reuse,
             queue: submit::Queue::new(queue, submit::wanted()),
             deferred: None,
+            submit_apart: true,
             device_lost,
             config,
             solid,
@@ -5649,6 +5687,7 @@ impl Renderer {
             depth_reset,
             lines,
             lines_secondary,
+            lines_depth,
             core_lines: None,
             core_text: None,
             core_models: None,
@@ -5712,6 +5751,7 @@ impl Renderer {
             end_sky: end_sky::EndSky::default(),
             stars,
             custom_sky,
+            brought,
             custom_sky_draws: Vec::new(),
             entity_outline,
             panorama,
@@ -5903,6 +5943,8 @@ impl Renderer {
             pack_lava_layers: Vec::new(),
             hud,
             menu_blur: None,
+            picture: None,
+            motion_blur: None,
             post_effects: None,
             readback: readback::Readback::default(),
             info,
@@ -6063,9 +6105,9 @@ impl Renderer {
     pub fn set_core_model_shaders(
         &mut self,
         atlas: &crate::hud::HudAtlas,
-        item_sheet: &std::collections::HashMap<String, crate::hud::Rect>,
+        item_sheet: &crate::hud::SpriteMap,
         gui_lights: [[glam::Vec3; 2]; 2],
-    ) -> std::collections::HashMap<String, crate::hud::Rect> {
+    ) -> crate::hud::SpriteMap {
         self.core_models = self.hud.atlas_texture.as_ref().and_then(|source| {
             core_models::World::new(
                 &self.device,
@@ -6099,7 +6141,13 @@ impl Renderer {
     /// LevelRenderer.submitBlockOutline: the buffer holds `edges` per stroke, the black
     /// secondary stroke first when high contrast is on.
     #[horizon_mod_api_macros::replaceable]
-    fn draw_outline(&self, pass: &mut wgpu::RenderPass<'_>, edges: u32, high_contrast: bool) {
+    fn draw_outline(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        edges: u32,
+        high_contrast: bool,
+        joined: bool,
+    ) {
         pass.set_vertex_buffer(0, self.outline.slice(..));
         // Both strokes are LINES: a pack's rendertype_lines draws them.
         if let Some(lines) = &self.core_lines {
@@ -6114,6 +6162,12 @@ impl Renderer {
         if high_contrast {
             pass.set_pipeline(&self.lines_secondary);
             pass.draw(0..4, 0..edges);
+        } else if joined {
+            pass.set_pipeline(&self.lines_depth);
+            pass.draw(0..4, 0..edges);
+            pass.set_pipeline(&self.lines_secondary);
+            pass.draw(0..4, 0..edges);
+            return;
         }
         pass.set_pipeline(&self.lines);
         let first = if high_contrast { edges } else { 0 };
@@ -6461,6 +6515,16 @@ impl Renderer {
     pub fn set_section_sides(&mut self, on: bool) {
         self.sides_on = on;
     }
+    /// Whether frames are submitted on a thread of their own.
+    pub fn submit_apart(&self) -> bool {
+        self.submit_apart && self.queue.threaded()
+    }
+
+    /// Submit frames in place from now on, or on the submit thread where there is one.
+    pub fn set_submit_apart(&mut self, apart: bool) {
+        self.submit_apart = apart;
+    }
+
     /// Whether solid sections are occlusion culled (`cull`).
     pub fn section_cull(&self) -> bool {
         self.cull_on
@@ -9953,6 +10017,12 @@ impl Renderer {
         // Waiting for the previous frame (offscreen: at most two on the GPU), not work.
         let landed = landing.elapsed();
         self.queue.take_waited();
+        // What the wait was for.
+        for (name, took) in
+            std::iter::zip(submit::STEPS, self.queue.take_steps().unwrap_or_default())
+        {
+            crate::spans::record_inside(name, took.as_secs_f32() * 1000.0, None);
+        }
         // The last frame, landed now, given up on the submit thread or not (#13624).
         if self.queue.copies_lost() {
             panic!(
@@ -10292,7 +10362,7 @@ impl Renderer {
                     .hud
                     .sprite_animations
                     .iter()
-                    .all(|(_, a, prev)| a.mode().is_none() && prev.0 != usize::MAX);
+                    .all(|sprite| sprite.shows_until_next_tick());
             if !same_tick {
                 self.hud.animate(
                     &mut self.uploads,
@@ -11812,7 +11882,13 @@ impl Renderer {
             )
         };
         self.write_core_text(&pack, frame.hud, views.primary(), pose, jitter, fog_color);
-        let outline_edges = frame.outline.len().min(MAX_OUTLINE_EDGES as usize);
+        // A custom outline without edges (`Look::outline`'s clear colour) shows only its fill.
+        let edgeless = frame.look.outline.is_some_and(|(argb, _)| argb >> 24 == 0);
+        let outline_edges = if edgeless {
+            0
+        } else {
+            frame.outline.len().min(MAX_OUTLINE_EDGES as usize)
+        };
         if outline_edges > 0 {
             // The same per-line colour and pixel width layout as the gizmo lines. A high
             // contrast outline is two strokes: the black one first, the bright one after it.
@@ -11840,7 +11916,9 @@ impl Renderer {
                 stroke(0xff00_0000, 7.0 * scale, lines);
                 stroke(custom.unwrap_or(0xff57_ffe1), width * scale, lines);
             } else {
-                stroke(custom.unwrap_or(0x6600_0000), width * scale, lines);
+                // A width below zero asks the shader for round, joined ends.
+                let width = width * scale * if custom.is_some() { -1.0 } else { 1.0 };
+                stroke(custom.unwrap_or(0x6600_0000), width, lines);
             }
             self.uploads
                 .buffer(&mut encoder, &self.outline, 0, bytemuck::cast_slice(lines));
@@ -12684,6 +12762,20 @@ impl Renderer {
             (outline_base, outlined / 4),
             [self.config.width, self.config.height],
         );
+        self.brought.prepare(
+            &self.device,
+            &self.queue,
+            &brought::Now {
+                clip_from_place: jittered,
+                view: views.primary().posed_view(pose),
+                camera: frame.camera,
+                sun,
+                day: frame.sky.sky_light_factor,
+                size: [self.config.width, self.config.height],
+            },
+            !frame.title && frame.skybox && !frame.end_sky,
+            !frame.title && !frame.gui_only,
+        );
         self.custom_sky.prepare(
             &mut self.uploads,
             &mut encoder,
@@ -13169,6 +13261,7 @@ impl Renderer {
             || (taa && self.world_post.taa)
             || oit_on
             || native_render::needs().world_depth
+            || self.smears(frame)
             || fg;
         // The pack's program reads the vertices this frame's draws bind.
         let matching_layout = flat_frame == self.pack_terrain_flat;
@@ -13217,6 +13310,15 @@ impl Renderer {
         {
             cull.bind_depth(&self.device, world_depth);
         }
+        if self.blurs_motion(frame) {
+            let depth = keep_depth.then(|| world_depth.clone());
+            let format = self.output.frame.overlay_format;
+            self.motion_blur
+                .get_or_insert_with(|| crate::motion_blur::MotionBlur::new(&self.device, format))
+                .step(view_proj, frame.camera, depth);
+        } else {
+            self.motion_blur = None;
+        }
         // The hand draws at the end of the world pass, after a depth reset, when nothing runs
         // between them (a scaled world's post pass, HDR's world copy, a native mod's
         // `world_drawn`): one render pass fewer, ~10 µs of wgpu's encoding a frame.
@@ -13226,6 +13328,8 @@ impl Renderer {
             && self.hdr.is_none()
             // Frame generation draws the hand over the real and the made frame after the world.
             && fg_frames.is_none()
+            // Motion blur goes between them.
+            && !self.blurs_motion(frame)
             && !native_render::world_drawn_hooked();
         if oit_on && let Some(oit) = &mut self.oit {
             oit.prepare(
@@ -13690,10 +13794,16 @@ impl Renderer {
                     && !native_sky_pass
                     && !native_sky
                 {
-                    self.draw_visible_sky_disc(&mut pass, frame, pack_sky_visibility);
+                    if self.brought.has_sky() {
+                        self.brought
+                            .draw(&mut pass, horizon_hooks::shaders::Point::Sky);
+                        pass.set_bind_group(0, &self.group, &[]);
+                    } else {
+                        self.draw_visible_sky_disc(&mut pass, frame, pack_sky_visibility);
+                    }
                     // OptiFine custom sky layers, over the disc and sunrise and under the
                     // sun, moon and stars.
-                    if self.custom_sky.is_drawing() {
+                    if self.custom_sky.is_drawing() && !self.brought.has_sky() {
                         self.custom_sky.draw(&mut pass);
                         pass.set_bind_group(0, &self.group, &[]);
                     }
@@ -14372,7 +14482,11 @@ impl Renderer {
             if defer_sky {
                 pass.stage(self.own_timing.as_mut(), "sky");
                 pass.set_bind_group(0, &self.group, &[]);
-                if frame.skybox {
+                if frame.skybox && self.brought.has_sky() {
+                    self.brought
+                        .draw(&mut pass, horizon_hooks::shaders::Point::Sky);
+                    pass.set_bind_group(0, &self.group, &[]);
+                } else if frame.skybox {
                     pass.set_pipeline(&self.sky_base_after_solid);
                     pass.draw(0..3, 0..1);
                     if frame.sky.sunrise_color[3] > 0.001
@@ -14417,7 +14531,7 @@ impl Renderer {
                 {
                     pass.set_bind_group(0, &self.group, &[]);
                 }
-                if frame.dark_disc {
+                if frame.dark_disc && !self.brought.has_sky() {
                     pass.set_pipeline(&self.dark_disc_after_solid);
                     pass.draw(0..3, 0..1);
                 }
@@ -14756,7 +14870,12 @@ impl Renderer {
             }
             if outline_edges > 0 && !frame.outline_after_terrain && !pack_draws_outline {
                 pass.stage(self.own_timing.as_mut(), "block outline");
-                self.draw_outline(&mut pass, outline_edges as u32, frame.outline_high_contrast);
+                self.draw_outline(
+                    &mut pass,
+                    outline_edges as u32,
+                    frame.outline_high_contrast,
+                    frame.look.outline.is_some(),
+                );
             }
             // DrawableGizmoPrimitives' opaque group writes depth, the translucent one does not.
             if debug_opaque > 0 {
@@ -15189,7 +15308,12 @@ impl Renderer {
             // outlines follow terrain, so its blending cannot wash them out.
             if outline_edges > 0 && frame.outline_after_terrain && !pack_draws_outline {
                 pass.stage(self.own_timing.as_mut(), "block outline");
-                self.draw_outline(&mut pass, outline_edges as u32, frame.outline_high_contrast);
+                self.draw_outline(
+                    &mut pass,
+                    outline_edges as u32,
+                    frame.outline_high_contrast,
+                    frame.look.outline.is_some(),
+                );
             }
             // Cracks multiply the existing light; scalar OIT coverage cannot carry that factor.
             if translucent_crumbling_quads > 0 && (!oit_on || hdr_gain) {
@@ -15320,6 +15444,11 @@ impl Renderer {
                     &mut primitive_stage,
                     world_primitives::STAGES - 1,
                 );
+            }
+            if !frame.title {
+                self.brought
+                    .draw(&mut pass, horizon_hooks::shaders::Point::World);
+                pass.set_bind_group(0, &self.group, &[]);
             }
             if hand_in_world {
                 pass.stage(self.own_timing.as_mut(), "hand");
@@ -15692,6 +15821,7 @@ impl Renderer {
                 world_depth: false,
                 msaa_depth: false,
                 real: false,
+                share: 0.5,
                 hand_drawn: !pack_draws_hand,
                 hand_view_proj,
             };
@@ -15765,6 +15895,7 @@ impl Renderer {
             world_depth: scaled.is_none(),
             msaa_depth: !fg && self.msaa_samples() > 1,
             real: true,
+            share: if fg_made { 0.5 } else { 1.0 },
             hand_drawn: !pack_draws_hand,
             hand_view_proj,
         };
@@ -15958,7 +16089,8 @@ impl Renderer {
         if self.screenshot_result.is_none() {
             self.screenshot_result = self.screenshot_readbacks.poll();
         }
-        let (encoder, surface_frame, after) = if !exporting
+        let (encoder, surface_frame, after) = if self.submit_apart
+            && !exporting
             && readback.is_none()
             && !self.cube.has_drawn()
             && frame.pack.frame_timing.is_none()
@@ -16061,7 +16193,7 @@ impl Renderer {
         self.cube_submitted();
         if let Some(timer) = &mut self.gpu_timer {
             timer.submitted(&self.queue);
-            timer.collect(&self.device, &mut self.gpu_times);
+            timer.collect(&mut self.gpu_times);
         }
         self.pack_timing_submitted();
         if let Some(timer) = &mut self.own_timing {
@@ -16187,6 +16319,54 @@ impl Renderer {
     }
 }
 impl Renderer {
+    /// Motion blur is wanted on this frame, and can be drawn: not on HDR's layers, a menu or the
+    /// title.
+    fn blurs_motion(&self, frame: &Frame) -> bool {
+        let picture = frame.look.picture;
+        (picture.blur > 0.0 || picture.smear > 0.0)
+            && self.config.usage.contains(wgpu::TextureUsages::COPY_SRC)
+            && !self.hdr.as_ref().is_some_and(|h| h.layered())
+            && !frame.title
+            && !frame.gui_only
+            && frame.menu_blur.is_none()
+    }
+    /// It reads the world's depth.
+    fn smears(&self, frame: &Frame) -> bool {
+        self.blurs_motion(frame) && frame.look.picture.smear > 0.0
+    }
+    /// The motion blur that goes under the hand, or over it.
+    fn blur_motion(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        target: &wgpu::TextureView,
+        texture: &wgpu::Texture,
+        overlay: &Overlay,
+        over_hand: bool,
+    ) {
+        if !self.blurs_motion(frame) {
+            return;
+        }
+        let Some(blur) = &mut self.motion_blur else {
+            return;
+        };
+        let mut onto = crate::motion_blur::Onto {
+            device: &self.device,
+            queue: &self.queue,
+            encoder,
+            frame: texture,
+            target,
+            size: [self.config.width, self.config.height],
+        };
+        let picture = frame.look.picture;
+        if !over_hand {
+            blur.smear(&mut onto, picture);
+        }
+        if over_hand == picture.blur_hand {
+            blur.trail(&mut onto, picture, overlay.share);
+        }
+    }
+
     /// What draws over the world, on the real frame and frame generation's made one:
     /// the hand, entity outlines, post effects, screen effects, the debug crosshair and
     /// the HUD. Returns the world icon's readback, taken on the real frame.
@@ -16212,6 +16392,7 @@ impl Renderer {
         if let Some(hdr) = &self.hdr {
             hdr.begin_staged(&mut self.uploads, encoder, world);
         }
+        self.blur_motion(encoder, frame, view_target, target_texture, overlay, false);
         if overlay.hand_quads > 0 {
             let attachments = [Some(wgpu::RenderPassColorAttachment {
                 view: view_target,
@@ -16418,6 +16599,32 @@ impl Renderer {
             let first = overlay.first_crosshair;
             pass.draw(0..4, first..first + overlay.crosshair);
         }
+        // The world as the player wants it, under the HUD. Not over HDR's layers, which are put
+        // together later, nor on a menu or the title.
+        self.blur_motion(encoder, frame, view_target, target_texture, overlay, true);
+        let plain = horizon_hooks::look::Picture::default();
+        let mut wanted = frame.look.picture;
+        (wanted.blur, wanted.blur_hand) = (plain.blur, plain.blur_hand);
+        (wanted.smear, wanted.smear_samples) = (plain.smear, plain.smear_samples);
+        let can =
+            self.config.usage.contains(wgpu::TextureUsages::COPY_SRC) && !layered && !frame.title;
+        if can && wanted != plain {
+            let format = self.output.frame.overlay_format;
+            let device = &self.device;
+            self.picture
+                .get_or_insert_with(|| crate::picture::PicturePass::new(device, format))
+                .apply(
+                    device,
+                    &self.queue,
+                    encoder,
+                    target_texture,
+                    view_target,
+                    [self.config.width, self.config.height],
+                    wanted,
+                );
+        } else {
+            self.picture = None;
+        }
         let wants_blur = frame
             .menu_blur
             .filter(|_| self.config.usage.contains(wgpu::TextureUsages::COPY_SRC));
@@ -16437,7 +16644,13 @@ impl Renderer {
             }
         }
         let blur_at = menu_blur.map_or(0, |_| frame.hud.blur_at);
-        self.hud.draw_range(
+        let behind = crate::pane::Behind {
+            device: &self.device,
+            queue: &self.queue,
+            frame: (!layered && self.config.usage.contains(wgpu::TextureUsages::COPY_SRC))
+                .then_some(target_texture),
+        };
+        self.hud.draw_with_panes(
             encoder,
             hud_target,
             coverage.as_ref(),
@@ -16446,6 +16659,7 @@ impl Renderer {
             [self.config.width, self.config.height],
             0..blur_at,
             timing.as_mut(),
+            &behind,
         );
         if let Some(radius) = menu_blur {
             let format = self.output.frame.overlay_format;
@@ -16491,7 +16705,13 @@ impl Renderer {
         {
             blur.release();
         }
-        self.hud.draw_range(
+        let behind = crate::pane::Behind {
+            device: &self.device,
+            queue: &self.queue,
+            frame: (!layered && self.config.usage.contains(wgpu::TextureUsages::COPY_SRC))
+                .then_some(target_texture),
+        };
+        self.hud.draw_with_panes(
             encoder,
             hud_target,
             coverage.as_ref(),
@@ -16500,6 +16720,7 @@ impl Renderer {
             [self.config.width, self.config.height],
             blur_at..frame.hud.vertices.len() as u32,
             timing.as_mut(),
+            &behind,
         );
         if overlay.real {
             self.own_timing = timing;
@@ -16719,6 +16940,8 @@ struct Overlay {
     msaa_depth: bool,
     /// The real frame, not frame generation's made one: the world icon grabs it.
     real: bool,
+    /// The part of the time since the last real frame that it shows.
+    share: f32,
     /// The game drew the first-person hand, in its own pass or at the end of the world's
     /// (`hand_in_world`), not a shader pack.
     hand_drawn: bool,

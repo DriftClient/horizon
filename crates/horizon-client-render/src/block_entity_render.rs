@@ -862,6 +862,7 @@ fn sign_text_calls(
     packed: u8,
     near: bool,
 ) -> Vec<TextCall> {
+    let _letters = horizon_hooks::letters::engine::in_world(SIGN_LETTERS);
     let line_height = data.line_height();
     let midpoint = (4.0 * line_height / 2.0).floor();
     let dark = 0xFF00_0000 | text.dark_color();
@@ -887,7 +888,11 @@ fn sign_text_calls(
             Some(font) => font.glyph_styled(c, style),
             None => (scene.glyph)(c),
         };
-        g.advance + if style.is_bold() { g.offset } else { 0.0 }
+        let doubled = match scene.font {
+            Some(font) => font.doubles(c, style),
+            None => style.is_bold(),
+        };
+        g.advance + if doubled { g.offset } else { 0.0 }
     };
     let mut calls: Vec<TextCall> = Vec::with_capacity(text.lines.len());
     for i in 0..text.lines.len() {
@@ -963,8 +968,12 @@ pub const TEXT_OVER_OUTLINE: f32 = 0.05;
 /// geometry, but a shader pack needs the fill's depth mode within the block span.
 pub(crate) const SIGN_OFFSET: u32 = 1 << 30;
 
+/// The size letters on signs are made for, whatever the distance: signs keep their quads.
+const SIGN_LETTERS: f32 = 8.0;
+
 /// `TextFeatureRenderer.renderText`: NORMAL outline, POLYGON_OFFSET fill.
 fn draw_text(scene: &Scene, call: &TextCall, out: &mut Vec<Vertex>) {
+    let _letters = horizon_hooks::letters::engine::in_world(SIGN_LETTERS);
     let paged = scene.font.is_some_and(Font::world_text_pages);
     let glyph = |c| {
         let Some(font) = scene.font else {
@@ -996,7 +1005,16 @@ fn draw_text(scene: &Scene, call: &TextCall, out: &mut Vec<Vertex>) {
     let white = scene
         .font
         .map(|font| (font.white(), if paged { font.page_white() } else { None }));
-    emit_text(&glyph, white, &call.run(), true, out);
+    let mut run = call.run();
+    let plain = Style {
+        bold: None,
+        ..call.style.clone()
+    };
+    let doubled = |font: &Font| call.text.chars().any(|c| font.doubles(c, &call.style));
+    if !scene.font.is_none_or(doubled) {
+        run.style = &plain;
+    }
+    emit_text(&glyph, white, &run, true, out);
 }
 
 /// A native mod's block entity draws its text in the shared atlas (`native_draw_text`).
@@ -1254,7 +1272,7 @@ pub struct Scene<'a> {
     /// `Level.getMaxY` (End gateway beams while spawning).
     pub max_y: i32,
     pub world: &'a World,
-    pub sprites: &'a HashMap<String, Rect>,
+    pub sprites: &'a crate::hud::SpriteMap,
     /// The packs' OptiFine emissive overlays of the sprites.
     pub emissive: &'a horizon_optifine::emissive::Emissive,
     /// Atlas sprites that contain a texel with fractional alpha. Static
@@ -1385,7 +1403,7 @@ impl BlockEntityShapes {
         &'a self,
         key: &str,
         vanilla: &'a str,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
     ) -> &'a str {
         match self.textures.get(key) {
             Some(texture) if sprites.contains_key(texture) => texture,
@@ -4926,7 +4944,7 @@ mod tests {
         let source = crate::resource_source::ResourceSource::directory(dir.path().to_owned());
         let atlas = crate::hud::HudAtlas::build(&source).unwrap();
         let world = World::new(BlockStateId(0), 1);
-        let sprites = HashMap::new();
+        let sprites = crate::hud::SpriteMap::default();
         let mut scene = sign_scene!(&world, &sprites, &|c| atlas.font.glyph(c));
         scene.font = Some(&atlas.font);
         let mut data = SignData {
@@ -4968,7 +4986,7 @@ mod tests {
     fn sign_text_carries_font_pages_in_both_depth_modes() {
         let (_dir, atlas) = crate::font::marker_font_atlas(true);
         let world = World::new(BlockStateId(0), 1);
-        let sprites = HashMap::new();
+        let sprites = crate::hud::SpriteMap::default();
         let mut scene = sign_scene!(&world, &sprites, &|c| atlas.font.glyph(c));
         scene.font = Some(&atlas.font);
         let call = TextCall {
@@ -5014,7 +5032,7 @@ mod tests {
     #[test]
     fn outlined_sign_text_sits_in_front_of_its_outline() {
         let world = World::new(BlockStateId(0), 1);
-        let sprites = HashMap::new();
+        let sprites = crate::hud::SpriteMap::default();
         let glyph = |_: char| {
             let rect = Rect {
                 u0: 0.0,
@@ -5069,7 +5087,7 @@ mod tests {
     #[test]
     fn sign_text_draws_each_glyph_over_its_own_box() {
         let world = World::new(BlockStateId(0), 1);
-        let sprites = HashMap::new();
+        let sprites = crate::hud::SpriteMap::default();
         let glyph = |_: char| Glyph {
             rect: Some(Rect {
                 u0: 0.0,
@@ -5196,7 +5214,7 @@ mod tests {
     /// The front text calls of a sign whose every glyph advances 6.
     fn front_calls(data: &SignData, near: bool) -> Vec<(String, f32, f32, u32, u32)> {
         let world = World::new(BlockStateId(0), 1);
-        let sprites = HashMap::new();
+        let sprites = crate::hud::SpriteMap::default();
         let glyph = |_: char| Glyph {
             advance: 6.0,
             ..Glyph::default()
@@ -5321,7 +5339,7 @@ mod tests {
             empty_snapshot_revision: AtomicU64::new(0),
         };
         let world = World::new(BlockStateId(0), 1);
-        let sprites = HashMap::new();
+        let sprites = crate::hud::SpriteMap::default();
         let text = |line: &str, glowing| SignText {
             lines: [line.into(), "two".into(), String::new(), "four".into()],
             color: 3,
@@ -5544,7 +5562,7 @@ mod tests {
         )
         .unwrap();
         let state = registry.default_state("minecraft:decorated_pot").unwrap();
-        let sprites: HashMap<String, Rect> = [
+        let sprites: crate::hud::SpriteMap = [
             "entity/decorated_pot/decorated_pot_base",
             "entity/decorated_pot/decorated_pot_side",
         ]
@@ -5656,14 +5674,15 @@ mod tests {
             w: 16,
             h: 16,
         };
-        let sprites: HashMap<String, Rect> = [
+        let sprites: crate::hud::SpriteMap = [
             ("entity/chest/normal", rect(0.0)),
             ("entity/chest/ender", rect(0.2)),
             ("entity/chest/fancy", rect(0.4)),
             ("entity/chest/copper", rect(0.6)),
         ]
         .map(|(name, r)| (name.to_owned(), r))
-        .into();
+        .into_iter()
+        .collect();
         let world = World::new(BlockStateId(0), 1);
         let scene = Scene {
             camera: DVec3::ZERO,
@@ -5751,7 +5770,7 @@ mod tests {
         // The atlas has no such texture: vanilla's.
         let shapes = renderer.shapes();
         assert_eq!(
-            shapes.texture("chest", "entity/chest/normal", &HashMap::new()),
+            shapes.texture("chest", "entity/chest/normal", &Default::default()),
             "entity/chest/normal"
         );
     }
@@ -5817,12 +5836,13 @@ mod tests {
             w: 16,
             h: 16,
         };
-        let sprites: HashMap<String, Rect> = [
+        let sprites: crate::hud::SpriteMap = [
             ("minecraft:optifine/cem/chest", rect(0.0)),
             ("minecraft:optifine/cem/chest_e", rect(0.4)),
         ]
         .map(|(name, r)| (name.to_owned(), r))
-        .into();
+        .into_iter()
+        .collect();
         let world = World::new(BlockStateId(0), 1);
         let scene = Scene {
             camera: DVec3::ZERO,
@@ -5951,13 +5971,14 @@ mod tests {
             w: 16,
             h: 16,
         };
-        let sprites: HashMap<String, Rect> = [
+        let sprites: crate::hud::SpriteMap = [
             ("entity/chest/normal_left", rect),
             ("entity/chest/christmas_left", rect),
             ("entity/banner/banner_base", rect),
         ]
         .map(|(name, r)| (name.to_owned(), r))
-        .into();
+        .into_iter()
+        .collect();
         let world = World::new(BlockStateId(0), 1);
         let mut scene = Scene {
             camera: DVec3::ZERO,

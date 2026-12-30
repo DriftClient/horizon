@@ -1,6 +1,5 @@
 use super::*;
 use crate::{font::Font, hud::Rect};
-use std::collections::HashMap;
 
 /// The Chat option's default: no restriction.
 fn full() -> ChatAbilities {
@@ -100,7 +99,7 @@ fn font() -> Font {
     // The missing-glyph metrics let these tests run without game assets.
     Font::load(
         &horizon_assets::resource_source::ResourceSource::default(),
-        &HashMap::new(),
+        &Default::default(),
         &[],
         (1, 1),
         (0, 0),

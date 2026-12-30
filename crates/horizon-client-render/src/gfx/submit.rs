@@ -14,12 +14,14 @@ use std::time::{Duration, Instant};
 /// Whether frames go to the submit thread, unless `HORIZON_SUBMIT_THREAD` says (`0` off, `1` on):
 /// on Linux, where it was measured faster (+32% FPS in a CPU-bound view on Vulkan, #5779). On
 /// macOS's Metal it stalled: offscreen at render distance 12, a tenth to a half of the frame rate
-/// with 20-180 ms p99 frames, against the same binary without it. Windows is not measured yet.
+/// with 20-180 ms p99 frames, against the same binary without it. On Windows submitting in place
+/// was a third to two thirds of the processor's part of a frame (GTX 1060, Vulkan);
+/// `--benchmark full` compares both.
 pub fn wanted() -> bool {
     match std::env::var("HORIZON_SUBMIT_THREAD").as_deref() {
         Ok("0") => false,
         Ok("1") => true,
-        _ => cfg!(target_os = "linux"),
+        _ => cfg!(any(target_os = "linux", windows)),
     }
 }
 
@@ -46,9 +48,15 @@ struct Thread {
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
+/// How long the submit thread took to encode a frame, to submit it and to present it.
+pub type Steps = [Duration; 3];
+/// The spans of [`Steps`].
+pub const STEPS: [&str; 3] = ["s_encode", "s_submit", "s_present"];
+
 /// What the submit thread sent back, once it is taken in by [`Queue::wait`].
 struct Landing {
-    done: mpsc::Receiver<Option<wgpu::SubmissionIndex>>,
+    done: mpsc::Receiver<(Option<wgpu::SubmissionIndex>, Steps)>,
+    steps: Option<Steps>,
     landed: Option<wgpu::SubmissionIndex>,
 }
 
@@ -103,12 +111,14 @@ impl Queue {
                         })
                         .1
                     });
+                    let mut times = [Instant::now(); 4];
                     let (commands, lost) = out_of_memory(device, || job.encoder.finish());
                     // Given up where finishing it ran out of video memory (#13624), as its
                     // commands may hold what failed: its readbacks (`after`) still start, as one
                     // never started would hold its slot for good, its image is presented as wgpu
                     // clears an image nothing drew to, and the renderer is told (`take_lost`).
                     let commands = lost.is_none().then_some(commands);
+                    times[1] = Instant::now();
                     let (submission, failed) = out_of_memory(device, || queue.submit(commands));
                     if ahead.is_some() {
                         lost_copies.store(true, Ordering::Release);
@@ -120,10 +130,13 @@ impl Queue {
                     if let Some(after) = job.after {
                         after();
                     }
+                    times[2] = Instant::now();
                     if let Some(surface) = job.surface {
                         queue.present(surface);
                     }
-                    if done_tx.send(submission).is_err() {
+                    times[3] = Instant::now();
+                    let steps = std::array::from_fn(|i| times[i + 1] - times[i]);
+                    if done_tx.send((submission, steps)).is_err() {
                         break;
                     }
                 }
@@ -134,7 +147,11 @@ impl Queue {
                     jobs: Some(jobs),
                     handle: Some(handle),
                 });
-                *this.lock() = Some(Landing { done, landed: None });
+                *this.lock() = Some(Landing {
+                    done,
+                    steps: None,
+                    landed: None,
+                });
             }
             Err(e) => log::warn!("Horizon renderer: no submit thread ({e}); submitting in place"),
         }
@@ -206,7 +223,10 @@ impl Queue {
             // Clear `pending` first, so the `Drop` that follows this panic does not wait
             // (and panic) a second time.
             let submission = match l.done.recv() {
-                Ok(submission) => submission,
+                Ok((submission, steps)) => {
+                    l.steps = Some(steps);
+                    submission
+                }
                 Err(error) => {
                     self.pending.store(false, Ordering::Release);
                     panic!("Horizon renderer: the submit thread stopped: {error}");
@@ -223,6 +243,10 @@ impl Queue {
     /// queue (uploads in the frame's first half too), and that is waiting, not the frame's work.
     pub fn take_waited(&self) -> Duration {
         Duration::from_nanos(self.waited.swap(0, Ordering::Relaxed))
+    }
+    /// How long the last frame took on the submit thread, once.
+    pub fn take_steps(&self) -> Option<Steps> {
+        self.lock().as_mut().and_then(|l| l.steps.take())
     }
     /// The submission of the frame [`submit_later`](Self::submit_later) took, once it is
     /// made; `None` if it was taken already.

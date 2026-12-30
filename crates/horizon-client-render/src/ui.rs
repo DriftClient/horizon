@@ -206,6 +206,333 @@ fn tile(batch: &mut HudBatch, r: Rect, size: [f32; 2], src: [f32; 4], dst: [f32;
         y += sh;
     }
 }
+/// The menu being drawn, for a skin that draws more of it than its widgets.
+#[derive(Default)]
+struct Menu {
+    /// Which screen, its title, and since when it is open.
+    id: String,
+    title: String,
+    /// The one drawn in the last frame.
+    last: (String, String),
+    since: Option<std::time::Instant>,
+    /// Where its own drawing begins, once the skin drew its background.
+    from: Option<usize>,
+    /// Where a tooltip begins, which is no part of it.
+    until: Option<usize>,
+    /// It has a list, so it is no dialog; and its title has been written.
+    list: bool,
+    titled: bool,
+    /// What it filled in the last frame.
+    bounds: Option<[f32; 4]>,
+}
+thread_local! {
+    static MENU: std::cell::RefCell<Menu> = std::cell::RefCell::default();
+}
+/// A menu's parts besides its widgets, by the end of their texture's name.
+const PARTS: [&str; 9] = [
+    "tab_header_background",
+    "menu_background",
+    "inworld_menu_background",
+    "menu_list_background",
+    "inworld_menu_list_background",
+    "header_separator",
+    "inworld_header_separator",
+    "footer_separator",
+    "inworld_footer_separator",
+];
+/// Lets the skin draw a part of a menu.
+pub(crate) fn skinned_part(batch: &mut HudBatch, sprite: &str, area: [f32; 4]) -> bool {
+    let name = sprite.strip_prefix("textures/").unwrap_or(sprite);
+    let name = name.strip_prefix("gui/").unwrap_or(name);
+    let name = name.strip_suffix(".png").unwrap_or(name);
+    if !PARTS.contains(&name) {
+        return false;
+    }
+    let drawn = with_skin(batch, |skin, stage| skin.draw(name, area, 1.0, stage));
+    if drawn && name.ends_with("list_background") {
+        MENU.with_borrow_mut(|menu| menu.list = true);
+    }
+    drawn
+}
+/// A new frame begins.
+pub fn menu_frame() {
+    MENU.with_borrow_mut(|menu| {
+        (menu.from, menu.until) = (None, None);
+        (menu.list, menu.titled) = (false, false);
+    });
+    let skin = horizon_hooks::widgets::engine::skin();
+    if let Some(skin) = skin {
+        skin.frame();
+    }
+    crate::hud::pictures::set_tones(horizon_hooks::widgets::engine::tones());
+    let sizes = skin.and_then(|skin| skin.sizes()).map(|s| Sizes {
+        height: s.height.clamp(22.0, 40.0).round(),
+        gap: s.gap.clamp(2.0, 20.0).round(),
+        width: s.width.clamp(310.0, 600.0).round(),
+    });
+    SIZES.set(sizes);
+}
+/// The name of a toast's picture: the skin's own beside vanilla's, when it wants that one.
+pub fn toast(atlas: &HudAtlas, name: &str) -> String {
+    let own = format!("{name}_skinned");
+    if horizon_hooks::widgets::engine::toasts() && atlas.sprites.contains_key(&own) {
+        own
+    } else {
+        name.to_owned()
+    }
+}
+/// What an empty search field says, as vanilla has it (`EditBox.SEARCH_HINT_STYLE`, italic). A skin
+/// has one style of letters.
+pub fn search_hint(hint: Text) -> Text {
+    if horizon_hooks::widgets::engine::skin().is_some() {
+        hint
+    } else {
+        hint.italic()
+    }
+}
+pub(crate) use horizon_hooks::widgets::{Control, Look, Sizes};
+thread_local! {
+    static SIZES: std::cell::Cell<Option<Sizes>> = const { std::cell::Cell::new(None) };
+}
+/// The sizes the skin wants in lists of options.
+pub(crate) fn sizes() -> Option<Sizes> {
+    SIZES.get()
+}
+/// Lets the skin draw a control with its words.
+pub(crate) fn skinned_control(batch: &mut HudBatch, control: &Control<'_>) -> bool {
+    with_skin(batch, |skin, stage| skin.control(control, stage))
+}
+/// The same for one that says its name and its value in one label, or only the one in `look`'s
+/// place. "On" and "off" make a button a switch.
+fn skinned_label(
+    batch: &mut HudBatch,
+    look: Look,
+    area: [f32; 4],
+    label: &Text,
+    (live, lit): (bool, bool),
+    room: f32,
+) -> bool {
+    if horizon_hooks::widgets::engine::skin().is_none() {
+        return false;
+    }
+    let plain = label.plain();
+    if plain.trim().is_empty() {
+        return false;
+    }
+    let (name, value) = crate::settings_shell::name_and_value(&plain);
+    let value = value.unwrap_or_default();
+    let says = |key: &str| {
+        let word = crate::lang::get(key);
+        !word.is_empty() && value.to_lowercase() == word.to_lowercase()
+    };
+    let look = match look {
+        Look::Button if says("options.on") => Look::Switch(true),
+        Look::Button if says("options.off") => Look::Switch(false),
+        look => look,
+    };
+    let control = Control {
+        look,
+        area,
+        name: &name,
+        value: &value,
+        live,
+        lit,
+        tint: label
+            .spans
+            .first()
+            .and_then(|span| span.style.color)
+            .map(|rgb| rgb & 0xff_ffff),
+        room,
+    };
+    skinned_control(batch, &control)
+}
+/// Lets the skin draw a button with its label; `done` for one that is known to close the screen.
+pub fn skinned_button(
+    batch: &mut HudBatch,
+    area: [f32; 4],
+    label: &Text,
+    done: bool,
+    state: (bool, bool),
+    room: f32,
+) -> bool {
+    let done = done || label.plain() == crate::lang::get("gui.done");
+    let look = if done { Look::Main } else { Look::Button };
+    skinned_label(batch, look, area, label, state, room)
+}
+/// The screen being drawn says which it is. A page inside another speaks last and counts.
+pub(crate) fn menu_named(id: &str, title: &str) {
+    MENU.with_borrow_mut(|menu| {
+        id.clone_into(&mut menu.id);
+        title.clone_into(&mut menu.title);
+    });
+}
+/// Somebody else draws this screen whole.
+pub fn menu_taken() {
+    MENU.with_borrow_mut(|menu| menu.from = None);
+}
+/// Runs `draw` with text and fills coloured by the skin, as over a menu of its own.
+pub fn inked<R>(batch: &mut HudBatch, draw: impl FnOnce(&mut HudBatch) -> R) -> R {
+    let from = Some(batch.vertices.len());
+    let before = MENU.with_borrow_mut(|menu| {
+        (
+            std::mem::replace(&mut menu.from, from),
+            std::mem::replace(&mut menu.titled, true),
+        )
+    });
+    let drawn = draw(batch);
+    MENU.with_borrow_mut(|menu| (menu.from, menu.titled) = before);
+    drawn
+}
+/// The skin drew this menu's background, so its text and fills are the skin's to colour.
+pub(crate) fn menu_inked() -> bool {
+    MENU.with_borrow(|menu| menu.from.is_some())
+}
+/// Lets the skin write the menu's title when `text` is it. Answers whether it did.
+pub(crate) fn menu_title(
+    batch: &mut HudBatch,
+    text: impl FnOnce() -> String,
+    area: [f32; 4],
+) -> bool {
+    let due = MENU.with_borrow(|m| m.from.is_some() && !m.titled && !m.title.is_empty());
+    if !due {
+        return false;
+    }
+    let text = text();
+    // A question's title is narrated together with its message.
+    let is = |m: &Menu| {
+        let rest = m.title.strip_prefix(text.as_str());
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', ',', '\n']))
+    };
+    if text.is_empty() || !MENU.with_borrow(is) {
+        return false;
+    }
+    MENU.with_borrow_mut(|menu| menu.titled = true);
+    with_skin(batch, |skin, stage| skin.title(&text, area, stage))
+}
+/// The colour the skin gives a plain rectangle of a menu, after drawing what it likes there.
+pub(crate) fn menu_fill(batch: &mut HudBatch, argb: u32, area: [f32; 4]) -> u32 {
+    let mut colour = argb;
+    with_skin(batch, |skin, stage| {
+        colour = skin.fill(argb, area, stage);
+        true
+    });
+    colour
+}
+/// The menu is drawn: lets the skin move it into place. More than one call is the same as one.
+pub fn menu_done(batch: &mut HudBatch) {
+    let Some((from, until, age)) = MENU.with_borrow_mut(|menu| {
+        let from = menu.from.take()?;
+        // A title that counts something up is still the same screen.
+        let counts = menu.title.contains(|c: char| c.is_ascii_digit());
+        if menu.last.0 != menu.id || (menu.last.1 != menu.title && !counts) {
+            menu.since = Some(std::time::Instant::now());
+            menu.last = (menu.id.clone(), menu.title.clone());
+        }
+        let until = menu.until.unwrap_or(batch.vertices.len());
+        let age = menu.since.map_or(f32::MAX, |at| at.elapsed().as_secs_f32());
+        Some((from, until, age))
+    }) else {
+        return;
+    };
+    let Some(skin) = horizon_hooks::widgets::engine::skin() else {
+        return;
+    };
+    let until = until.min(batch.vertices.len()).max(from);
+    let seen = batch.vertices[from..until].iter();
+    let seen = seen.filter(|v| v.color >> 24 != 0).map(|v| v.pos);
+    let bounds = seen.fold(None, |all: Option<[f32; 4]>, [x, y]| {
+        Some(all.map_or([x, y, x, y], |[l, t, r, b]| {
+            [l.min(x), t.min(y), r.max(x), b.max(y)]
+        }))
+    });
+    MENU.with_borrow_mut(|menu| {
+        menu.bounds = bounds
+            .filter(|_| !menu.list)
+            .map(|[l, t, r, b]| [l, t, r - l, b - t]);
+    });
+    let [down, strength] = skin.enter(age);
+    if down == 0.0 && strength >= 1.0 {
+        return;
+    }
+    for vertex in &mut batch.vertices[from..until] {
+        vertex.pos[1] += down;
+        let alpha = (f32::from((vertex.color >> 24) as u8) * strength).round() as u32;
+        vertex.color = vertex.color & 0x00ff_ffff | alpha << 24;
+    }
+}
+/// The registered skin's colours (`horizon_hooks::widgets::Skin::accents`).
+pub fn skin_accents() -> Option<[u32; 2]> {
+    horizon_hooks::widgets::engine::skin()?.accents()
+}
+/// Lets the registered skin (`horizon_hooks::widgets`) draw a shared widget's sprite.
+pub(crate) fn skinned(batch: &mut HudBatch, sprite: &str, area: [f32; 4], color: u32) -> bool {
+    let Some(name) = sprite
+        .strip_prefix("gui/sprites/")
+        .unwrap_or(sprite)
+        .strip_prefix("widget/")
+    else {
+        return false;
+    };
+    let alpha = (color >> 24) as f32 / 255.0;
+    with_skin(batch, |skin, stage| skin.draw(name, area, alpha, stage))
+}
+/// Lets the registered skin draw, when a menu is being drawn; false without one.
+fn with_skin(
+    batch: &mut HudBatch,
+    draw: impl FnOnce(&dyn horizon_hooks::widgets::Skin, &mut dyn horizon_hooks::widgets::Stage) -> bool,
+) -> bool {
+    use crate::hud::pictures::Picture;
+    use std::sync::Arc;
+    thread_local! {
+        static IMAGE: std::cell::RefCell<Option<Arc<Picture>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    struct Stage<'a> {
+        batch: &'a mut HudBatch,
+        image: Option<Arc<Picture>>,
+    }
+    impl horizon_hooks::widgets::Stage for Stage<'_> {
+        fn scale(&self) -> f32 {
+            self.batch.scale
+        }
+        fn set_image(&mut self, width: u32, height: u32, pixels: &[u8]) {
+            if let Some(image) = Picture::from_rgba(width, height, pixels.to_vec()) {
+                self.image = Some(image);
+            }
+        }
+        fn share_image(&mut self, sheet: &horizon_hooks::pictures::Sheet<'_>) {
+            if let Some(image) = Picture::shared(sheet) {
+                self.image = Some(image);
+            }
+        }
+        fn has_image(&self) -> bool {
+            self.image.is_some()
+        }
+        fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32) {
+            if let Some(image) = &self.image {
+                let [a, r, g, b] = argb.to_be_bytes();
+                let tint = crate::hud::rgba(r, g, b, a);
+                self.batch.picture_quad(image, points, uv, tint);
+            }
+        }
+        fn pane(&mut self, pane: &horizon_hooks::shaders::Pane) {
+            self.batch.pane(pane);
+        }
+    }
+    if crate::hud::PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+        return false;
+    }
+    let Some(skin) = horizon_hooks::widgets::engine::skin() else {
+        return false;
+    };
+    let mut stage = Stage {
+        batch,
+        image: IMAGE.take(),
+    };
+    let drawn = draw(skin, &mut stage);
+    IMAGE.set(stage.image);
+    drawn
+}
 /// `GuiGraphicsExtractor.blitNineSlicedSprite`: the corners at their size,
 /// the edges and centre tiled (or stretched with `stretch_inner`), all in
 /// the sprite's `gui.scaling` units, so a high-resolution pack's sprite draws
@@ -220,6 +547,9 @@ pub fn nine_slice(
     h: f32,
     color: u32,
 ) {
+    if skinned(batch, sprite, [x, y, w, h], color) {
+        return;
+    }
     if let Some(r) = atlas.sprites.get(sprite) {
         match crate::hud::sprite_modifiers::draws(atlas, sprite, *r, [x, y, w, h], color) {
             Some(draws) => {
@@ -244,6 +574,9 @@ pub fn blit_sprite(
     h: f32,
     color: u32,
 ) {
+    if skinned(batch, sprite, [x, y, w, h], color) {
+        return;
+    }
     if let Some(r) = atlas.sprites.get(sprite) {
         match crate::hud::sprite_modifiers::draws(atlas, sprite, *r, [x, y, w, h], color) {
             Some(draws) => {
@@ -396,6 +729,9 @@ pub fn tiled_sized(
     size: [f32; 2],
     color: u32,
 ) {
+    if skinned_part(batch, sprite, [x, y, w, h]) {
+        return;
+    }
     let Some(r) = atlas.sprites.get(sprite).copied() else {
         return;
     };
@@ -863,6 +1199,11 @@ fn button_with_room_and_sprites(
     if let Some(rect) = custom_rect {
         batch.rect_uv(x, y, w, h, rect, u32::MAX);
     } else {
+        let done = matches!(id, Some("done"));
+        let state = (active, hover || focused);
+        if skinned_button(batch, [x, y, w, h], label, done, state, room) {
+            return;
+        }
         let sprite = if !active {
             "gui/sprites/widget/button_disabled"
         } else if hover || focused {
@@ -932,21 +1273,40 @@ pub fn slider_ext(
     dragging: bool,
     id: Option<&'static str>,
 ) {
+    let flags = [hover, focused, can_change_value, active, dragging];
+    slider_sized(batch, atlas, [x, y, w, 20.0], label, value, flags, id);
+}
+
+/// A slider as high as `rect`: hovered, focused, its value free to change, active and dragged.
+pub(crate) fn slider_sized(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    [x, y, w, h]: [f32; 4],
+    label: &Text,
+    value: f32,
+    [hover, focused, can_change_value, active, dragging]: [bool; 5],
+    id: Option<&'static str>,
+) {
     let kind = crate::widgets::Kind::Slider {
         value,
-        track: [x + 4.0, w - 8.0],
+        track: slider_track(x, w),
     };
     // The control socket's widget tree (`ui`): its label and value.
-    crate::widgets::record_with_id(id, &label.plain(), [x, y, w, 20.0], active, kind);
+    crate::widgets::record_with_id(id, &label.plain(), [x, y, w, h], active, kind);
     crate::widgets::narratable(|| {
-        crate::widgets::Narratable::slider(label.plain(), [x, y, w, 20.0], active).hovered(hover)
+        crate::widgets::Narratable::slider(label.plain(), [x, y, w, h], active).hovered(hover)
     });
     if active {
         // A controller's D-pad can focus it (Horizon's controller support).
-        crate::widgets::target_as([x, y, w, 20.0], kind);
+        crate::widgets::target_as([x, y, w, h], kind);
+    }
+    let look = Look::Slider(value.clamp(0.0, 1.0));
+    let state = (active, hover || focused || dragging);
+    if skinned_label(batch, look, [x, y, w, h], label, state, 0.0) {
+        return;
     }
     let (track, handle) = slider_sprites_ext(hover, active, focused, can_change_value, dragging);
-    nine_slice(batch, atlas, track, x, y, w, 20.0, u32::MAX);
+    nine_slice(batch, atlas, track, x, y, w, h, u32::MAX);
     nine_slice(
         batch,
         atlas,
@@ -954,7 +1314,7 @@ pub fn slider_ext(
         x + (value.clamp(0.0, 1.0) * (w - 8.0)).floor(),
         y,
         8.0,
-        20.0,
+        h,
         u32::MAX,
     );
     let color = if active {
@@ -969,8 +1329,8 @@ pub fn slider_ext(
         x + 2.0,
         x + w - 2.0,
         y,
-        y + 20.0,
-        y + 6.0,
+        y + h,
+        y + ((h - 8.0) / 2.0).floor(),
         color,
     );
 }
@@ -1009,7 +1369,14 @@ fn slider_sprites_ext(
 }
 /// Slider value for a click at `cx` (AbstractSliderButton.setValueFromMouse).
 pub fn slider_value(x: f32, w: f32, cx: f32) -> f32 {
-    ((cx - (x + 4.0)) / (w - 8.0)).clamp(0.0, 1.0)
+    let [from, wide] = slider_track(x, w);
+    ((cx - from) / wide).clamp(0.0, 1.0)
+}
+/// Where a slider's value goes from 0 to 1, and how wide that is. A skin's track keeps clear of
+/// its rounder corners.
+fn slider_track(x: f32, w: f32) -> [f32; 2] {
+    let inset = if sizes().is_some() { 10.0 } else { 4.0 };
+    [x + inset, w - inset * 2.0]
 }
 /// Screen.renderMenuBackground: in a world the translucent dark texture,
 /// otherwise the dirt-like menu texture, tiled at 32 pixels.
@@ -1028,6 +1395,29 @@ pub fn menu_background(
     } else {
         "gui/menu_background"
     };
+    // Below a strip of tabs it is still the whole menu's; elsewhere only a part's.
+    let whole = x <= 0.0 && w >= batch.width && y + h >= batch.height;
+    let area = if whole {
+        [0.0, 0.0, batch.width, batch.height]
+    } else {
+        [x, y, w, h]
+    };
+    if skinned_part(batch, sprite, area) {
+        if whole {
+            let (bounds, age) = MENU.with_borrow_mut(|menu| {
+                let age = menu.since.map_or(f32::MAX, |at| at.elapsed().as_secs_f32());
+                (menu.bounds, age)
+            });
+            if let Some(area) = bounds {
+                with_skin(batch, |skin, stage| {
+                    skin.draw("panel", area, skin.enter(age)[1], stage)
+                });
+            }
+            let from = batch.vertices.len();
+            MENU.with_borrow_mut(|menu| menu.from = Some(from));
+        }
+        return;
+    }
     if atlas.sprites.contains_key(sprite) {
         // Screen.extractMenuBackgroundTexture: u and v 0.
         batch.pack_blit(
@@ -1062,6 +1452,9 @@ pub fn separators(
     let w = batch.width;
     // AbstractSelectionList.extractListSeparators: u and v 0, a 32 x 2 texture.
     for (sprite, y) in [(header, header_bottom - 2.0), (footer, footer_top)] {
+        if skinned_part(batch, sprite, [0.0, y, w, 2.0]) {
+            continue;
+        }
         batch.pack_blit(
             atlas,
             sprite,
@@ -1087,6 +1480,9 @@ pub fn list_background(
         "gui/menu_list_background"
     };
     let (w, h) = (batch.width, bottom - top);
+    if skinned_part(batch, sprite, [0.0, top, w, h]) {
+        return;
+    }
     // AbstractSelectionList.extractListBackground: u the list's right edge, v its bottom plus the
     // scroll amount, which these lists don't pass (their native tiles start at 0 too).
     batch.pack_blit(
@@ -1202,8 +1598,26 @@ pub fn scrollbar(
             scroll,
             content - (bottom - top),
         );
+        soften_list(batch, [0.0, top, x, bottom - top], content, scroll);
     }
     scrollbar_sprites(batch, atlas, x, top, bottom, content, scroll);
+}
+
+/// The mask of a list over `area` (x, y, width, height): soft at an end behind which there is more.
+pub fn list_mask(area: [f32; 4], content: f32, scroll: f32) -> horizon_hooks::screens::Mask {
+    const SOFT: f32 = 14.0;
+    let soft = |hidden: f32| hidden.clamp(0.0, SOFT);
+    horizon_hooks::screens::Mask {
+        area,
+        soft: [0.0, soft(scroll), 0.0, soft(content - area[3] - scroll)],
+    }
+}
+
+/// With a skin, fade what the menu being drawn has in a list. Vanilla's lists end sharply.
+pub(crate) fn soften_list(batch: &mut HudBatch, area: [f32; 4], content: f32, scroll: f32) {
+    if let Some(from) = MENU.with_borrow(|menu| menu.from) {
+        batch.soften_since(from, &list_mask(area, content, scroll));
+    }
 }
 
 /// The scroll bar's background and scroller sprites.
@@ -1449,7 +1863,15 @@ fn tooltip_box(
     h: f32,
 ) {
     crate::widgets::frame_tooltip(lines);
-    tooltip_panel(batch, atlas, [x, y, w, h]);
+    let from = batch.vertices.len();
+    MENU.with_borrow_mut(|menu| menu.until = menu.until.or(Some(from)));
+    let own = menu_inked()
+        && with_skin(batch, |skin, stage| {
+            skin.draw("tooltip", [x, y, w, h], 1.0, stage)
+        });
+    if !own {
+        tooltip_panel(batch, atlas, [x, y, w, h]);
+    }
     let mut ly = y;
     for (i, line) in lines.iter().enumerate() {
         batch.text_styled(atlas, line, x, ly, u32::MAX, true);
@@ -1491,7 +1913,7 @@ pub struct EditBox {
     /// `EditBox.setInvertHighlightedTextColor`: a selection draws its text
     /// inverted (the default) or in the box's own colour (`AnvilScreen`).
     pub invert_highlighted_text_color: bool,
-    /// Where a borderless box drawn in a frame of its own focuses: a controller's outline goes
+    /// The frame of a box that draws none itself: a controller's outline goes
     /// round the frame, not over the text.
     pub frame: Option<[f32; 4]>,
 }
@@ -1581,6 +2003,34 @@ impl Caret {
     pub fn release(&mut self) {
         self.held = false;
     }
+    /// Draw field `id` in `area`, a box somebody else drew. Its text grows with the box, from
+    /// vanilla's size at 20 GUI pixels high.
+    pub fn draw_framed(
+        &mut self,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        field: (crate::clipboard::FieldId, &str, usize),
+        area: [f32; 4],
+        focused: bool,
+        focused_at: Instant,
+        hovered: bool,
+    ) {
+        let ([x, y, w, h], size) = (area, area[3] / 20.0);
+        let _sized = horizon_hooks::letters::engine::sized(size);
+        let first = batch.vertices.len();
+        self.draw_in(
+            batch,
+            atlas,
+            field,
+            [x, y, w / size, h / size],
+            Some(area),
+            focused,
+            focused_at,
+            rgba(224, 224, 224, 255),
+            hovered,
+        );
+        batch.scale_since(first, x, y, size, size);
+    }
     /// Draw field `id` at `rect`: the focused one with its caret, the others
     /// showing the end of their text.
     #[allow(clippy::too_many_arguments)]
@@ -1662,6 +2112,31 @@ impl Caret {
         color: u32,
         hovered: bool,
     ) {
+        self.draw_in(
+            batch,
+            atlas,
+            (id, value, max),
+            rect,
+            None,
+            focused,
+            focused_at,
+            color,
+            hovered,
+        );
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn draw_in(
+        &mut self,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        (id, value, max): (crate::clipboard::FieldId, &str, usize),
+        rect: [f32; 4],
+        frame: Option<[f32; 4]>,
+        focused: bool,
+        focused_at: Instant,
+        color: u32,
+        hovered: bool,
+    ) {
         let mut idle;
         let edit = if focused {
             self.sync(id, value, max)
@@ -1672,6 +2147,7 @@ impl Caret {
             &mut idle
         };
         [edit.x, edit.y, edit.width, edit.height] = rect;
+        edit.frame = frame;
         edit.focused = focused;
         edit.text_color = color;
         if edit.focused_at < focused_at {
@@ -2084,7 +2560,7 @@ impl EditBox {
             crate::widgets::Narratable::edit_box(self.message.clone(), self.value.clone(), rect)
                 .focused(self.focused)
         });
-        if self.bordered {
+        if self.bordered && self.frame.is_none() {
             let sprite = skin.unwrap_or(if self.focused {
                 "gui/sprites/widget/text_field_highlighted"
             } else {

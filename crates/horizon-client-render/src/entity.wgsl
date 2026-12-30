@@ -82,7 +82,8 @@ struct Out {
     // `ARMOR_ENTITY_GLINT_TEXTURING` scrolls for overlay 36 (armour), or the
     // dissolve mask's atlas UV for overlay 38.
     @location(11) glint_uv: vec2<f32>,
-    // 1 drops the quad's back-facing pixels (Vertex::normal w = 1), like a culling render type.
+    // Bit 1 drops the quad's back-facing pixels (Vertex::normal w = 1), like a culling render type.
+    // Bit 2 smooths text (mesher::SMOOTH_TEXT_W).
     @location(12) @interpolate(flat) cull: u32,
     // HDR tier of a light-giving particle (mesher::hdr_tier), from the overlay's
     // high bits (particles.rs): hdr_entity_mark's.
@@ -162,6 +163,7 @@ fn world_vertex(bent: bool, position: vec3<f32>, uv: vec2<f32>,
     // -126/127 shades like -127 and also culls (entityCutoutCull models such as the bat, and the
     // entitySolid decorated pot).
     out.cull = select(0u, 1u, (normal.w > 0.0 && normal.w < 0.5) || (normal.w < 0.0 && normal.w > -0.996));
+    if normal.w > 0.012 && normal.w < 0.02 { out.cull = 2u; }
     if abs(normal.w) >= 0.5 {
         c = vec4(c.rgb * entity_light(normal.xyz, globals.time.y != 0.0), c.a);
         back = select(c, vec4(back.rgb * entity_light(-normal.xyz, globals.time.y != 0.0), back.a), normal.w < 0.0);
@@ -336,14 +338,27 @@ fn world_text_color(in: Out, color: vec4<f32>) -> vec4<f32> {
 @fragment fn fs_entity_unmarked(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     return frame_stored(entity_color(in, front));
 }
+// The average over a pixel, whose sides in the atlas are `dx` and `dy`.
+fn smooth_texel(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+    var sum = vec4(0.0);
+    for (var i = 0; i < 16; i++) {
+        let at = (vec2(f32(i % 4), f32(i / 4)) - 1.5) / 4.0;
+        let texel = textureSampleLevel(atlas, atlas_sampler, uv + at.x * dx + at.y * dy, 0.0);
+        sum += vec4(texel.rgb * texel.a, texel.a);
+    }
+    return vec4(sum.rgb / max(sum.a, 0.001), sum.a / 16.0);
+}
 fn entity_color(in: Out, front: bool) -> vec4<f32> {
+    let dx = dpdx(in.uv);
+    let dy = dpdy(in.uv);
     var uv = in.uv;
     if in.overlay == 6u { uv.y = in.wrap.x + fract(in.uv.y) * in.wrap.y; }
     if in.overlay == 11u || in.overlay == 12u {
         // Each crack's stage sprite: its origin in the light bytes, its size in glint_uv (breaking::sprite).
         uv = crumbling_uv(in.uv, in.wrap, in.glint_uv, textureDimensions(atlas));
     }
-    let texel = textureSample(atlas, atlas_sampler, uv);
+    var texel = textureSample(atlas, atlas_sampler, uv);
+    if in.cull == 2u { texel = smooth_texel(uv, dx, dy); }
     var tint = select(in.back_color, in.color, front);
     if in.overlay == 38u {
         // RenderPipelines.ENTITY_CUTOUT_DISSOLVE (entity.fsh's DISSOLVE): gone where the vertex
@@ -373,7 +388,7 @@ fn entity_color(in: Out, front: bool) -> vec4<f32> {
     let cutout_alpha = select(texel.a, color.a,
         in.overlay == 35u || in.overlay == 39u || in.overlay == 40u || in.overlay == 15u
             || in.overlay == 11u || in.overlay == 12u || in.overlay == 9u || in.overlay == 10u);
-    if cutout_alpha < 0.1 || (in.cull != 0u && !front) { discard; }
+    if cutout_alpha < 0.1 || (in.cull == 1u && !front) { discard; }
     // entity.fsh calculateFinalColor: the overlay (hurt red, TNT white) over the
     // lit texture, then the lightmap, then the glint and fog.
     color = vec4(mix(in.overlay_color.rgb, color.rgb, in.overlay_color.a), color.a);

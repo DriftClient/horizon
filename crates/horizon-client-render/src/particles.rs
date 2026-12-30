@@ -1370,7 +1370,7 @@ fn below_half_pixel(radius: f64, distance_squared: f64, pixel_focal_length: f32)
 impl ParticleEngine {
     pub fn new(
         root: &ResourceSource,
-        atlas: &HashMap<String, Rect>,
+        atlas: &crate::hud::SpriteMap,
         translucent: &HashSet<String>,
     ) -> Self {
         let mut engine = Self {
@@ -1423,7 +1423,7 @@ impl ParticleEngine {
     pub fn reload(
         &mut self,
         root: &ResourceSource,
-        atlas: &HashMap<String, Rect>,
+        atlas: &crate::hud::SpriteMap,
         translucent: &HashSet<String>,
     ) {
         // Controllers' numeric sprite-set handles belong to this resource
@@ -3784,6 +3784,7 @@ impl ParticleEngine {
         level: &ParticleLevel,
         mut tracking_body: impl FnMut(TrackingTarget) -> Option<TrackingBody>,
     ) {
+        let mut laps = crate::spans::laps();
         if !self.elder_guardians.is_empty() {
             self.elder_guardians.retain_mut(|left| {
                 *left -= 1;
@@ -3815,6 +3816,7 @@ impl ParticleEngine {
             });
             self.emitters = emitters;
         }
+        laps.lap("tp_emitters");
         let has_live_groups = self.groups.iter().any(|g| !g.particles.is_empty());
         if !self.particles.is_empty() || has_live_groups {
             self.spawned_in_tick = Some(Vec::new());
@@ -3823,6 +3825,7 @@ impl ParticleEngine {
                 self.tick_all(&mut particles, level);
                 particles.retain(|p| !p.removed);
                 self.particles = particles;
+                laps.lap("tp_live");
             }
             if has_live_groups {
                 for handle in 0..self.groups.len() {
@@ -3836,11 +3839,13 @@ impl ParticleEngine {
                     particles.retain(|p| !p.removed);
                     self.groups[handle].particles = particles;
                 }
+                laps.lap("tp_groups");
             }
             if let Some(spawned) = self.spawned_in_tick.take() {
                 for (options, pos, velocity) in spawned {
                     self.add(&options, pos, velocity);
                 }
+                laps.lap("tp_children");
             }
         }
         if !self.pending.is_empty() {
@@ -3892,6 +3897,7 @@ impl ParticleEngine {
                 pending.append(&mut self.pending);
                 self.pending = pending;
             }
+            laps.lap("tp_admit");
         }
     }
     /// `ParticleGroup.add`: each group's last quarter fills with decreasing probability.

@@ -1299,6 +1299,7 @@ fn paint_translated_with_scratch(
                 color,
                 shadow,
             } => {
+                let _letters = horizon_hooks::letters::engine::sized(pose[0].hypot(pose[1]));
                 batch.text_styled_with_scratch(
                     atlas,
                     text,

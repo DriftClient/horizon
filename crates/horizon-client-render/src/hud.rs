@@ -23,7 +23,9 @@ mod clip_corner;
 pub mod decode_cache;
 pub mod dynamic_textures;
 mod gui_sprite;
+pub mod kept;
 pub use gui_sprite::gui_id;
+mod mask;
 #[cfg(test)]
 mod material_name_tests;
 mod menu_pictures;
@@ -33,6 +35,9 @@ pub mod pictures;
 pub(crate) mod sprite_modifiers;
 mod tint;
 pub use tint::{multiply_abgr, rgba};
+
+/// Where each sprite is, by name: looked up for every model of every frame.
+pub type SpriteMap = crate::fast_hash::FxHashMap<String, Rect>;
 
 /// A sprite's atlas region, and its size in GUI pixels: the size of the
 /// default resources' texture of that name, whatever the resolution of the
@@ -98,6 +103,15 @@ impl TextureFlags {
     }
 }
 
+/// A vertex colour as `0xAARRGGBB`, or back.
+fn swapped(color: u32) -> u32 {
+    color & 0xff00_ff00 | (color & 0xff) << 16 | (color >> 16) & 0xff
+}
+/// A menu is open and a skin draws its widgets (`horizon_hooks::widgets`): text has the skin's
+/// font and no shadow. Inventories and other containers are not menus.
+/// It holds the window pixels to a GUI pixel then, and 0 otherwise.
+pub static PLAIN_TEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// `MissingTextureAtlasSprite.generateMissingImage` / `TextureContents.createMissing`:
 /// 16x16 RGBA8, magenta and black quarters.
 pub(crate) fn missing_image() -> Vec<u8> {
@@ -126,7 +140,7 @@ pub struct HudAtlas {
     pub galactic_widths: [u16; 128],
     pub width: u32,
     pub height: u32,
-    pub sprites: HashMap<String, Rect>,
+    pub sprites: SpriteMap,
     /// GUI sprites published by `minecraft:gui` (`assets/minecraft/atlases/gui.json`, including
     /// mod sprite sources), keyed by canonical GUI id (`container/slot`, `mymod:panel`): `Some`
     /// for a live sprite, `None` for one removed by a filter/`Remove` or whose origin failed.
@@ -135,7 +149,7 @@ pub struct HudAtlas {
     /// sprite it belongs to: the packed art is twice the
     /// drawn size, so scale 2 samples it whole while scale 1 would halve it again and
     /// nearest sampling would drop a pack art's thin strokes.
-    pub at_scale_one: HashMap<String, Rect>,
+    pub at_scale_one: SpriteMap,
     /// Resolved player-profile names and UUIDs for inline head components.
     pub object_skins: HashMap<String, String>,
     pub object_skins_revision: u64,
@@ -994,12 +1008,7 @@ pub const MISSING_SPRITE: &str = "horizon/missing";
 /// The used width of each Standard Galactic letter (A-Z, a-z) in the
 /// `font/ascii_sga` sheet: one past its last column with a texel that isn't
 /// transparent.
-fn galactic_widths(
-    sprites: &HashMap<String, Rect>,
-    pixels: &[u8],
-    width: u32,
-    height: u32,
-) -> [u16; 128] {
+fn galactic_widths(sprites: &SpriteMap, pixels: &[u8], width: u32, height: u32) -> [u16; 128] {
     let mut widths = [0u16; 128];
     let Some(sheet) = sprites.get("font/ascii_sga") else {
         return widths;
@@ -1036,7 +1045,7 @@ pub fn dump_atlas(
     width: u32,
     height: u32,
     pixels: &[u8],
-    sprites: &HashMap<String, Rect>,
+    sprites: &SpriteMap,
 ) -> std::io::Result<PathBuf> {
     // A build whose pixels were freed (`fonts`) has the size and no texels:
     // write nothing rather than a file every reader would reject.
@@ -1277,9 +1286,9 @@ impl HudAtlas {
             galactic_widths: [0; 128],
             width: 1,
             height: 1,
-            sprites: HashMap::new(),
+            sprites: Default::default(),
             gui_sprites: HashMap::new(),
-            at_scale_one: HashMap::new(),
+            at_scale_one: Default::default(),
             object_skins: HashMap::new(),
             object_skins_revision: Self::next_revision(),
             translucent: HashSet::new(),
@@ -1328,7 +1337,7 @@ impl HudAtlas {
             w,
             h,
         };
-        let mut sprites = HashMap::new();
+        let mut sprites = SpriteMap::default();
         sprites.insert(
             "horizon/white".into(),
             rect(0, text_rows, 4, glyph_top, 4, 4),
@@ -1357,7 +1366,7 @@ impl HudAtlas {
             height,
             sprites,
             gui_sprites: HashMap::new(),
-            at_scale_one: HashMap::new(),
+            at_scale_one: Default::default(),
             translucent: HashSet::new(),
             flags: HashMap::new(),
             object_skins: HashMap::new(),
@@ -1938,8 +1947,8 @@ impl HudAtlas {
         // need 4096x5120 (8192 rows before), Faithful 32x 4096x12288 (16384).
         let height = (glyph_region + GLYPH_ROWS).next_multiple_of(1024);
         let mut pixels = vec![0u8; (width * height * 4) as usize];
-        let mut sprites = HashMap::new();
-        let mut at_scale_one = HashMap::new();
+        let mut sprites = SpriteMap::default();
+        let mut at_scale_one = SpriteMap::default();
         let mut translucent = HashSet::new();
         for ((name, w, h, data), (px, py)) in images.iter().zip(placements) {
             if data
@@ -2150,6 +2159,42 @@ impl HudVertex {
     /// Carry a baked font page through the GUI-to-world quad conversion.
     /// The entity shaders use only the first two light bytes for text.
     pub fn world_text_vertex(self, pos: [f32; 3], layer: u32, light: u32) -> crate::mesher::Vertex {
+        self.world_text_corner(pos, layer, light, world_letters())
+    }
+
+    /// The four corners of each quad of `vertices`, from the bottom left, as the world draws
+    /// them.
+    pub fn corners(vertices: &[Self]) -> Vec<Self> {
+        let quads = vertices.as_chunks::<6>().0;
+        let mut corners = Vec::with_capacity(quads.len() * 4);
+        for q in quads {
+            corners.extend_from_slice(&[q[5], q[2], q[1], q[0]]);
+        }
+        corners
+    }
+
+    /// Appends [`Self::corners`] to the world, each where `place` puts it: a server's
+    /// holograms are tens of thousands of them in every frame.
+    pub fn world_text(
+        corners: &[Self],
+        layer: u32,
+        light: u32,
+        place: impl Fn(&Self) -> glam::Vec3,
+        out: &mut Vec<crate::mesher::Vertex>,
+    ) {
+        let smooth = world_letters();
+        let corner = |v: &Self| v.world_text_corner(place(v).to_array(), layer, light, smooth);
+        out.extend(corners.iter().map(corner));
+    }
+
+    #[inline]
+    fn world_text_corner(
+        self,
+        pos: [f32; 3],
+        layer: u32,
+        light: u32,
+        smooth: i8,
+    ) -> crate::mesher::Vertex {
         let [lo, hi, page_a, page_b] = self.text.saturating_sub(NATIVE_HUD_TEXT).to_le_bytes();
         crate::mesher::Vertex {
             pos,
@@ -2157,9 +2202,18 @@ impl HudVertex {
             layer,
             color: self.color,
             light: (light & 0xffff) | (u32::from(u16::from_le_bytes([lo, hi])) << 16),
-            normal: [page_a as i8, page_b as i8, 0, 0],
+            normal: [page_a as i8, page_b as i8, 0, smooth],
             glint_uv: self.glint_uv,
         }
+    }
+}
+
+/// What marks letters that were made for the world, if they are.
+fn world_letters() -> i8 {
+    if horizon_hooks::letters::engine::maker().is_some_and(|(_, cut)| cut.world) {
+        crate::mesher::SMOOTH_TEXT_W
+    } else {
+        0
     }
 }
 
@@ -2289,6 +2343,9 @@ pub struct HudBatch {
     pub(crate) text_blocks: Vec<[u8; 256]>,
     /// Screen's first vertex: the preceding HUD is part of its blurred background.
     pub blur_at: u32,
+    /// The layer of the panes drawn next, and how far the frame behind them is blurred.
+    pub pane_layer: u32,
+    pub pane_blur: f32,
     /// Player object profiles encountered while painting text this frame.
     pub inline_profiles: Vec<std::sync::Arc<serde_json::Value>>,
     /// The stock HUD's hotbar origin while that layer is drawing and in its post hooks.
@@ -2313,6 +2370,9 @@ pub enum OverlayDepth {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Blend {
     Picture(u64),
+    /// Panes (`crate::pane`) that show the frame as it was before the first of this
+    /// layer.
+    Pane(u32),
     /// A client mod's standalone dynamic GPU texture, keyed by handle.
     DynamicTexture(u32),
     /// Alpha blending with an isolated depth buffer, pixel scissor, and a standalone dynamic GPU texture.
@@ -2557,6 +2617,8 @@ impl HudBatch {
             game_time: 0.0,
             text_blocks: Vec::new(),
             blur_at: 0,
+            pane_layer: 0,
+            pane_blur: 0.5,
             inline_profiles: Vec::new(),
             stock_hotbar_origin: None,
             dynamic_commands: Vec::new(),
@@ -2619,7 +2681,9 @@ impl HudBatch {
     }
     /// Draw the vertices added since `start` with `blend`.
     pub fn blend_since(&mut self, start: usize, blend: Blend) {
-        let range = start as u32..self.vertices.len() as u32;
+        self.blend_range(start as u32..self.vertices.len() as u32, blend);
+    }
+    fn blend_range(&mut self, range: std::ops::Range<u32>, blend: Blend) {
         if range.is_empty() || blend == Blend::Alpha {
             return;
         }
@@ -2714,8 +2778,9 @@ impl HudBatch {
         )
     }
     pub fn quad(&mut self, p: [[f32; 2]; 4], uv: [[f32; 2]; 4], color: u32) {
-        for i in [0, 1, 2, 0, 2, 3] {
-            self.vertices.push(HudVertex {
+        // All at once: asking for room at each corner took longer than writing them.
+        self.vertices
+            .extend_from_slice(&[0, 1, 2, 0, 2, 3].map(|i| HudVertex {
                 pos: p[i],
                 uv: uv[i],
                 color,
@@ -2723,8 +2788,7 @@ impl HudBatch {
                 glint_uv: [0.0, 0.0],
                 cit_tint: u32::MAX,
                 text: 0,
-            });
-        }
+            }));
     }
     /// A quad whose texture is the `GLINT_TEXTURING` sample at `glint_uv`;
     /// `uv` is the item's atlas UV, which the shader masks by.
@@ -2735,8 +2799,9 @@ impl HudBatch {
         glint_uv: [[f32; 2]; 4],
         color: u32,
     ) {
-        for i in [0, 1, 2, 0, 2, 3] {
-            self.vertices.push(HudVertex {
+        // All at once: asking for room at each corner took longer than writing them.
+        self.vertices
+            .extend_from_slice(&[0, 1, 2, 0, 2, 3].map(|i| HudVertex {
                 pos: p[i],
                 uv: uv[i],
                 color,
@@ -2744,12 +2809,12 @@ impl HudBatch {
                 glint_uv: glint_uv[i],
                 cit_tint: u32::MAX,
                 text: 0,
-            });
-        }
+            }));
     }
     pub fn quad_3d(&mut self, p: [[f32; 3]; 4], uv: [[f32; 2]; 4], color: u32) {
-        for i in [0, 1, 2, 0, 2, 3] {
-            self.vertices.push(HudVertex {
+        // All at once: asking for room at each corner took longer than writing them.
+        self.vertices
+            .extend_from_slice(&[0, 1, 2, 0, 2, 3].map(|i| HudVertex {
                 pos: [p[i][0], p[i][1]],
                 uv: uv[i],
                 color,
@@ -2757,8 +2822,7 @@ impl HudBatch {
                 glint_uv: [0.0, 0.0],
                 cit_tint: u32::MAX,
                 text: 0,
-            });
-        }
+            }));
     }
     /// A face of `GuiItemAtlas.drawToSlot`. A non-glint model uses the spare
     /// glint attribute for its three signed, quantized normal components.
@@ -2983,6 +3047,10 @@ impl HudBatch {
     }
     pub fn sprite(&mut self, atlas: &HudAtlas, name: &str, x: f32, y: f32) {
         if let Some(r) = atlas.sprites.get(name).copied() {
+            let area = [x, y, r.w as f32, r.h as f32];
+            if self.toned(atlas, name, area, [0.0, 0.0, 1.0, 1.0], u32::MAX) {
+                return;
+            }
             self.rect_uv(x, y, r.w as f32, r.h as f32, r, u32::MAX);
         }
     }
@@ -3008,9 +3076,6 @@ impl HudBatch {
             self.rect_uv(x, y, w, r.h as f32, r, u32::MAX);
         }
     }
-    /// Clip the quads drawn since `start` to `[x0, x1) x [y0, y1)` (the
-    /// GUI scissor): axis-aligned quads are cut with their UVs, others (item
-    /// triangles) are clipped as polygons.
     /// Scale the vertices pushed since `start` about `(cx, cy)` (a GUI pose
     /// matrix of translate, scale, translate back).
     pub fn scale_since(&mut self, start: usize, cx: f32, cy: f32, sx: f32, sy: f32) {
@@ -3019,19 +3084,32 @@ impl HudBatch {
             v.pos[1] = cy + (v.pos[1] - cy) * sy;
         }
     }
-    pub fn clip_since(&mut self, start: usize, x0: f32, y0: f32, x1: f32, y1: f32) {
-        let start_vertex = start as u32;
-        let first = self
-            .blends
-            .partition_point(|(range, _)| range.end <= start_vertex);
-        // A scissor can start in a run coalesced with the fill immediately before it.
+    /// Scale the vertices pushed since `start` and move what is at `from` to `to`. Only for flat
+    /// quads: scissors stay behind.
+    pub fn move_since(&mut self, start: usize, from: [f32; 2], to: [f32; 2], scale: f32) {
+        for v in self.vertices.get_mut(start..).unwrap_or_default() {
+            v.pos = std::array::from_fn(|i| to[i] + (v.pos[i] - from[i]) * scale);
+        }
+    }
+    /// Let a run of blending begin at `start`, and say which is the first from there.
+    fn split_run(&mut self, start: u32) -> usize {
+        let first = self.blends.partition_point(|(range, _)| range.end <= start);
         if let Some((range, blend)) = self.blends.get_mut(first)
-            && range.start < start_vertex
+            && range.start < start
         {
-            let tail = (start_vertex..range.end, *blend);
-            range.end = start_vertex;
+            let tail = (start..range.end, *blend);
+            range.end = start;
             self.blends.insert(first + 1, tail);
         }
+        first
+    }
+    /// Clip the quads drawn since `start` to `[x0, x1) x [y0, y1)` (the
+    /// GUI scissor): axis-aligned quads are cut with their UVs, others (item
+    /// triangles) are clipped as polygons.
+    pub fn clip_since(&mut self, start: usize, x0: f32, y0: f32, x1: f32, y1: f32) {
+        let start_vertex = start as u32;
+        // A scissor can start in a run coalesced with the fill immediately before it.
+        let first = self.split_run(start_vertex);
         let bounds = [x0, y0, x1, y1];
         for (range, blend) in &mut self.blends[first..] {
             if range.start >= start_vertex {
@@ -3139,9 +3217,36 @@ impl HudBatch {
         color: u32,
     ) {
         if let Some(mut r) = atlas.sprites.get(name).copied() {
+            if self.toned(atlas, name, [x, y, w, h], [0.0, 0.0, w / tw, h / th], color) {
+                return;
+            }
             r.u1 = r.u0 + (r.u1 - r.u0) * w / tw;
             r.v1 = r.v0 + (r.v1 - r.v0) * h / th;
             self.rect_uv(x, y, w, h, r, color);
+        }
+    }
+    /// Text drawn since `start` at `at` in the skin's colours, on a menu it draws.
+    fn menu_ink(&mut self, start: usize, at: [f32; 2]) {
+        if PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0 || !crate::ui::menu_inked() {
+            for vertex in &mut self.vertices[start..] {
+                if let Some(color) = pictures::panel_words(vertex.color) {
+                    vertex.color = color;
+                }
+            }
+            return;
+        }
+        let Some(skin) = horizon_hooks::widgets::engine::skin() else {
+            return;
+        };
+        let mut last = None;
+        for vertex in &mut self.vertices[start..] {
+            let from = vertex.color;
+            let to = match last {
+                Some((known, to)) if known == from => to,
+                _ => swapped(skin.ink(swapped(from), at)),
+            };
+            last = Some((from, to));
+            vertex.color = to;
         }
     }
     /// `GuiGraphicsExtractor.fill`: a solid rectangle on `RenderPipelines.GUI`.
@@ -3150,6 +3255,17 @@ impl HudBatch {
     }
 
     fn fill_with(&mut self, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], color: u32, mode: GuiFill) {
+        let menu = PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) != 0
+            && matches!(mode, GuiFill::Alpha)
+            && crate::ui::menu_inked();
+        let color = if menu {
+            swapped(crate::ui::menu_fill(self, swapped(color), [x, y, w, h]))
+        } else {
+            color
+        };
+        if menu && color >> 24 == 0 {
+            return;
+        }
         let start = self.vertices.len();
         let r = atlas.white;
         if atlas.gui_shader.is_some() {
@@ -3257,6 +3373,7 @@ impl HudBatch {
         color: u32,
         shadow: bool,
     ) -> f32 {
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
         let mut scratch = HudGlyphScratch::new();
         self.text_with_scratch(atlas, text, x, y, color, shadow, &mut scratch)
     }
@@ -3271,6 +3388,7 @@ impl HudBatch {
         shadow: bool,
         scratch: &mut HudGlyphScratch,
     ) -> f32 {
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
         if !crate::lang::bidirectional() && text.is_ascii() {
             scratch.0.clear();
             let cursor = prepare_glyphs_plain_ascii(
@@ -3281,7 +3399,13 @@ impl HudBatch {
                 atlas.text_shaders.has_gui(),
                 &mut scratch.0,
             );
+            if crate::ui::menu_title(self, || text.to_owned(), [x, y, cursor - x, 9.0]) {
+                scratch.0.clear();
+                return cursor - x;
+            }
+            let start = self.vertices.len();
             self.emit_prepared_glyphs(atlas, &scratch.0, y, shadow, false, None);
+            self.menu_ink(start, [x, y]);
             scratch.0.clear();
             return cursor - x;
         }
@@ -3303,7 +3427,15 @@ impl HudBatch {
         color: u32,
         shadow: bool,
     ) -> f32 {
-        self.styled_text(
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
+        if crate::ui::menu_inked() {
+            let area = [x, y, atlas.font.width_text(text), 9.0];
+            if crate::ui::menu_title(self, || text.plain(), area) {
+                return area[2];
+            }
+        }
+        let start = self.vertices.len();
+        let width = self.styled_text(
             atlas,
             text,
             x,
@@ -3313,7 +3445,9 @@ impl HudBatch {
             false,
             None,
             atlas.text_shaders.has_gui(),
-        )
+        );
+        self.menu_ink(start, [x, y]);
+        width
     }
     /// [`Self::text_styled`] scaled by `scale` about `(x, y)`, as a pose scale
     /// about that point draws it: the glyphs and their shadow grow from the
@@ -3330,6 +3464,7 @@ impl HudBatch {
         shadow: bool,
         scale: f32,
     ) -> f32 {
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
         if !scale.is_finite() || scale <= 0.0 {
             return 0.0;
         }
@@ -3351,7 +3486,9 @@ impl HudBatch {
         shadow: bool,
         scratch: &mut HudGlyphScratch,
     ) -> f32 {
-        self.styled_text_into(
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
+        let start = self.vertices.len();
+        let width = self.styled_text_into(
             atlas,
             text,
             x,
@@ -3362,7 +3499,9 @@ impl HudBatch {
             None,
             atlas.text_shaders.has_gui(),
             scratch,
-        )
+        );
+        self.menu_ink(start, [x, y]);
+        width
     }
     /// `text_styled` for text drawn in the world (`TextRenderable.render`
     /// with `flat` false): each quad's `depth` is its z in text units, the
@@ -3378,6 +3517,7 @@ impl HudBatch {
         color: u32,
         shadow: bool,
     ) -> f32 {
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
         self.styled_text(
             atlas,
             text,
@@ -3526,6 +3666,7 @@ impl HudBatch {
                     .iter()
                     .any(|glyph| glyph.custom_shadow.is_some_and(|color| color != 0)));
         let passes: &[bool] = if has_shadow { &[true, false] } else { &[false] };
+        self.vertices.reserve(glyphs.len() * passes.len() * 6);
         // ARGB.scaleRGB(color, 0.25): the default shadow colour.
         let shade = |c: u32| {
             let b = c.to_le_bytes();
@@ -3865,6 +4006,7 @@ fn prepare_glyphs_ascii(
     let alpha = (color >> 24) as u8;
     let mut cursor = x;
     let mut previous = None;
+    glyphs.reserve(text.spans.iter().map(|span| span.text.len()).sum());
     for span in &text.spans {
         if span.text.is_empty() {
             continue;
@@ -3875,7 +4017,6 @@ fn prepare_glyphs_ascii(
         let c = style.color.map_or(color, |rgb| {
             rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, alpha)
         });
-        let bold = style.is_bold();
         let italic = style.is_italic();
         let underline = style.underlined == Some(true);
         let strike = style.strikethrough == Some(true);
@@ -3888,6 +4029,7 @@ fn prepare_glyphs_ascii(
         for (j, byte) in span.text.bytes().enumerate() {
             let ch = char::from(byte);
             let first = glyphs.is_empty() || (j == 0 && style_changed);
+            let bold = font.doubles(ch, style);
             let mut g = font.glyph_styled(ch, style);
             let page;
             if obfuscated && ch != ' ' {
@@ -4006,7 +4148,7 @@ fn prepare_glyphs_general(
         let c = style.color.map_or(color, |rgb| {
             rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, alpha)
         });
-        let bold = object.is_none() && style.is_bold();
+        let bold = object.is_none() && font.doubles(ch, style);
         let drawn_glyph = page.map_or(g, |p| p.glyph);
         let advance = drawn_glyph.advance + if bold { drawn_glyph.offset } else { 0.0 };
         glyphs.push(PreparedGlyph {
@@ -4083,11 +4225,14 @@ const GUI_ADDITIVE: wgpu::BlendState = wgpu::BlendState {
 };
 
 pub struct HudRenderer {
-    pictures: HashMap<u64, (Arc<pictures::Picture>, wgpu::BindGroup)>,
+    /// Made with the first pane; whether this part of the frame was looked at.
+    pub(crate) panes: Option<crate::pane::PanePass>,
+    pub(crate) panes_seen: bool,
+    pictures: HashMap<u64, pictures::Shown>,
     dynamic_groups: HashMap<u32, (u64, wgpu::BindGroup)>,
     dynamic_missing_group: Option<wgpu::BindGroup>,
-    pub sprite_animations: Vec<(Rect, crate::sprites::SpriteAnimation, (usize, usize, u32))>,
-    animate_scratch: animate::AnimateScratch,
+    pub sprite_animations: Vec<animate::Animated>,
+    mixed_frame: Vec<u8>,
     /// The shared atlas texture, for run-time glyph uploads.
     pub atlas_texture: Option<wgpu::Texture>,
     pipeline: Pipeline,
@@ -4413,7 +4558,7 @@ impl HudRenderer {
             dynamic_missing_group: None,
             atlas_texture: None,
             sprite_animations: Vec::new(),
-            animate_scratch: animate::AnimateScratch::default(),
+            mixed_frame: Vec::new(),
             pipeline,
             picture_pipeline,
             invert_pipeline,
@@ -4423,6 +4568,8 @@ impl HudRenderer {
             depth_pipeline,
             depth_picture_pipeline,
             depth_overlay_pipeline,
+            panes: None,
+            panes_seen: false,
             through_walls_overlay_pipeline,
             depth_glint_pipeline,
             vignette_pipeline,
@@ -4557,6 +4704,11 @@ impl HudRenderer {
                 None,
             )
         });
+    }
+    pub(crate) fn make_panes(&mut self, device: &wgpu::Device) -> &mut crate::pane::PanePass {
+        self.panes.get_or_insert_with(|| {
+            crate::pane::PanePass::new(device, self.format, &self.uniform, self.coverage)
+        })
     }
     /// The pictures are made and uploaded again on the next `prepare`: a frame given up
     /// (#13624) dropped their uploads.
@@ -4763,6 +4915,18 @@ impl HudRenderer {
                 let pipeline = match blend {
                     Blend::Picture(id) => {
                         self.draw_picture(&mut pass, *id, range.clone(), coverage.is_some());
+                        continue;
+                    }
+                    Blend::Pane(_) => {
+                        if let Some(panes) = &self.panes {
+                            panes.draw(
+                                &mut pass,
+                                range.clone(),
+                                self.panes_seen,
+                                coverage.is_some(),
+                            );
+                            pass.set_bind_group(0, &self.group, &[]);
+                        }
                         continue;
                     }
                     Blend::DynamicTexture(handle) => {
@@ -5074,7 +5238,7 @@ mod tests {
             w: 8,
             h: 8,
         };
-        let sprites = HashMap::from([
+        let sprites = crate::hud::SpriteMap::from_iter([
             ("particle/smoke".to_string(), rect(0.5, 0.0)),
             ("gui/sprites/bars/experience".to_string(), rect(0.0, 0.5)),
         ]);
@@ -5510,6 +5674,20 @@ mod tests {
         println!("{report}");
         // Keep the exact workload/output gate independent of host scheduling.
         assert_eq!(left.vertices.len(), QUADS * 6);
+    }
+
+    #[test]
+    fn move_since_leaves_what_was_drawn_before() {
+        let mut batch = HudBatch::scratch([320, 240]);
+        let square = |x: f32| [[x, 10.0], [x, 20.0], [x + 10.0, 20.0], [x + 10.0, 10.0]];
+        batch.quad(square(0.0), [[0.0; 2]; 4], u32::MAX);
+        let start = batch.vertices.len();
+        batch.quad(square(10.0), [[0.0; 2]; 4], u32::MAX);
+        batch.move_since(start, [10.0, 10.0], [100.0, 50.0], 2.0);
+        let far = |v: &[HudVertex], i: usize| v.iter().map(|v| v.pos[i]).fold(0.0, f32::max);
+        assert_eq!(far(&batch.vertices[..start], 0), 10.0);
+        assert_eq!(far(&batch.vertices[start..], 0), 120.0);
+        assert_eq!(far(&batch.vertices[start..], 1), 70.0);
     }
 
     #[test]
@@ -8271,6 +8449,8 @@ texture=wide",
                 game_time: 0.0,
                 text_blocks: Vec::new(),
                 blur_at: 0,
+                pane_layer: 0,
+                pane_blur: 0.5,
                 inline_profiles: Vec::new(),
                 stock_hotbar_origin: None,
                 dynamic_commands: Vec::new(),
@@ -8319,6 +8499,8 @@ texture=wide",
             game_time: 0.0,
             text_blocks: Vec::new(),
             blur_at: 0,
+            pane_layer: 0,
+            pane_blur: 0.5,
             inline_profiles: Vec::new(),
             stock_hotbar_origin: None,
             dynamic_commands: Vec::new(),

@@ -73,7 +73,7 @@ pub fn fluid_faces(block: &str) -> Option<(&'static str, Option<TintSource>, boo
 /// without its namespace (`block/stone`), a mod's with it (`mymod:block/gear`).
 pub fn texture_names(
     sprite_layers: &std::collections::BTreeMap<String, u32>,
-) -> std::collections::HashMap<u32, String> {
+) -> crate::fast_hash::FxHashMap<u32, String> {
     sprite_layers
         .iter()
         .map(|(name, layer)| (*layer, name.trim_start_matches("minecraft:").to_owned()))
@@ -85,14 +85,14 @@ pub fn texture_names(
 pub struct Lookup<'a> {
     context: &'a WorkerContext,
     split: u32,
-    names: &'a std::collections::HashMap<u32, String>,
+    names: &'a crate::fast_hash::FxHashMap<u32, String>,
 }
 
 impl<'a> Lookup<'a> {
     pub fn new(
         context: &'a WorkerContext,
         split: u32,
-        names: &'a std::collections::HashMap<u32, String>,
+        names: &'a crate::fast_hash::FxHashMap<u32, String>,
     ) -> Self {
         Self {
             context,

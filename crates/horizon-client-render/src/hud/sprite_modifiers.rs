@@ -104,7 +104,7 @@ impl SpriteModifiers {
 /// `change` on a sprite at `key` drawn over `at` in `color`: its other texture, atlas UVs,
 /// rectangle and colour.
 fn apply(
-    sprites: &HashMap<String, SpriteRect>,
+    sprites: &crate::hud::SpriteMap,
     key: &str,
     rect: Option<SpriteRect>,
     change: &SpriteChange,
@@ -153,7 +153,7 @@ pub(crate) fn draws(
 impl SpriteModifiers {
     fn draws(
         &self,
-        sprites: &HashMap<String, SpriteRect>,
+        sprites: &crate::hud::SpriteMap,
         key: &str,
         rect: SpriteRect,
         at: [f32; 4],
@@ -219,14 +219,15 @@ mod tests {
 
     #[test]
     fn a_modified_sprite_draws_moved_resized_recoloured_and_then_its_overlays() {
-        let sprites: HashMap<String, SpriteRect> = [
+        let sprites: crate::hud::SpriteMap = [
             ("gui/sprites/hud/hotbar", rect(0.0)),
             ("gui/sprites/hud/hotbar_selection", rect(0.2)),
             ("gui/sprites/hud/heart/full", rect(0.4)),
             ("gui/sprites/hud/food_full", rect(0.6)),
         ]
         .map(|(k, r)| (k.to_owned(), r))
-        .into();
+        .into_iter()
+        .collect();
 
         let modifiers: Vec<SpriteModifier> = [
             serde_json::json!({"texture": "minecraft:hud/hotbar", "x_inc": -20, "width_inc": 40}),

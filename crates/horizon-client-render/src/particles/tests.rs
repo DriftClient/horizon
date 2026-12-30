@@ -9,7 +9,7 @@ fn special_particles_wait_for_admission_without_ticking_or_counting() {
     with_empty_particle_level(|level| {
         let mut engine = ParticleEngine::new(
             &ResourceSource::indexed(Default::default()),
-            &HashMap::new(),
+            &Default::default(),
             &HashSet::new(),
         );
         engine.fireworks(
@@ -46,7 +46,7 @@ fn clear_removes_live_and_pending_special_particles_without_resurrection() {
     with_empty_particle_level(|level| {
         let mut engine = ParticleEngine::new(
             &ResourceSource::indexed(Default::default()),
-            &HashMap::new(),
+            &Default::default(),
             &HashSet::new(),
         );
         for admitted in [false, true] {
@@ -79,7 +79,7 @@ fn cross_group_admission_preserves_fifo_reservoir_draws() {
         for order in [[0, 1, 2], [1, 0, 2], [2, 0, 1], [0, 2, 1]] {
             let mut engine = ParticleEngine::new(
                 &ResourceSource::indexed(Default::default()),
-                &HashMap::new(),
+                &Default::default(),
                 &HashSet::new(),
             );
             let mut ordinary = Particle::blank(ParticleType::Flame, [0.0; 3]);
@@ -130,7 +130,7 @@ fn cross_group_admission_preserves_fifo_reservoir_draws() {
         // assign the second draw to the guardian, rejecting it.
         let mut engine = ParticleEngine::new(
             &ResourceSource::indexed(Default::default()),
-            &HashMap::new(),
+            &Default::default(),
             &HashSet::new(),
         );
         let mut ordinary = Particle::blank(ParticleType::Flame, [0.0; 3]);
@@ -152,7 +152,7 @@ fn special_particles_admission_obeys_the_group_limit() {
     with_empty_particle_level(|level| {
         let mut engine = ParticleEngine::new(
             &ResourceSource::indexed(Default::default()),
-            &HashMap::new(),
+            &Default::default(),
             &HashSet::new(),
         );
         for _ in 0..20_000 {
@@ -172,7 +172,7 @@ fn guardian_lifetime_starts_only_after_particle_admission() {
     with_empty_particle_level(|level| {
         let mut engine = ParticleEngine::new(
             &ResourceSource::indexed(Default::default()),
-            &HashMap::new(),
+            &Default::default(),
             &HashSet::new(),
         );
         engine.elder_guardian();
@@ -200,7 +200,7 @@ fn an_elder_guardian_particle_spawns_the_apparition_from_any_distance() {
     with_empty_particle_level(|level| {
         let mut engine = ParticleEngine::new(
             &ResourceSource::indexed(Default::default()),
-            &HashMap::new(),
+            &Default::default(),
             &HashSet::new(),
         );
         let options = ParticleOptions::simple(ParticleType::ElderGuardian);
@@ -223,7 +223,7 @@ fn an_elder_guardian_particle_spawns_the_apparition_from_any_distance() {
 fn legacy_spell_providers_use_velocity_rgb_and_their_original_alpha_rules() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     let velocity = [0.25, 0.5, 0.75];
@@ -265,7 +265,7 @@ fn legacy_spell_providers_use_velocity_rgb_and_their_original_alpha_rules() {
 fn item_crumbs_multiply_by_a_supplied_rgb_tint_only_when_it_is_in_range() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     let layers = || vec!["item/diamond".to_owned()];
@@ -342,7 +342,7 @@ fn subpixel_culling_uses_the_frame_projection_and_fails_open() {
 fn disabled_culled_render_matches_the_regular_particle_path() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     let sprite = "test:smoke".to_owned();
@@ -406,7 +406,7 @@ fn disabled_culled_render_matches_the_regular_particle_path() {
 fn smoke_at(positions: &[[f64; 3]]) -> ParticleEngine {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     let sprite = "test:smoke".to_owned();
@@ -545,7 +545,7 @@ fn resolved_particle_definitions_load_and_reload_without_directories() {
             Resource::bytes(b"invalid".to_vec()),
         ),
     ]));
-    let mut engine = ParticleEngine::new(&source, &HashMap::new(), &HashSet::new());
+    let mut engine = ParticleEngine::new(&source, &Default::default(), &HashSet::new());
     let smoke = engine.sets[&ParticleType::Smoke];
     assert_eq!(
         engine.names[engine.set_sprites[smoke as usize][0] as usize],
@@ -556,7 +556,7 @@ fn resolved_particle_definitions_load_and_reload_without_directories() {
     assert!(!engine.mod_sets.contains_key("example:broken"));
     engine.reload(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     assert!(engine.sets.is_empty());
@@ -567,7 +567,7 @@ fn resolved_particle_definitions_load_and_reload_without_directories() {
 fn quads_face_the_rotation_they_are_given() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     let sprite = "test:smoke".to_owned();
@@ -606,7 +606,7 @@ fn quads_face_the_rotation_they_are_given() {
 fn records_expand_to_the_vertices_the_engine_would_push() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     let rect = Rect {
@@ -743,7 +743,7 @@ fn a_mod_particles_json_becomes_its_sprite_set() {
     assert!(particles.join("spark.json").exists());
     let mut engine = ParticleEngine::new(
         &ResourceSource::directory(dir.clone()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     let set = engine
@@ -783,7 +783,7 @@ fn a_mod_particles_json_becomes_its_sprite_set() {
     .unwrap();
     engine.reload(
         &ResourceSource::directory(dir.clone()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     let custom = engine
@@ -808,7 +808,7 @@ fn a_mod_particles_json_becomes_its_sprite_set() {
         .unwrap();
         engine.reload(
             &ResourceSource::directory(dir.clone()),
-            &HashMap::new(),
+            &Default::default(),
             &HashSet::new(),
         );
         let fallback = engine
@@ -917,7 +917,7 @@ fn mod_velocity_adds_the_spawn_velocity_and_jitters_deterministically() {
 fn mod_animation_modes_pick_their_sprites() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     engine.set_sprites.push(vec![10, 11, 12]);
@@ -948,7 +948,7 @@ fn mod_animation_modes_pick_their_sprites() {
 fn mod_animated_particles_start_on_the_first_sprite() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     engine.set_sprites.push(vec![10, 11, 12]);
@@ -1051,7 +1051,7 @@ fn mod_animation_advances_in_the_tick_with_and_without_curves() {
     };
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     engine.set_sprites.push(vec![10, 11, 12]);
@@ -1152,7 +1152,7 @@ fn mod_particle_ticks_motion_curves_and_removal() {
     };
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     let mut particle = Particle::blank(ParticleType::Smoke, [0.0; 3]);
@@ -1187,7 +1187,7 @@ fn mod_particle_ticks_motion_curves_and_removal() {
 fn fading_mod_particles_use_the_blended_layer() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     engine.rects.push(Some(Rect {
@@ -1259,7 +1259,7 @@ fn living_teleport_particles_span_the_old_and_new_boxes() {
 fn egg_teleport_unpacks_offsets_and_preserves_seeded_draw_order() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     engine.seed_randoms(0, 0, 0);
@@ -1297,7 +1297,7 @@ fn egg_teleport_unpacks_offsets_and_preserves_seeded_draw_order() {
 fn consume_teleport_unpacks_offsets_within_127() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     engine.seed_randoms(0, 0, 0);
@@ -1326,7 +1326,7 @@ fn egg_teleport_options_roll_before_distance_rejection() {
         for distant in [false, true] {
             let mut engine = ParticleEngine::new(
                 &ResourceSource::indexed(Default::default()),
-                &HashMap::new(),
+                &Default::default(),
                 &HashSet::new(),
             );
             engine.seed_randoms(0, 0, 0);
@@ -1420,7 +1420,7 @@ fn multipart_destroy_burst_uses_each_box_and_caps_widths() {
 fn spore_blossom_air_stops_at_its_particle_limit() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     let spore = ParticleOptions::simple(ParticleType::SporeBlossomAir);
@@ -1449,7 +1449,7 @@ fn spore_blossom_air_stops_at_its_particle_limit() {
 fn a_vibration_option_makes_the_signal_its_provider_draws() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     let options = ParticleOptions::vibration(
@@ -1493,7 +1493,7 @@ fn a_vibration_option_makes_the_signal_its_provider_draws() {
 fn entity_vibration_options_draw_toward_the_resolved_point() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     let options = ParticleOptions::vibration(
@@ -1546,7 +1546,7 @@ fn terrain_crumb_samples_a_mirrored_quarter() {
 fn legacy_trails_choose_a_lifetime_for_each_particle_from_the_level_random() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     engine.seed_randoms(1, 42, 2);
@@ -1618,7 +1618,7 @@ fn lifetime_alpha_interpolates() {
 fn explosion_tracker_tracks_and_ignores_zero_blocks() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     assert!(engine.tracked_explosions.is_empty());
@@ -1636,7 +1636,7 @@ fn explosion_tracker_tracks_and_ignores_zero_blocks() {
 fn explosion_tracker_caps_debris_at_512_across_multiple_explosions() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     // Queue two explosions near camera: 400 blocks and 300 blocks (total 700).
@@ -1653,7 +1653,7 @@ fn explosion_tracker_caps_debris_at_512_across_multiple_explosions() {
 fn explosion_tracker_emits_debris_only_in_air() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     engine.track_explosion([0.0, 64.0, 0.0], 4.0, 100, &ExplosionParticle::defaults());
@@ -1706,7 +1706,7 @@ fn dense_light_cache_reuses_blocks_and_invalidates_each_frame() {
 fn render_fast_paths_preserve_rolled_fullbright_empty_and_dense_parity() {
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     // Empty engine clears any unconsumed additive buffer and never queries light/occlusion.
@@ -1861,7 +1861,7 @@ fn lights_skips_empty_and_filters_by_particle_type_bitmask() {
     }];
     let mut engine = ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     assert!(engine.lights(&entries, 0.5).is_empty());
@@ -2071,4 +2071,47 @@ fn a_registered_provider_moves_its_particle_from_the_packed_atlas() {
         uv[0] >= b.u0 && uv[0] <= b.u1 && uv[1] >= b.v0 && uv[1] <= b.v1,
         "uv {uv:?} outside the provider-chosen spark_b frame {b:?}"
     );
+}
+
+#[test]
+fn particle_phases_nest_under_engine_time() {
+    with_empty_particle_level(|level| {
+        let mut engine = ParticleEngine::new(
+            &ResourceSource::indexed(Default::default()),
+            &Default::default(),
+            &HashSet::new(),
+        );
+        engine.parallel_min = 0;
+        engine.parallel_threads = 2;
+        let flame = ParticleOptions::simple(ParticleType::from_name("flame").unwrap());
+        for _ in 0..4 {
+            engine.add(&flame, [0.0; 3], [0.0; 3]);
+        }
+        engine.tick(level);
+        engine.add(&flame, [0.0; 3], [0.0; 3]);
+        crate::spans::take_raw();
+        crate::spans::record_here(true);
+        let mut laps = crate::spans::laps();
+        engine.tick(level);
+        laps.lap("tp_engine");
+        crate::spans::record_here(false);
+        let spans = crate::spans::take_raw();
+        let phases: Vec<_> = spans
+            .iter()
+            .filter(|s| s.name.starts_with("tp_"))
+            .map(|s| (s.name, s.depth))
+            .collect();
+        assert_eq!(
+            phases,
+            [
+                ("tp_emitters", 1),
+                ("tp_parallel", 2),
+                ("tp_finish", 2),
+                ("tp_live", 1),
+                ("tp_children", 1),
+                ("tp_admit", 1),
+                ("tp_engine", 0),
+            ]
+        );
+    });
 }

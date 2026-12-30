@@ -24,6 +24,7 @@ use std::{
     },
 };
 
+mod own;
 mod pages;
 pub(crate) use pages::{Baked as PageGlyph, FontPages, PageKind, nearest_repeat};
 #[cfg(test)]
@@ -32,6 +33,9 @@ pub(crate) use pages::{marker_font_atlas, marker_text};
 struct PageFonts {
     textures: FontPages,
     sets: HashMap<String, pages::PageSet>,
+    /// Providers read ahead for sets nobody has asked for yet (`Font::warm_pages`).
+    ready: HashMap<String, Vec<Provider>>,
+    coming: Option<std::sync::mpsc::Receiver<(String, Vec<Provider>)>>,
     missing: Option<pages::PageSet>,
     native_missing: Option<Rect>,
     gui_metrics: bool,
@@ -40,6 +44,32 @@ struct PageFonts {
 
 /// `FontDescription.DEFAULT`.
 pub const DEFAULT: &str = "minecraft:default";
+/// The letters an executable makes (`horizon_hooks::letters`).
+const MADE: &str = "horizon:made";
+const MADE_BOLD: &str = "horizon:made_bold";
+/// The font of text in `style`, whose own comes first.
+fn face_of(style: &Style) -> &str {
+    match style.font.as_deref() {
+        Some(font) => font,
+        None if face() == MADE && style.is_bold() => MADE_BOLD,
+        None => face(),
+    }
+}
+/// The font of text that asks for none: a menu's may be the skin's (`horizon_hooks::widgets`).
+fn face() -> &'static str {
+    if horizon_hooks::letters::engine::paused() {
+        return DEFAULT;
+    }
+    if horizon_hooks::letters::engine::maker().is_some() {
+        return MADE;
+    }
+    let scale = crate::hud::PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed);
+    (scale > 0)
+        .then(horizon_hooks::widgets::engine::skin)
+        .flatten()
+        .and_then(|skin| skin.font(scale))
+        .unwrap_or(DEFAULT)
+}
 
 /// A glyph ready to draw: atlas UVs and its box relative to the pen
 /// position (GlyphBitmap left/top/right/bottom), in GUI pixels.
@@ -434,6 +464,12 @@ struct Region {
     /// A glyph did not fit since the last `Font::begin_frame`.
     full: bool,
 }
+#[derive(Default)]
+struct Unihex {
+    tables: HashMap<UnihexKey, Arc<HexTable>>,
+    /// Those being read in the background.
+    coming: HashMap<UnihexKey, std::sync::mpsc::Receiver<HexLoad>>,
+}
 struct Cache {
     /// Every font by id, the default one first (the common lookup).
     sets: Vec<(String, FontSet)>,
@@ -441,14 +477,15 @@ struct Cache {
     strips: StripCache,
     /// Loaded Unihex tables shared across font sets and filter variants that
     /// reference the same archive and `size_overrides`.
-    unihex: HashMap<UnihexKey, Arc<HexTable>>,
+    unihex: Unihex,
+    own_sheet: Option<own::Sheet>,
     /// `Font.random`: picks obfuscated glyphs.
     random: horizon_core::random::LegacyRandom,
 }
 pub struct Font {
     /// The atlas rects of every texture, by resource name: a bitmap provider's
     /// `file` may name any texture, not only one under `textures/font`.
-    sheets: HashMap<String, Rect>,
+    sheets: crate::hud::SpriteMap,
     missing: Glyph,
     white: Rect,
     source: ResourceSource,
@@ -458,6 +495,8 @@ pub struct Font {
     metrics_only: bool,
     cache: RefCell<Cache>,
     pages: RefCell<Option<Box<PageFonts>>>,
+    /// Letters an executable made, by the bits of their scale, whether for the world and bold.
+    made: RefCell<HashMap<(char, u32, bool, bool), Option<Glyph>>>,
     /// Set anew for each font and each `reset_cache` (see `epoch`).
     generation: std::cell::Cell<u64>,
     /// "Force Unicode Font": the `uniform` filter option.
@@ -818,13 +857,56 @@ fn hex_advance(h: &HexGlyph) -> f32 {
     let width = h.right.saturating_sub(h.left) + 1;
     (width / 2 + 1) as f32
 }
+/// A font's providers with references expanded. Bitmaps missing from `sheets` are decoded.
+fn load_providers(
+    source: &ResourceSource,
+    id: &str,
+    sheets: &crate::hud::SpriteMap,
+    pixels: &[u8],
+    atlas: (u32, u32),
+    metrics_only: bool,
+) -> Vec<Provider> {
+    let all = providers(source, id);
+    all.iter()
+        .filter_map(|p| match p["type"].as_str()? {
+            "space" => Some(Provider::Space(
+                Filter::of(p),
+                p["advances"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(k, v)| {
+                        let advance = v.as_f64()? as f32;
+                        // A huge number casts to infinity, which would break every
+                        // line that holds the glyph.
+                        advance.is_finite().then_some((k.chars().next()?, advance))
+                    })
+                    .collect(),
+            )),
+            "bitmap" => Some(Provider::Bitmap(
+                Filter::of(p),
+                load_bitmap(source, p, sheets, pixels, atlas, metrics_only),
+            )),
+            "unihex" => Some(Provider::Unihex(
+                Filter::of(p),
+                Some(Box::new(UnihexKey::of(p))),
+                None,
+            )),
+            "ttf" => Some(Provider::TrueType(
+                Filter::of(p),
+                Box::new(load_true_type(source, p)?),
+            )),
+            _ => None,
+        })
+        .collect()
+}
 /// `BitmapProvider.Definition.load`: each character's glyph, from the atlas
 /// when the sheet is in it (`pixels` its RGBA), else from the sheet's own
 /// pixels, copied into the atlas when first drawn.
 fn load_bitmap(
     source: &ResourceSource,
     p: &serde_json::Value,
-    sheets: &HashMap<String, Rect>,
+    sheets: &crate::hud::SpriteMap,
     pixels: &[u8],
     atlas: (u32, u32),
     metrics_only: bool,
@@ -1299,20 +1381,23 @@ fn ensure_unihex<'a>(
     source: &ResourceSource,
     lazy: &mut Option<Box<UnihexKey>>,
     loaded: &'a mut Option<Arc<HexTable>>,
-    unihex_cache: &mut HashMap<UnihexKey, Arc<HexTable>>,
+    unihex_cache: &mut Unihex,
 ) -> &'a HexTable {
     loaded.get_or_insert_with(|| {
         let Some(key) = lazy.take() else {
             return Arc::new(HexTable::empty());
         };
         let key = *key;
-        if let Some(table) = unihex_cache.get(&key) {
+        if let Some(table) = unihex_cache.tables.get(&key) {
             return table.clone();
         }
-        match load_hex(source, &key) {
+        // Started by `Font::warm`, which may still be at it.
+        let warmed = unihex_cache.coming.remove(&key);
+        let warmed = warmed.and_then(|table| table.recv().ok());
+        match warmed.unwrap_or_else(|| load_hex(source, &key)) {
             HexLoad::Complete(table) => {
                 let table = Arc::new(table);
-                unihex_cache.insert(key, table.clone());
+                unihex_cache.tables.insert(key, table.clone());
                 table
             }
             HexLoad::Partial(table) => Arc::new(table),
@@ -1399,7 +1484,7 @@ impl Font {
     #[horizon_mod_api_macros::replaceable]
     pub fn load(
         source: &ResourceSource,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         pixels: &[u8],
         atlas: (u32, u32),
         region: (u32, u32),
@@ -1413,7 +1498,7 @@ impl Font {
     pub fn load_over(
         source: &ResourceSource,
         defaults: &ResourceSource,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         pixels: &[u8],
         atlas: (u32, u32),
         region: (u32, u32),
@@ -1455,12 +1540,20 @@ impl Font {
             w: 1,
             h: 1,
         };
-        Self::load_with(source, &HashMap::new(), &[], (1, 1), (0, 0), white, true)
+        Self::load_with(
+            source,
+            &Default::default(),
+            &[],
+            (1, 1),
+            (0, 0),
+            white,
+            true,
+        )
     }
     #[allow(clippy::too_many_arguments)]
     fn load_with(
         source: &ResourceSource,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         pixels: &[u8],
         atlas: (u32, u32),
         region: (u32, u32),
@@ -1493,10 +1586,12 @@ impl Font {
                     full: false,
                 },
                 strips: StripCache::default(),
-                unihex: HashMap::new(),
+                unihex: Unihex::default(),
+                own_sheet: None,
                 // `Font.random`: `RandomSource.create()`.
                 random: crate::random_source::create(),
             }),
+            made: RefCell::default(),
             pages: RefCell::new(None),
             generation: std::cell::Cell::new(next_generation()),
             uniform: false,
@@ -1515,6 +1610,33 @@ impl Font {
         font.cache.borrow_mut().sets = sets;
         font
     }
+    /// Read the big tables of rare characters in the background, so that the first of them on
+    /// screen does not hold up a frame.
+    pub fn warm(&self) {
+        if self.metrics_only {
+            return;
+        }
+        let mut cache = self.cache.borrow_mut();
+        let Cache { sets, unihex, .. } = &mut *cache;
+        let providers = sets.iter().flat_map(|(_, set)| &set.providers);
+        for provider in providers {
+            let Provider::Unihex(filter, Some(key), None) = provider else {
+                continue;
+            };
+            let known = unihex.tables.contains_key(key) || unihex.coming.contains_key(key);
+            if known || !filter.passes(self.uniform, self.japanese) {
+                continue;
+            }
+            let (send, table) = std::sync::mpsc::channel();
+            let (source, wanted) = (self.source.clone(), key.clone());
+            let started = std::thread::Builder::new()
+                .name("Font tables".into())
+                .spawn(move || send.send(load_hex(&source, &wanted)));
+            if started.is_ok() {
+                unihex.coming.insert((**key).clone(), table);
+            }
+        }
+    }
     /// `FontManager`: a font's providers with references expanded.
     fn load_set(&self, id: &str, pixels: &[u8]) -> FontSet {
         FontSet {
@@ -1528,61 +1650,59 @@ impl Font {
     fn load_providers(
         &self,
         id: &str,
-        sheets: &HashMap<String, Rect>,
+        sheets: &crate::hud::SpriteMap,
         pixels: &[u8],
     ) -> Vec<Provider> {
-        let all = providers(&self.source, id);
-        all.iter()
-            .filter_map(|p| match p["type"].as_str()? {
-                "space" => Some(Provider::Space(
-                    Filter::of(p),
-                    p["advances"]
-                        .as_object()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|(k, v)| {
-                            let advance = v.as_f64()? as f32;
-                            // A huge number casts to infinity, which would break every
-                            // line that holds the glyph.
-                            advance.is_finite().then_some((k.chars().next()?, advance))
-                        })
-                        .collect(),
-                )),
-                "bitmap" => Some(Provider::Bitmap(
-                    Filter::of(p),
-                    load_bitmap(
-                        &self.source,
-                        p,
-                        sheets,
-                        pixels,
-                        self.atlas,
-                        self.metrics_only,
-                    ),
-                )),
-                "unihex" => Some(Provider::Unihex(
-                    Filter::of(p),
-                    Some(Box::new(UnihexKey::of(p))),
-                    None,
-                )),
-                "ttf" => Some(Provider::TrueType(
-                    Filter::of(p),
-                    Box::new(load_true_type(&self.source, p)?),
-                )),
-                _ => None,
+        load_providers(
+            &self.source,
+            id,
+            sheets,
+            pixels,
+            self.atlas,
+            self.metrics_only,
+        )
+    }
+    /// Reads every font's own images in the background. Text in a pack's font would
+    /// otherwise wait for them the first time it is measured.
+    fn warm_pages(&self) -> Option<std::sync::mpsc::Receiver<(String, Vec<Provider>)>> {
+        let ids: Vec<_> = self
+            .cache
+            .borrow()
+            .sets
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect();
+        let (source, atlas) = (self.source.clone(), self.atlas);
+        let (send, ready) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("Font pages".into())
+            .spawn(move || {
+                for id in ids {
+                    let made = load_providers(&source, &id, &Default::default(), &[], atlas, false);
+                    if send.send((id, made)).is_err() {
+                        return;
+                    }
+                }
             })
-            .collect()
+            .ok()?;
+        Some(ready)
     }
     /// Forget rasterized glyphs (after changing font options).
     pub fn reset_cache(&self) {
         self.reset_native_cache();
         if let Some(pages) = self.pages.borrow_mut().as_mut() {
-            pages.sets.clear();
+            if !pages.sets.is_empty() {
+                pages.sets.clear();
+                pages.ready.clear();
+                pages.coming = self.warm_pages();
+            }
             pages.missing = None;
             pages.textures.reset();
         }
     }
 
     fn reset_native_cache(&self) {
+        self.made.borrow_mut().clear();
         let mut cache = self.cache.borrow_mut();
         for (_, set) in &mut cache.sets {
             set.glyphs.clear();
@@ -1612,16 +1732,35 @@ impl Font {
     /// cache reset (glyphs move in the atlas) or other font options. Text laid
     /// out under one epoch can be kept until it changes.
     pub fn epoch(&self) -> u64 {
-        self.generation.get() << 2 | u64::from(self.uniform) << 1 | u64::from(self.japanese)
+        // The menus' font may differ with the scale.
+        let menu = match face() {
+            DEFAULT => 0,
+            MADE => horizon_hooks::letters::engine::maker().map_or(0, |(_, cut)| {
+                1 << 33 | u64::from(cut.world) << 32 | u64::from(cut.scale.to_bits())
+            }),
+            _ => u64::from(crate::hud::PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed)),
+        };
+        self.generation.get() << 36
+            | menu << 2
+            | u64::from(self.uniform) << 1
+            | u64::from(self.japanese)
     }
     /// The glyph for a character in the default font (FontSet.getGlyph).
     pub fn glyph(&self, c: char) -> Glyph {
-        self.glyph_of(DEFAULT, c)
+        self.glyph_of(face(), c)
     }
     /// The glyph for a character drawn in `style`'s font (its id is
     /// already complete, see `text::font_id`).
     pub fn glyph_styled(&self, c: char, style: &Style) -> Glyph {
-        self.glyph_of(style.font.as_deref().unwrap_or(DEFAULT), c)
+        self.glyph_of(face_of(style), c)
+    }
+    /// Whether the glyph of a character in `style` is drawn twice, a bold offset apart: how bold
+    /// looks in a font without bold glyphs.
+    pub fn doubles(&self, c: char, style: &Style) -> bool {
+        style.is_bold()
+            && (style.obfuscated == Some(true)
+                || face_of(style) != MADE_BOLD
+                || self.made(c, true).is_none())
     }
     /// The glyph for a character in the font `id` (`alt` is `minecraft:alt`).
     pub fn glyph_in(&self, id: &str, c: char) -> Glyph {
@@ -1640,6 +1779,8 @@ impl Font {
         let textures = FontPages::default();
         *self.pages.borrow_mut() = Some(Box::new(PageFonts {
             textures: textures.clone(),
+            ready: HashMap::new(),
+            coming: self.warm_pages(),
             sets: HashMap::new(),
             missing: None,
             native_missing: None,
@@ -1664,7 +1805,13 @@ impl Font {
         if !pages.sets.contains_key(id) && cache.sets.iter().any(|(key, _)| key == id) {
             // The shared HUD atlas may hold a cropped or animated sprite.
             // Read the original provider image on first use.
-            let providers = self.load_providers(id, &HashMap::new(), &[]);
+            if let Some(coming) = &pages.coming {
+                pages.ready.extend(coming.try_iter());
+            }
+            let providers = pages
+                .ready
+                .remove(id)
+                .unwrap_or_else(|| self.load_providers(id, &Default::default(), &[]));
             let set = pages::PageSet::new(pages.textures.clone(), providers, self.missing);
             pages.sets.insert(id.to_owned(), set);
         }
@@ -1683,7 +1830,7 @@ impl Font {
     }
 
     pub(crate) fn page_glyph(&self, c: char, style: &Style) -> Option<PageGlyph> {
-        self.request_page(style.font.as_deref().unwrap_or(DEFAULT), c, false)
+        self.request_page(face_of(style), c, false)
     }
 
     pub(crate) fn page_white(&self) -> Option<PageGlyph> {
@@ -1711,9 +1858,7 @@ impl Font {
     }
 
     pub(crate) fn page_metric(&self, c: char, style: &Style) -> Option<Glyph> {
-        self.with_page_set(style.font.as_deref().unwrap_or(DEFAULT), |set, cache| {
-            set.metric(self, cache, c)
-        })
+        self.with_page_set(face_of(style), |set, cache| set.metric(self, cache, c))
     }
 
     fn glyph_metric(&self, id: &str, c: char) -> Glyph {
@@ -1724,8 +1869,61 @@ impl Font {
         }
         self.glyph_of(id, c)
     }
+    /// The glyph an executable makes, kept by its scale. None for one it leaves to the game.
+    fn made(&self, c: char, bold: bool) -> Option<Glyph> {
+        /// The scale the widths of text in the world are of.
+        const WORLD_WIDTHS: f32 = 16.0;
+        let (maker, cut) = horizon_hooks::letters::engine::maker()?;
+        let key = (c, cut.scale.to_bits(), cut.world, bold);
+        if let Some(known) = self.made.borrow().get(&key) {
+            return *known;
+        }
+        let glyph = match maker.letter(c, cut.scale, bold) {
+            None => None,
+            Some(letter) => {
+                let k = cut.scale;
+                let advance = if cut.world {
+                    maker.letter(c, WORLD_WIDTHS, bold)?.advance
+                } else {
+                    letter.advance
+                };
+                let (w, h) = (letter.width, letter.height);
+                let whole = letter.cover.len() == w as usize * h as usize;
+                let rect = if w == 0 || h == 0 || !whole || self.metrics_only {
+                    None
+                } else {
+                    let rgba = letter
+                        .cover
+                        .iter()
+                        .flat_map(|a| [255, 255, 255, *a])
+                        .collect();
+                    let mut cache = self.cache.borrow_mut();
+                    // No room now: the game's own until the region was emptied.
+                    let (x, y) = cache.region.place(w, h, rgba, self.atlas, self.region)?;
+                    Some(glyph_rect(x, y, w, h, self.atlas))
+                };
+                let (left, up) = (letter.left as f32 / k, letter.up as f32 / k);
+                Some(Glyph {
+                    rect,
+                    left,
+                    // The game's letters stand 7 pixels below the top of their line.
+                    top: 7.0 - up,
+                    right: left + w as f32 / k,
+                    bottom: 7.0 - up + h as f32 / k,
+                    advance,
+                    offset: 1.0,
+                })
+            }
+        };
+        self.made.borrow_mut().insert(key, glyph);
+        glyph
+    }
     /// The first active provider's glyph, else the missing glyph.
     fn glyph_of(&self, id: &str, c: char) -> Glyph {
+        if id == MADE || id == MADE_BOLD {
+            let made = self.made(c, id == MADE_BOLD);
+            return made.unwrap_or_else(|| self.glyph_of(DEFAULT, c));
+        }
         let mut cache = self.cache.borrow_mut();
         let Cache {
             sets,
@@ -1793,7 +1991,7 @@ impl Font {
         set: &mut FontSet,
         region: &mut Region,
         strips: &mut StripCache,
-        unihex_cache: &mut HashMap<UnihexKey, Arc<HexTable>>,
+        unihex_cache: &mut Unihex,
         c: char,
         non_fishy: bool,
     ) -> Option<Glyph> {
@@ -1918,7 +2116,11 @@ impl Font {
         advance: f32,
         paged: bool,
     ) -> (Glyph, Option<PageGlyph>) {
-        let id = style.font.as_deref().unwrap_or(DEFAULT);
+        // Made letters are in no set to pick from.
+        let id = match face_of(style) {
+            MADE | MADE_BOLD => DEFAULT,
+            id => id,
+        };
         let pick = self.pick_obfuscated(id, advance);
         let page = if paged {
             self.with_page_set(id, |set, cache| {
@@ -1954,7 +2156,7 @@ impl Font {
     fn glyphs_by_width(
         &self,
         set: &mut FontSet,
-        unihex_cache: &mut HashMap<UnihexKey, Arc<HexTable>>,
+        unihex_cache: &mut Unihex,
     ) -> HashMap<i32, Vec<char>> {
         let (uniform, japanese) = (self.uniform, self.japanese);
         let mut chars = std::collections::BTreeSet::new();
@@ -1992,7 +2194,7 @@ impl Font {
     fn provider_advance(
         &self,
         set: &mut FontSet,
-        unihex_cache: &mut HashMap<UnihexKey, Arc<HexTable>>,
+        unihex_cache: &mut Unihex,
         c: char,
     ) -> Option<f32> {
         let (uniform, japanese) = (self.uniform, self.japanese);
@@ -2041,8 +2243,13 @@ impl Font {
         if c == '\u{fffc}' && style.inline_object.is_some() {
             return 8.0;
         }
-        let g = self.glyph_metric(style.font.as_deref().unwrap_or(DEFAULT), c);
-        g.advance + if style.is_bold() { g.offset } else { 0.0 }
+        let g = self.glyph_metric(face_of(style), c);
+        g.advance
+            + if self.doubles(c, style) {
+                g.offset
+            } else {
+                0.0
+            }
     }
     /// Font.width of plain text (legacy codes are formatting, not glyphs).
     pub fn width(&self, s: &str) -> f32 {
@@ -2054,13 +2261,13 @@ impl Font {
         if self.uses_gui_page_metrics() {
             return s
                 .chars()
-                .map(|c| self.glyph_metric(DEFAULT, c).advance)
+                .map(|c| self.glyph_metric(face(), c).advance)
                 .sum::<f32>()
                 .ceil();
         }
         crate::bidi::visual_str(s)
             .chars()
-            .map(|c| self.glyph_metric(DEFAULT, c).advance)
+            .map(|c| self.glyph_metric(face(), c).advance)
             .sum::<f32>()
             .ceil()
     }
@@ -2302,7 +2509,7 @@ impl Font {
     pub fn fit(&self, s: &str, width: f32) -> usize {
         let mut w = 0.0;
         for (i, c) in s.chars().enumerate() {
-            w += self.glyph_metric(DEFAULT, c).advance;
+            w += self.glyph_metric(face(), c).advance;
             if w > width {
                 return i;
             }
@@ -2313,7 +2520,7 @@ impl Font {
     pub fn fit_reverse(&self, s: &str, width: f32) -> usize {
         let mut w = 0.0;
         for (i, c) in s.chars().rev().enumerate() {
-            w += self.glyph_metric(DEFAULT, c).advance;
+            w += self.glyph_metric(face(), c).advance;
             if w > width {
                 return i;
             }

@@ -290,7 +290,7 @@ impl super::HudRenderer {
         self.sprite_animations = atlas
             .sprite_animations
             .iter()
-            .map(|(rect, animation)| (*rect, animation.clone(), (usize::MAX, 0, 0)))
+            .map(|(rect, animation)| super::animate::Animated::new(*rect, animation.clone()))
             .collect();
         self.set_text_shaders(device, &atlas.text_shaders);
         self.set_gui_shader(device, atlas.gui_shader.as_deref());

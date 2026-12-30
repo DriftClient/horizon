@@ -28,6 +28,27 @@ pub fn verify_property(value: &str, signature: Option<&str>, keys: &[RsaPublicKe
     let Some(signature) = signature else {
         return Signature::Unsigned;
     };
+    let key = (value.to_owned(), signature.to_owned());
+    let known =
+        VERIFIED.with_borrow(|(with, known)| known.get(&key).copied().filter(|_| with == keys));
+    if let Some(verdict) = known {
+        return verdict;
+    }
+    let verdict = check_property(value, signature, keys);
+    VERIFIED.with_borrow_mut(|(with, known)| {
+        if with != keys {
+            *known = SkinMemo::default();
+            keys.clone_into(with);
+        }
+        let bytes = key.0.capacity() + key.1.capacity();
+        known.remember(key, verdict, bytes);
+    });
+    verdict
+}
+
+fn check_property(value: &str, signature: &str, keys: &[RsaPublicKey]) -> Signature {
+    #[cfg(test)]
+    CHECKS.set(CHECKS.get() + 1);
     let Some(signature) = base64_decode(signature) else {
         return Signature::Invalid;
     };
@@ -203,6 +224,12 @@ impl<K: Eq + std::hash::Hash, V> SkinMemo<K, V> {
     }
 }
 thread_local! {
+    /// What [`verify_property`] found with these keys, by value and signature. It is asked again
+    /// for every mannequin in every frame, and an RSA check is slow.
+    static VERIFIED: std::cell::RefCell<(Vec<RsaPublicKey>, SkinMemo<(String, String), Signature>)> =
+        std::cell::RefCell::default();
+    #[cfg(test)]
+    static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNPACKED: std::cell::RefCell<SkinMemo<(String, u8), Textures>> =
         std::cell::RefCell::default();
     static LOCATIONS: std::cell::RefCell<SkinMemo<(String, String), String>> =
@@ -480,6 +507,11 @@ pub struct ResolvedProfile {
     pub properties: Vec<(String, String, Option<String>)>,
 }
 impl ResolvedProfile {
+    /// The `textures` property's value, for a caller that does not need it signed.
+    pub fn packed_textures(&self) -> Option<&str> {
+        let textures = self.properties.iter().find(|(n, _, _)| n == "textures");
+        textures.map(|(_, value, _)| value.as_str())
+    }
     /// `SessionService.getPackedTextures`: the `textures` property, its
     /// signature verified against the profile-property `keys`
     /// ([`verify_property`]): a signature string alone never counts.
@@ -1437,6 +1469,7 @@ pub struct Downloader {
     failed: std::collections::HashMap<(Kind, String), std::time::Instant>,
     /// How long a failed texture download waits before it is tried again.
     retry_after: std::time::Duration,
+    ready_evictions: u64,
     /// The `states` keys, oldest first, so the oldest settled one can go ([`Bounds::states`]).
     state_order: std::collections::VecDeque<(Kind, String)>,
     /// The `resources` keys, oldest first ([`Bounds::resources`]).
@@ -1504,6 +1537,17 @@ impl Downloader {
     pub fn image(&self, location: &str) -> Option<&[u8]> {
         self.images.get(location).map(Vec::as_slice)
     }
+    /// The image of a skin the packs hold (`entity/player/wide/steve`), as [`Self::image`] gives
+    /// a downloaded one.
+    pub fn packed(&self, location: &str) -> Option<Vec<u8>> {
+        if !location.starts_with("entity/player/") {
+            return None;
+        }
+        let file = format!("assets/minecraft/textures/{location}.png");
+        let bytes = self.resource_root.read(&file).ok()?;
+        let (w, h, rgba) = crate::hud::decode_bytes(&bytes).ok()?;
+        resample_64(w, h, &rgba)
+    }
     /// Keeps a decoded image under `location` for the images read back later
     /// (a launcher's offline skin, which skips `queue`).
     pub fn remember_image(&mut self, location: &str, rgba: &[u8]) {
@@ -1527,6 +1571,7 @@ impl Downloader {
             resources: Default::default(),
             failed: Default::default(),
             retry_after: std::time::Duration::from_secs(60),
+            ready_evictions: 0,
             state_order: Default::default(),
             resource_order: Default::default(),
             in_flight: 0,
@@ -1606,7 +1651,9 @@ impl Downloader {
                 break;
             };
             if let Some(old) = self.state_order.remove(at) {
-                self.states.remove(&old);
+                if self.states.remove(&old) == Some(Download::Ready) {
+                    self.ready_evictions = self.ready_evictions.wrapping_add(1);
+                }
                 self.failed.remove(&old);
             }
         }
@@ -1785,7 +1832,12 @@ impl Downloader {
             && let Some(key) = self.state_order.remove(i)
         {
             self.states.remove(&key);
+            self.ready_evictions = self.ready_evictions.wrapping_add(1);
         }
+    }
+    /// Changes when a previously ready texture needs another lookup.
+    pub fn ready_evictions(&self) -> u64 {
+        self.ready_evictions
     }
     /// Skins that finished since the last call: texture id and 64x64 RGBA.
     pub fn take_ready(&mut self) -> Vec<(String, Vec<u8>)> {
@@ -2586,7 +2638,9 @@ mod tests {
         // `state` loads it on a worker instead of `again` decoding it every frame.
         let key = (super::Kind::Skin, "gone".to_owned());
         d.set_state(key.clone(), super::Download::Ready);
+        let before = d.ready_evictions();
         assert!(!d.again(&super::skin_location("gone")));
+        assert_ne!(before, d.ready_evictions());
         assert!(!d.states.contains_key(&key) && !d.state_order.contains(&key));
     }
 
@@ -2967,6 +3021,37 @@ mod tests {
             super::lookup_with(&textures, true, |_, _| super::Download::Ready, false),
             Some(Some(super::skin_location("skin1")))
         );
+    }
+
+    /// A verdict is worked out once, for exactly this value, signature and set of keys.
+    #[test]
+    fn a_signature_is_checked_once_until_the_keys_change() {
+        use base64::Engine;
+        use horizon_protocol::rsa::{RsaPrivateKey, SignatureHash};
+        let key = RsaPrivateKey::generate(1024).unwrap();
+        let sign = |payload: &str| {
+            base64::engine::general_purpose::STANDARD
+                .encode(key.sign(SignatureHash::Sha1, payload.as_bytes()).unwrap())
+        };
+        let (keys, valid) = ([key.public.clone()], sign("once"));
+        let checks = || super::CHECKS.get();
+        let ask = |value: &str, signature: &str, keys: &[_]| {
+            super::verify_property(value, Some(signature), keys)
+        };
+        // Without keys nothing is signed, and that is not remembered once they are there.
+        assert_eq!(ask("once", &valid, &[]), super::Signature::Invalid);
+        let before = checks();
+        for _ in 0..5 {
+            assert_eq!(ask("once", &valid, &keys), super::Signature::Signed);
+            assert_eq!(ask("twice", &valid, &keys), super::Signature::Invalid);
+            assert_eq!(ask("once", "bad", &keys), super::Signature::Invalid);
+        }
+        assert_eq!(checks() - before, 3);
+        for i in 0..5000 {
+            ask("once", &i.to_string(), &keys);
+        }
+        super::VERIFIED.with_borrow(|(_, known)| assert!(known.values.len() <= 4096));
+        assert_eq!(ask("once", &valid, &keys), super::Signature::Signed);
     }
 
     /// Authlib's property check with a test RSA key: its own signature over
@@ -3414,6 +3499,17 @@ mod download_bound_tests {
         // The first one went: asked again, it starts again (and fails again).
         assert_eq!(d.state(Kind::Skin, &url(0)), Download::Pending);
         assert_eq!(d.in_flight, 1);
+    }
+
+    #[test]
+    fn only_dropping_a_ready_texture_invalidates_resolved_profiles() {
+        let mut d = super::Downloader::new(std::env::temp_dir());
+        d.bounds.states = 1;
+        d.set_state((Kind::Skin, "one".into()), Download::Failed);
+        d.set_state((Kind::Skin, "two".into()), Download::Ready);
+        assert_eq!(d.ready_evictions(), 0);
+        d.set_state((Kind::Skin, "three".into()), Download::Pending);
+        assert_eq!(d.ready_evictions(), 1);
     }
 
     /// A fetch that panics, as a decoder can on a body a server chose.

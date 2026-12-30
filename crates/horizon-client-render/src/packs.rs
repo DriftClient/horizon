@@ -1863,6 +1863,26 @@ pub fn server_pack(id: u128, path: &Path) -> Option<Pack> {
         Source::Zip(path.to_path_buf()),
     )
 }
+/// The resources this executable brings (`horizon_hooks::resources`), as the layer under every
+/// pack of the player's; `None` when it brings none.
+pub fn built_in_layer() -> Option<Pack> {
+    use crate::resource_source::{Resource, ResourceSource};
+    static LAYER: std::sync::OnceLock<Option<Pack>> = std::sync::OnceLock::new();
+    LAYER
+        .get_or_init(|| {
+            let sets = horizon_hooks::resources::engine::all();
+            let files: BTreeMap<_, _> = sets
+                .iter()
+                .flat_map(|files| files.iter())
+                .map(|(name, bytes)| ((*name).to_owned(), Resource::bytes(bytes.to_vec())))
+                .collect();
+            (!files.is_empty()).then(|| {
+                let source = Source::Opened(ResourceSource::indexed(files));
+                Pack::mod_layer("built_in_look".into(), source)
+            })
+        })
+        .clone()
+}
 /// The packs to apply for an options.txt `resourcePacks` list (bottom first).
 pub fn enabled(all: &[Pack], ids: &[String]) -> Vec<Pack> {
     let available = all

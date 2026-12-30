@@ -404,19 +404,19 @@ impl OptionsUi {
                 WKind::Slider { label, value, opt } => {
                     let dragging = self.dragging == Some(*opt);
                     let shown = self.slider_shown(*opt, *value);
-                    ui::slider_ext(
+                    ui::slider_sized(
                         batch,
                         atlas,
-                        wd.x,
-                        wd.y,
-                        wd.w,
+                        [wd.x, wd.y, wd.w, wd.h],
                         label,
                         shown,
-                        hover || dragging,
-                        is_focused,
-                        self.can_change_value && is_focused,
-                        true,
-                        dragging,
+                        [
+                            hover || dragging,
+                            is_focused,
+                            self.can_change_value && is_focused,
+                            true,
+                            dragging,
+                        ],
                         opt.agent_id(),
                     );
                     crate::widgets::last_narratable(|n| {
@@ -474,11 +474,22 @@ impl OptionsUi {
                     }
                 }
                 WKind::Header { text } => {
+                    // A skin's lists name their sections at the left, in plain letters.
+                    let skinned = ui::sizes().is_some();
+                    let text = if skinned {
+                        &Text::literal(text.plain()).with_color(text::GRAY)
+                    } else {
+                        text
+                    };
                     // `FocusableTextWidget`: the text centred in a widget
                     // padded by 4; focused, a black fill with a white border
                     // (`BackgroundFill.ON_FOCUS`, `alwaysShowBorder(false)`).
                     let tw = atlas.font.width_text(text);
-                    let tx = wd.x + ((wd.w - tw) / 2.0).floor();
+                    let tx = if skinned {
+                        wd.x + 4.0
+                    } else {
+                        wd.x + ((wd.w - tw) / 2.0).floor()
+                    };
                     let rect = [tx - 4.0, wd.y, tw + 8.0, wd.h];
                     crate::widgets::narratable(|| {
                         crate::widgets::Narratable::text(text.plain(), rect)
@@ -495,7 +506,7 @@ impl OptionsUi {
                     // `hover` carries both focus paths: this screen's own
                     // Tab sets `is_focused`, the shared keyboard/pad focus
                     // moves the pointer onto the target instead.
-                    if hover {
+                    if hover && !skinned {
                         batch.fill(atlas, rect[0], rect[1], rect[2], rect[3], u32::MAX);
                         batch.fill(
                             atlas,
@@ -574,7 +585,7 @@ impl OptionsUi {
             if search.value.is_empty() && !search.focused {
                 batch.text_styled(
                     atlas,
-                    &tr("gui.language.search").with_color(text::GRAY).italic(),
+                    &ui::search_hint(tr("gui.language.search").with_color(text::GRAY)),
                     search.text_x(),
                     search.text_y(),
                     u32::MAX,
@@ -607,7 +618,7 @@ impl OptionsUi {
             if search.value.is_empty() && !search.focused {
                 batch.text_styled(
                     atlas,
-                    &tr(hint).with_color(text::GRAY).italic(),
+                    &ui::search_hint(tr(hint).with_color(text::GRAY)),
                     search.text_x(),
                     search.text_y(),
                     u32::MAX,

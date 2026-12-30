@@ -446,6 +446,38 @@ fn pressable_runs(font: &crate::font::Font, content: &Text, copy: bool) -> Vec<(
 
 /// `ChatComponent`'s queue row: how many messages Chat Delay holds, with the
 /// style that shows the next one (a click, and `chat.queue.tooltip` on hover).
+/// `text` with every place `query` (lower case) stands in it lit up.
+fn highlighted(text: &Text, query: &str) -> Text {
+    let query: Vec<char> = query.chars().collect();
+    // One lower case letter for each letter, so places in both are the same.
+    let lower: Vec<char> = text
+        .chars()
+        .map(|(c, _)| c.to_lowercase().next().unwrap_or(c))
+        .collect();
+    let (mut out, mut done, mut at) = (Text::empty(), 0, 0);
+    while !query.is_empty() && at + query.len() <= lower.len() {
+        if lower[at..at + query.len()] == query[..] {
+            let end = at + query.len();
+            let lit = Style {
+                color: Some(text::YELLOW),
+                underlined: Some(true),
+                ..Style::default()
+            };
+            let found: String = text.slice(at, end).plain();
+            let style = text
+                .chars()
+                .nth(at)
+                .map(|(_, s)| s.clone())
+                .unwrap_or_default();
+            let found = Text::literal(found).with_style(&style).with_style(&lit);
+            out = out.append(text.slice(done, at)).append(found);
+            (done, at) = (end, end);
+        } else {
+            at += 1;
+        }
+    }
+    out.append(text.slice(done, lower.len()))
+}
 pub fn queue_line(queued: usize) -> Text {
     Text::translate("chat.queue", &[Text::literal(queued.to_string())]).with_style(&Style {
         click: Some(ClickEvent::Custom {
@@ -763,7 +795,10 @@ impl Chat {
             0
         };
         let width = self.max_width() - icon;
-        let content = self.message_text(message);
+        let mut content = self.message_text(message);
+        if let Some(query) = &self.search {
+            content = highlighted(&content, query);
+        }
         let capacity = self.history_capacity();
         let previous_lines = self.lines.len();
         font.for_each_wrapped_component(&content, width, |line| {
@@ -1252,11 +1287,39 @@ impl Chat {
         });
         self.prompt_above(font, height, prompt, 1)
     }
-    /// PvP & HUD's chat search: a yellow "Search chat:" line above the lines while the box holds
-    /// the query.
+    /// PvP & HUD's chat search: what the box is for and then how many messages match, above the
+    /// lines while it holds the query.
     fn search_prompt(&self, font: &crate::font::Font, height: i32, row: i32) -> Vec<GuiDraw> {
-        let label = Text::translate_with_fallback("horizon.chat.search", "Search chat:", &[]);
-        self.prompt_above(font, height, label.with_color(text::YELLOW), row)
+        let Some(query) = &self.search else {
+            return Vec::new();
+        };
+        let shown = self
+            .messages
+            .iter()
+            .filter(|m| self.abilities.shows(m.source));
+        let found = shown
+            .filter(|m| {
+                m.content
+                    .strip_legacy()
+                    .plain()
+                    .to_lowercase()
+                    .contains(query)
+            })
+            .count();
+        let label = match found {
+            _ if query.is_empty() => {
+                Text::translate_with_fallback("horizon.chat.search", "Search chat:", &[])
+            }
+            0 => {
+                Text::translate_with_fallback("horizon.chat.search.none", "No messages match", &[])
+            }
+            1 => Text::translate_with_fallback("horizon.chat.search.one", "1 message", &[]),
+            n => {
+                let n = Text::literal(n.to_string());
+                Text::translate_with_fallback("horizon.chat.search.found", "%s messages", &[n])
+            }
+        };
+        self.prompt_above(font, height, label.with_color(text::GRAY), row)
     }
     /// A line `row` lines above the shown ones, on the chat's background.
     fn prompt_above(
@@ -1698,6 +1761,9 @@ pub struct ChatScreen {
     last_click: Option<std::time::Instant>,
     /// The left button is held after a press in the input box (`EditBox.onDrag`).
     input_drag: bool,
+    /// A search button at the right end of the box, and whether it is on: the box then holds the
+    /// query. `None` without one.
+    search: Option<bool>,
 }
 /// Where the chat box's list stands with mods' completions
 /// (`ChatScreen::take_chat_query`, `ChatScreen::add_chat_suggestions`).
@@ -1838,6 +1904,7 @@ impl ChatScreen {
             layout: SuggestLayout::CHAT,
             last_click: None,
             input_drag: false,
+            search: None,
         };
         s.update_command_info(m, c);
         s
@@ -1879,6 +1946,7 @@ impl ChatScreen {
             layout: SuggestLayout::COMMAND_BLOCK,
             last_click: None,
             input_drag: false,
+            search: None,
         };
         s.update_command_info(m, c);
         s
@@ -2443,6 +2511,23 @@ impl ChatScreen {
         handled
     }
 
+    /// Shows the search button, `on` while the box holds the query; `None` takes it away. The box
+    /// gives it its room.
+    pub fn set_search(&mut self, search: Option<bool>) {
+        if self.search == search || !self.layout.anchor_to_bottom {
+            return;
+        }
+        self.search = search;
+        let room = if search.is_some() { 14 } else { 0 };
+        self.input.width = self.width - 4 - room;
+    }
+    /// Whether the search button is at this point.
+    pub fn search_button_at(&self, x: f64, y: f64) -> bool {
+        let (x, y) = (x.floor() as i32, y.floor() as i32);
+        let (w, h) = (self.width, self.height);
+        self.search.is_some() && (w - 15..w - 2).contains(&x) && (h - 14..h - 2).contains(&y)
+    }
+
     /// Whether a click at this point is the suggestions' or the chat box's, so the log under them
     /// never gets it.
     pub fn takes_click(&self, x: f64, y: f64) -> bool {
@@ -2573,6 +2658,32 @@ impl ChatScreen {
         let mut out = Vec::new();
         if self.layout.anchor_to_bottom {
             d::fill(&mut out, 2, h - 14, w - 2, h - 2, background);
+        }
+        if let Some(on) = self.search {
+            let hovered = self.search_button_at(f64::from(mouse.0), f64::from(mouse.1));
+            let ground = match (on, hovered) {
+                (true, _) => 0x60FF_FFFF,
+                (false, true) => 0x30FF_FFFF,
+                (false, false) => 0,
+            };
+            d::fill(&mut out, w - 15, h - 14, w - 2, h - 2, ground);
+            d::sprite(&mut out, "icon/search", w - 14, h - 14, 12, 12);
+            if on && self.input.value.is_empty() {
+                let hint = Text::translate_with_fallback(
+                    "horizon.chat.search.hint",
+                    "Search messages",
+                    &[],
+                );
+                d::text(&mut out, hint.with_color(text::GRAY), 6, h - 12, -1, true);
+            }
+            if hovered {
+                let tip = Text::translate_with_fallback(
+                    "horizon.chat.search.tip",
+                    "Search messages (Ctrl+F)",
+                    &[],
+                );
+                d::tooltip(&mut out, m, &tip, mouse);
+            }
         }
         let format = |s: &str, o: usize| self.format(s, o);
         let hovered = self.input.contains(f64::from(mouse.0), f64::from(mouse.1));

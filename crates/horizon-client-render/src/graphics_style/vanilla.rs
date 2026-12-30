@@ -172,7 +172,7 @@ pub(super) fn checkbox(
         (false, true) => CHECKBOX_HIGHLIGHTED,
         (false, false) => CHECKBOX,
     };
-    let top = y + ((super::ROW - BOX) / 2.0).floor();
+    let top = y + ((super::row_h() - BOX) / 2.0).floor();
     let tint = if live { u32::MAX } else { FADED };
     ui::blit_sprite(batch, atlas, sprite, right - BOX, top, BOX, BOX, tint);
 }

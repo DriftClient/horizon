@@ -1,64 +1,77 @@
 //! The GUI atlas's animated sprites, frame by frame (vanilla's or a Polytone `mode`'s).
+use super::Rect;
+use crate::sprites::{FrameBlend, SpriteAnimation};
 
-use crate::sprites::SpriteAnimation;
-
-/// Reused CPU scratch buffers for `HudRenderer::animate` fallback uploads.
-#[derive(Default)]
-pub(crate) struct AnimateScratch {
-    current: Vec<u8>,
-    next: Vec<u8>,
-    blended: Vec<u8>,
+/// A sprite of the atlas that moves, and the frames it needs at the atlas's size.
+pub struct Animated {
+    rect: Rect,
+    animation: SpriteAnimation,
+    shown: Option<FrameBlend>,
+    /// The frame at hand and the next one, when the atlas holds them at another size: a sprite
+    /// blending from one to the other needs both on every tick.
+    fitted: [Option<(usize, Vec<u8>)>; 2],
 }
 
-/// Blends `current` toward `next` by `millis` thousandths into `out`, reusing `out`'s allocation.
-fn blend_into(current: &[u8], next: &[u8], millis: u32, out: &mut Vec<u8>) {
+impl Animated {
+    pub fn new(rect: Rect, animation: SpriteAnimation) -> Self {
+        Self {
+            rect,
+            animation,
+            shown: None,
+            fitted: [None, None],
+        }
+    }
+
+    /// Whether it shows a frame already that only a tick changes.
+    pub fn shows_until_next_tick(&self) -> bool {
+        self.animation.mode().is_none() && self.shown.is_some()
+    }
+
+    /// The pixels of `blend` at `w` x `h`, mixed in `mixed` where two frames show at once.
+    fn pixels<'a>(
+        &'a mut self,
+        blend: FrameBlend,
+        (w, h): (u32, u32),
+        mixed: &'a mut Vec<u8>,
+    ) -> &'a [u8] {
+        let Self {
+            animation, fitted, ..
+        } = self;
+        if !animation.fits(w, h) {
+            // What was next is usually what shows now.
+            if fitted[1].as_ref().is_some_and(|(at, _)| *at == blend.frame) {
+                fitted.swap(0, 1);
+            }
+            let wanted = [Some(blend.frame), (blend.millis > 0).then_some(blend.next)];
+            for (slot, frame) in fitted.iter_mut().zip(wanted) {
+                if let Some(frame) = frame
+                    && slot.as_ref().is_none_or(|(at, _)| *at != frame)
+                {
+                    *slot = Some((frame, animation.resized_pixels(frame, w, h)));
+                }
+            }
+        }
+        let frame = |slot: usize, frame: usize| match &fitted[slot] {
+            Some((at, pixels)) if *at == frame => pixels.as_slice(),
+            _ => animation.pixels(frame),
+        };
+        let current = frame(0, blend.frame);
+        if blend.millis == 0 {
+            return current;
+        }
+        mix(current, frame(1, blend.next), blend.millis, mixed);
+        mixed
+    }
+}
+
+/// `current` mixed `millis` thousandths of the way towards `next`.
+fn mix(current: &[u8], next: &[u8], millis: u32, out: &mut Vec<u8>) {
     out.clear();
-    out.reserve(current.len());
-    let inv = 1000 - millis;
-    out.extend(
-        current
-            .iter()
-            .zip(next)
-            .map(|(&a, &b)| ((u32::from(a) * inv + u32::from(b) * millis + 500) / 1000) as u8),
-    );
-}
-
-/// Uploads one changed sprite to `texture` using reused `scratch` buffers (zero steady-state
-/// heap allocations).
-fn upload_cpu_sprite(
-    uploads: &mut crate::gfx::upload::Uploads,
-    encoder: &mut wgpu::CommandEncoder,
-    texture: &wgpu::Texture,
-    rect: super::Rect,
-    animation: &SpriteAnimation,
-    blend: crate::sprites::FrameBlend,
-    scratch: &mut AnimateScratch,
-) {
-    let (w, h) = rect.texels((texture.width(), texture.height()));
-    let pixels: &[u8] = if blend.millis == 0 {
-        animation.frame_pixels(blend.frame, w, h, &mut scratch.current)
-    } else {
-        let current = animation.frame_pixels(blend.frame, w, h, &mut scratch.current);
-        let next = animation.frame_pixels(blend.next, w, h, &mut scratch.next);
-        blend_into(current, next, blend.millis, &mut scratch.blended);
-        &scratch.blended
-    };
-    uploads.texture(
-        encoder,
-        wgpu::TexelCopyTextureInfo {
-            texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d {
-                x: (rect.u0 * texture.width() as f32).round() as u32,
-                y: (rect.v0 * texture.height() as f32).round() as u32,
-                z: 0,
-            },
-            aspect: wgpu::TextureAspect::All,
-        },
-        w,
-        h,
-        pixels,
-    );
+    out.resize(current.len().min(next.len()), 0);
+    let rest = 1000 - millis;
+    for ((out, &a), &b) in out.iter_mut().zip(current).zip(next) {
+        *out = ((u32::from(a) * rest + u32::from(b) * millis + 500) / 1000) as u8;
+    }
 }
 
 impl super::HudRenderer {
@@ -75,26 +88,37 @@ impl super::HudRenderer {
         let Some(texture) = &self.atlas_texture else {
             return;
         };
-        for (rect, animation, previous) in &mut self.sprite_animations {
+        let mut mixed = std::mem::take(&mut self.mixed_frame);
+        for sprite in &mut self.sprite_animations {
             // `SpriteContents.AnimationState`: the frame from the mcmeta's
             // list, blended into the next one by the sub-frame's thousandths
             // when the sprite interpolates; or what a Polytone `mode` picks.
-            let blend = animation.blend_with(tick, inputs);
-            let state = (blend.frame, blend.next, blend.millis);
-            if state == *previous {
+            let blend = sprite.animation.blend_with(tick, inputs);
+            if sprite.shown == Some(blend) {
                 continue;
             }
-            upload_cpu_sprite(
-                uploads,
+            let rect = sprite.rect;
+            let (w, h) = rect.texels((texture.width(), texture.height()));
+            let pixels = sprite.pixels(blend, (w, h), &mut mixed);
+            uploads.texture(
                 encoder,
-                texture,
-                *rect,
-                animation,
-                blend,
-                &mut self.animate_scratch,
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: (rect.u0 * texture.width() as f32).round() as u32,
+                        y: (rect.v0 * texture.height() as f32).round() as u32,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                w,
+                h,
+                pixels,
             );
-            *previous = state;
+            sprite.shown = Some(blend);
         }
+        self.mixed_frame = mixed;
     }
 }
 
@@ -103,53 +127,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn blend_into_matches_vanilla_integer_mix_and_reuses_buffer() {
-        let a = vec![0, 100, 200, 255, 17, 250, 1, 128];
-        let b = vec![255, 200, 50, 0, 200, 10, 254, 128];
-        let mut out = Vec::new();
-        blend_into(&a, &b, 333, &mut out);
-        let expected: Vec<u8> = a
-            .iter()
-            .zip(&b)
-            .map(|(&a, &b)| ((u32::from(a) * 667 + u32::from(b) * 333 + 500) / 1000) as u8)
+    fn kept_frames_blend_as_freshly_resized_ones_do() {
+        let frames: Vec<Vec<u8>> = (0..4u8)
+            .map(|f| {
+                (0..8 * 8 * 4)
+                    .map(|i| (i as u8).wrapping_mul(f + 3))
+                    .collect()
+            })
             .collect();
-        assert_eq!(out, expected);
-
-        let ptr = out.as_ptr();
-        let cap = out.capacity();
-        blend_into(&a, &b, 500, &mut out);
-        assert_eq!(out.as_ptr(), ptr, "scratch buffer must not reallocate");
-        assert_eq!(out.capacity(), cap);
-    }
-
-    #[test]
-    fn frame_pixels_borrows_native_square_without_allocating_and_matches_resized_pixels() {
-        let frame0: Vec<u8> = (0..16 * 16 * 4).map(|i| (i % 251) as u8).collect();
-        let frame1: Vec<u8> = (0..16 * 16 * 4)
-            .map(|i| ((i * 7 + 3) % 251) as u8)
-            .collect();
-        let anim = crate::sprites::test_frames(
-            0,
-            vec![frame0.clone(), frame1.clone()],
-            r#"{"frametime":2,"interpolate":true}"#,
-        );
-        let mut scratch = Vec::new();
-        let borrowed = anim.frame_pixels(1, 16, 16, &mut scratch);
-        assert_eq!(borrowed, frame1.as_slice());
-        assert_eq!(
-            scratch.capacity(),
-            0,
-            "native-size square frame must borrow directly without allocating scratch"
-        );
-
-        // Resized case must match `resized_pixels` bit-for-bit and reuse scratch.
-        let resized = anim.frame_pixels(0, 32, 32, &mut scratch).to_vec();
-        assert_eq!(resized, anim.resized_pixels(0, 32, 32));
-        let ptr = scratch.as_ptr();
-        let cap = scratch.capacity();
-        let resized2 = anim.frame_pixels(1, 32, 32, &mut scratch).to_vec();
-        assert_eq!(resized2, anim.resized_pixels(1, 32, 32));
-        assert_eq!(scratch.as_ptr(), ptr, "resized scratch must be reused");
-        assert_eq!(scratch.capacity(), cap);
+        let animation = crate::sprites::test_frames(0, frames, "{}");
+        let rect = Rect {
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+            w: 8,
+            h: 8,
+        };
+        let mut mixed = Vec::new();
+        for size in [8, 16, 4] {
+            let mut sprite = Animated::new(rect, animation.clone());
+            // On, on again, a jump back and a jump ahead.
+            for (frame, next) in [(0, 1), (1, 2), (2, 3), (0, 1), (3, 0), (1, 3)] {
+                for millis in [0, 1, 250, 999] {
+                    let next = if millis == 0 { frame } else { next };
+                    let blend = FrameBlend {
+                        frame,
+                        next,
+                        millis,
+                    };
+                    let current = animation.resized_pixels(frame, size, size);
+                    let other = animation.resized_pixels(next, size, size);
+                    let expected: Vec<u8> = current
+                        .iter()
+                        .zip(&other)
+                        .map(|(&a, &b)| {
+                            let sum = u32::from(a) * (1000 - millis) + u32::from(b) * millis;
+                            ((sum + 500) / 1000) as u8
+                        })
+                        .collect();
+                    assert_eq!(sprite.pixels(blend, (size, size), &mut mixed), expected);
+                }
+            }
+        }
     }
 }

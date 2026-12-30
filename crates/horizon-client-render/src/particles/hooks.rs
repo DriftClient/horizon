@@ -167,7 +167,7 @@ mod tests {
     use crate::particles::ParticleType;
     use horizon_assets::resource_source::ResourceSource;
     use horizon_world::native_load_context::{DataLoadOrigin, LoadContext, LoadInputs, LoopSide};
-    use std::collections::{BTreeMap, HashMap, HashSet};
+    use std::collections::{BTreeMap, HashSet};
     use std::sync::{Arc, Mutex};
 
     /// What the mod heard: (is smoke, position, velocity) per particle.
@@ -210,7 +210,7 @@ mod tests {
         );
         let mut engine = ParticleEngine::new(
             &ResourceSource::indexed(Default::default()),
-            &HashMap::new(),
+            &Default::default(),
             &HashSet::new(),
         );
         let inputs = Arc::new(LoadInputs::new(BTreeMap::new(), std::env::temp_dir()));

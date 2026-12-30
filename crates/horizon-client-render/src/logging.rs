@@ -292,7 +292,8 @@ impl Writer {
                     stderr: message,
                 } => {
                     if let Some(message) = message {
-                        let _ = writeln!(stderr.lock(), "{message}");
+                        let cleaned = redact_sensitive(&message);
+                        let _ = writeln!(stderr.lock(), "{cleaned}");
                     }
                     if date != self.date {
                         if let Some(latest) = &mut self.file
@@ -308,7 +309,8 @@ impl Writer {
                     if let Some(latest) = &mut self.file {
                         let mut text = lines.join("\n");
                         text.push('\n');
-                        let _ = latest.file.write_all(text.as_bytes());
+                        let cleaned = redact_sensitive(&text);
+                        let _ = latest.file.write_all(cleaned.as_bytes());
                     }
                 }
                 Out::Flush(done) => {
@@ -1229,4 +1231,104 @@ mod tests {
         );
         let _ = fs::remove_dir_all(&home);
     }
+
+    #[test]
+    fn redact_sensitive_strips_tokens_and_preserves_normal_lines() {
+        let normal = "[12:00:00] [Render thread/INFO]: Joined world";
+        assert_eq!(redact_sensitive(normal), normal);
+        let bearer = redact_sensitive("header: Bearer secret_token_123456 ok");
+        assert!(!bearer.contains("secret_token_123456"));
+        assert!(bearer.contains("Bearer [redacted]"));
+        let kv = redact_sensitive("access_token=abc.def.ghi&foo=1");
+        assert!(!kv.contains("abc.def.ghi"));
+        assert!(kv.contains("access_token=[redacted]"));
+        let json = redact_sensitive(r#"{"refresh_token":"super_secret_val","x":1}"#);
+        assert!(!json.contains("super_secret_val"));
+        assert!(json.contains(r#""refresh_token":"[redacted]""#));
+        let jwt = redact_sensitive("tok eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJl end");
+        assert!(!jwt.contains("eyJhbGciOiJIUzI1NiJ9"));
+        assert!(jwt.contains("[redacted-token]"));
+    }
+}
+
+/// Scrubs bearer tokens, JWTs, and common access/refresh token fields before lines hit disk or
+/// stderr. Ordinary lines take the fast path with zero allocations.
+pub(crate) fn redact_sensitive(text: &str) -> std::borrow::Cow<'_, str> {
+    let lower_hit = text.contains("Bearer ")
+        || text.contains("bearer ")
+        || text.contains("eyJ")
+        || text.contains("access_token")
+        || text.contains("refresh_token")
+        || text.contains("minecraft_access_token")
+        || text.contains("id_token");
+    if !lower_hit {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = text.to_owned();
+    for prefix in ["Bearer ", "bearer "] {
+        out = redact_after(&out, prefix, |b| {
+            b.is_ascii_whitespace() || b == b'"' || b == b'\''
+        });
+    }
+    for key in [
+        "\"minecraft_access_token\":\"",
+        "\"access_token\":\"",
+        "\"refresh_token\":\"",
+        "\"id_token\":\"",
+    ] {
+        out = redact_after(&out, key, |b| b == b'"');
+    }
+    for key in [
+        "minecraft_access_token=",
+        "access_token=",
+        "refresh_token=",
+        "id_token=",
+    ] {
+        out = redact_after(&out, key, |b| {
+            b.is_ascii_whitespace() || matches!(b, b'&' | b';' | b',' | b'"' | b'\'')
+        });
+    }
+    out = redact_jwts(&out);
+    std::borrow::Cow::Owned(out)
+}
+
+fn redact_after(text: &str, prefix: &str, stop: fn(u8) -> bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(prefix) {
+        out.push_str(&rest[..at + prefix.len()]);
+        let after = &rest[at + prefix.len()..];
+        let end = after.bytes().position(stop).unwrap_or(after.len());
+        if end > 0 {
+            out.push_str("[redacted]");
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn redact_jwts(text: &str) -> String {
+    let is_b64 = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'=');
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("eyJ") {
+        let candidate = &rest[at..];
+        let end = candidate
+            .bytes()
+            .position(|b| !(is_b64(b) || b == b'.'))
+            .unwrap_or(candidate.len());
+        let token = &candidate[..end];
+        let parts: Vec<&str> = token.split('.').collect();
+        if parts.len() == 3 && parts.iter().all(|p| p.len() >= 4) {
+            out.push_str(&rest[..at]);
+            out.push_str("[redacted-token]");
+            rest = &candidate[end..];
+        } else {
+            out.push_str(&rest[..at + 3]);
+            rest = &candidate[3..];
+        }
+    }
+    out.push_str(rest);
+    out
 }

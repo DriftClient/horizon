@@ -416,7 +416,7 @@ impl Opt {
                 s.volumes[i]
             }),
             Opt::Gamma => Kind::Slider(s.gamma),
-            Opt::MaxFps => unit(s.max_fps as f32, 10.0, 260.0),
+            Opt::MaxFps => Kind::Slider(Self::max_fps_slider(s.max_fps)),
             Opt::CloudRange => unit(s.cloud_range as f32, 2.0, 128.0),
             Opt::EntityDistance => unit(s.entity_distance, 0.5, 5.0),
             Opt::BiomeBlend => unit(s.biome_blend as f32, 0.0, 7.0),
@@ -526,14 +526,41 @@ impl Opt {
             Kind::Cycle => None,
         }
     }
-    /// The discrete step count for stepped sliders, or `None` if continuous.
+    /// Slider stops for the original `maxFps` option: `10..=1000`, ending with `0` (Unlimited).
+/// Any exact positive cap (including above 1000 or between stops) can be typed in the field.
+pub(crate) const MAX_FPS_STEPS: [u32; 28] = [
+    10, 20, 30, 45, 60, 75, 90, 100, 120, 144, 165, 180, 200, 240, 250, 280, 300, 360, 400, 480,
+    500, 600, 720, 750, 800, 900, 1000, 0,
+];
+
+pub(crate) fn max_fps_slider(fps: u32) -> f32 {
+    let last = Self::MAX_FPS_STEPS.len() - 1;
+    let idx = if fps == 0 {
+        last
+    } else {
+        Self::MAX_FPS_STEPS[..last]
+            .iter()
+            .enumerate()
+            .min_by_key(|&(_, &v)| v.abs_diff(fps))
+            .map_or(0, |(i, _)| i)
+    };
+    idx as f32 / last as f32
+}
+
+pub(crate) fn max_fps_from_slider(v: f32) -> u32 {
+    let last = Self::MAX_FPS_STEPS.len() - 1;
+    let idx = (v * last as f32).round().clamp(0.0, last as f32) as usize;
+    Self::MAX_FPS_STEPS[idx]
+}
+
+/// The discrete step count for stepped sliders, or `None` if continuous.
     pub fn slider_steps(self) -> Option<u32> {
         match self {
             Opt::ChatDelay => Some(60),
             Opt::Fov => Some(80),
             Opt::RenderDistance => Some((crate::options_file::MAX_RENDER_DISTANCE - 2) as u32),
             Opt::SimulationDistance => Some(27),
-            Opt::MaxFps => Some(25),
+            Opt::MaxFps => Some((Self::MAX_FPS_STEPS.len() - 1) as u32),
             Opt::CloudRange => Some(126),
             Opt::EntityDistance => Some(18),
             Opt::BiomeBlend => Some(7),
@@ -668,7 +695,7 @@ impl Opt {
                 v => generic(c, Text::literal(v.to_string())),
             },
             Opt::MaxFps => {
-                if s.max_fps >= 260 {
+                if s.max_fps == 0 {
                     generic(c, tr("options.framerateLimit.max"))
                 } else {
                     generic(c, Text::tr("options.framerate", &[&s.max_fps]))
@@ -1043,7 +1070,7 @@ impl Opt {
             Opt::Volume(0) => s.master_volume = v,
             Opt::Volume(i) => s.volumes[i] = v,
             Opt::Gamma => s.gamma = v,
-            Opt::MaxFps => s.max_fps = (step(1.0, 26.0) as u32) * 10,
+            Opt::MaxFps => s.max_fps = Self::max_fps_from_slider(v),
             Opt::CloudRange => s.cloud_range = step(2.0, 128.0) as i32,
             Opt::EntityDistance => s.entity_distance = step(2.0, 20.0) / 4.0,
             Opt::BiomeBlend => s.biome_blend = step(0.0, 7.0) as i32,
@@ -1997,6 +2024,8 @@ pub struct OptionsUi {
     /// (the page, the scroll, the search text, a setting's shown value) bumps
     /// it, so the layout is made again once and not on every draw or click.
     rev: u64,
+    /// The skin's sizes the kept layout was made with.
+    sizes: Option<ui::Sizes>,
     /// The page's layout at `layout_key`: shared by the drawing, the hit
     /// tests and the scroll, so all three read the same rectangles.
     layout_cache: Option<((f32, f32, u64, u32), std::sync::Arc<OptionsLayout>)>,
@@ -2079,6 +2108,7 @@ impl Default for OptionsUi {
             row_bands: Vec::new(),
             wide_extras: Vec::new(),
             rev: 0,
+            sizes: None,
             layout_cache: None,
             #[cfg(test)]
             layouts_built: 0,
@@ -2659,12 +2689,13 @@ impl OptionsUi {
         }
     }
     fn scrollbar_x(&self, width: f32) -> f32 {
-        (width / 2.0).floor()
-            + match self.page() {
-                Page::KeyBinds => 178.0,
-                Page::Language => 118.0,
-                _ => 163.0,
-            }
+        let half = match self.page() {
+            Page::KeyBinds => 178.0,
+            Page::Language => return (width / 2.0).floor() + 118.0,
+            _ => 163.0,
+        };
+        let wider = ui::sizes().map_or(1.0, |sizes| layout::wider(sizes, width));
+        ((width / 2.0).floor() + half * wider).round()
     }
     fn filter_option_rows(&self, rows: Vec<Row>) -> Vec<Row> {
         let query = self.settings_search.value.to_lowercase();

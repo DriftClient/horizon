@@ -1172,17 +1172,52 @@ fn outline_clip(vertex: u32, start: vec3<f32>, end: vec3<f32>, width: f32) -> ve
     return vec4((ndc1 + vec3(offset, 0.0)) * line_start.w, line_start.w);
 }
 struct LineOut {
-    @builtin(position) clip: vec4<f32>,
+    // The depth pass and the colour pass of a joined outline must agree to the last bit.
+    @builtin(position) @invariant clip: vec4<f32>,
     @location(0) spherical: f32,
     @location(1) cylindrical: f32,
     @location(2) color: vec4<f32>,
+    // Of a joined outline, in pixels: along the edge from its start, its length, across it, and
+    // half its width; a half width of 0 is a plain edge. The first and third are times `depth`,
+    // which makes them even across the screen.
+    @location(3) along: vec4<f32>,
+    @location(4) depth: f32,
+}
+// An edge of a joined outline: as `outline_clip`, half a width longer at both ends.
+fn joined_edge(vertex: u32, start: vec3<f32>, end: vec3<f32>, width: f32, out: ptr<function, LineOut>) -> bool {
+    // Nearer than `outline_clip` by its width, or the ground beside an edge would cover half of it.
+    let view_shrink = 1.0 - 1.0 / 256.0 - min(width * 1.5 / globals.outline_params.y, 0.04);
+    let a = globals.view_proj * vec4(world_warp_point(start * globals.outline_params.w) * view_shrink, 1.0);
+    let b = globals.view_proj * vec4(world_warp_point(end * globals.outline_params.w) * view_shrink, 1.0);
+    // An end behind the eye has no place on the screen.
+    if a.w < 0.02 || b.w < 0.02 { return false; }
+    let half_screen = globals.outline_params.xy * 0.5;
+    let from_px = a.xy / a.w * half_screen;
+    let to_px = b.xy / b.w * half_screen;
+    let span = distance(from_px, to_px);
+    var direction = vec2(1.0, 0.0);
+    if span > 0.001 { direction = (to_px - from_px) / span; }
+    let half_width = width * 0.5;
+    let at_end = vertex >= 2u;
+    let side = select(1.0, -1.0, vertex % 2u != 0u);
+    let reach = select(-half_width, half_width, at_end);
+    let at = select(a, b, at_end);
+    let offset = direction * reach + vec2(-direction.y, direction.x) * half_width * side;
+    (*out).clip = vec4(at.xy + offset / half_screen * at.w, at.zw);
+    (*out).along = vec4((select(0.0, span, at_end) + reach) * at.w, span, half_width * side * at.w, half_width);
+    (*out).depth = at.w;
+    return true;
 }
 @vertex fn vs_line(@builtin(vertex_index) vertex: u32,
     @location(0) start: vec3<f32>, @location(1) end: vec3<f32>,
     @location(2) argb: vec4<f32>, @location(3) width: f32) -> LineOut {
     let position = select(start, end, vertex >= 2u);
     var out: LineOut;
-    out.clip = outline_clip(vertex, start, end, width);
+    out.along = vec4(0.0);
+    out.depth = 1.0;
+    if width >= 0.0 || !joined_edge(vertex, start, end, -width, &out) {
+        out.clip = outline_clip(vertex, start, end, abs(width));
+    }
     out.spherical = length(position);
     out.cylindrical = max(length(position.xz), abs(position.y));
     // ARGB in a little-endian u32 reads as B, G, R, A.
@@ -1190,6 +1225,12 @@ struct LineOut {
     return out;
 }
 @fragment fn fs_line(in: LineOut) -> @location(0) vec4<f32> {
+    // Round ends: past the edge only what is within half a width of its corner.
+    let at = in.along.xz / in.depth;
+    let past = at.x - clamp(at.x, 0.0, in.along.y);
+    if in.along.w > 0.0 && past * past + at.y * at.y > in.along.w * in.along.w {
+        discard;
+    }
     return frame_stored(apply_fog(in.color, in.spherical, in.cylindrical));
 }
 // Gizmo lines (rendertype_lines with a per-vertex colour and LineWidth in

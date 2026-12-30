@@ -221,7 +221,7 @@ pub(super) mod tests {
     fn engine() -> ParticleEngine {
         let mut e = ParticleEngine::new(
             &ResourceSource::indexed(Default::default()),
-            &HashMap::new(),
+            &Default::default(),
             &HashSet::new(),
         );
         e.mod_sets.insert(
@@ -293,7 +293,7 @@ pub(super) mod tests {
         e.push(copy);
         e.reload(
             &ResourceSource::indexed(Default::default()),
-            &HashMap::new(),
+            &Default::default(),
             &HashSet::new(),
         );
         assert!(e.pending.is_empty());
@@ -436,7 +436,7 @@ pub(super) mod tests {
             .insert("mymod:unmatched".into(), Arc::new(Probe::default()));
         e.reload(
             &ResourceSource::directory(dir.clone()),
-            &HashMap::new(),
+            &Default::default(),
             &HashSet::new(),
         );
         assert!(e.mod_sets["mymod:orbit"].provider.is_some());
