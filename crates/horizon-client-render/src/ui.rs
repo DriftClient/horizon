@@ -2016,7 +2016,7 @@ impl Caret {
         hovered: bool,
     ) {
         let ([x, y, w, h], size) = (area, area[3] / 20.0);
-        let _sized = horizon_hooks::letters::engine::sized(size);
+        let _sized = horizon_hooks::letters::engine::smooth(size);
         let first = batch.vertices.len();
         self.draw_in(
             batch,

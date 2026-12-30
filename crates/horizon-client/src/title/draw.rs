@@ -1515,7 +1515,7 @@ impl horizon_hooks::title::Stage for FrontStage<'_> {
         super::fade_vertices_since(self.batch, first, alpha.clamp(0.0, 1.0));
     }
     fn message_height(&self, width: f32, size: f32) -> f32 {
-        let _sized = horizon_hooks::letters::engine::sized(size);
+        let _sized = horizon_hooks::letters::engine::smooth(size);
         self.contents.message.map_or(0.0, |message| {
             let lines = self.atlas.font.split(message, width / size.max(0.01));
             lines.len() as f32 * MESSAGE_LINE * size
@@ -1526,7 +1526,7 @@ impl horizon_hooks::title::Stage for FrontStage<'_> {
             return;
         };
         let ([x, y, w, h], atlas) = (area, self.atlas);
-        let _sized = horizon_hooks::letters::engine::sized(size);
+        let _sized = horizon_hooks::letters::engine::smooth(size);
         let first = self.batch.vertices.len();
         let (width, line) = (w / size.max(0.01), MESSAGE_LINE * size);
         crate::ui::inked(self.batch, |batch| {

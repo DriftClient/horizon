@@ -54,6 +54,7 @@ static ON: AtomicBool = AtomicBool::new(false);
 static SCALE: AtomicU32 = AtomicU32::new(1);
 thread_local! {
     static PAUSED: Cell<bool> = const { Cell::new(false) };
+    static SMOOTH: Cell<bool> = const { Cell::new(false) };
     static SIZE: Cell<Size> = const { Cell::new(Size::Interface(1.0)) };
 }
 
@@ -120,7 +121,7 @@ pub mod engine {
 
     /// Who makes the letters now, and how.
     pub fn maker() -> Option<(&'static dyn Maker, Cut)> {
-        if !ON.load(Ordering::Relaxed) || paused() {
+        if (!ON.load(Ordering::Relaxed) && !SMOOTH.get()) || paused() {
             return None;
         }
         let maker = MAKERS.all().first().copied()?;
@@ -134,19 +135,36 @@ pub mod engine {
 
     /// Puts the size back that text had before.
     #[must_use]
-    pub struct Sized(Size);
+    pub struct Sized {
+        size: Size,
+        smooth: bool,
+    }
     impl Drop for Sized {
         fn drop(&mut self) {
-            SIZE.set(self.0);
+            SIZE.set(self.size);
+            SMOOTH.set(self.smooth);
         }
     }
 
     /// Interface text is drawn `times` larger until the guard is dropped.
     pub fn sized(times: f32) -> Sized {
-        Sized(SIZE.replace(match SIZE.get() {
+        Sized {
+            size: SIZE.replace(match SIZE.get() {
+                Size::Interface(before) => Size::Interface(before * times),
+                Size::World(scale) => Size::World(scale),
+            }),
+            smooth: SMOOTH.get(),
+        }
+    }
+
+    /// Like [`sized`], and uses the registered smooth maker even while global custom letters are off.
+    pub fn smooth(times: f32) -> Sized {
+        let smooth = SMOOTH.replace(true);
+        let size = SIZE.replace(match SIZE.get() {
             Size::Interface(before) => Size::Interface(before * times),
             Size::World(scale) => Size::World(scale),
-        }))
+        });
+        Sized { size, smooth }
     }
 
     /// Text is drawn in the world until the guard is dropped, `scale` window pixels to a pixel of
@@ -154,7 +172,10 @@ pub mod engine {
     pub fn in_world(scale: f32) -> Sized {
         // `max` also turns what is no number into 1.
         let scale = scale.max(1.0).clamp(1.0, 16.0).log2().ceil().exp2();
-        Sized(SIZE.replace(Size::World(scale)))
+        Sized {
+            size: SIZE.replace(Size::World(scale)),
+            smooth: SMOOTH.get(),
+        }
     }
 
     /// The interface's scale from now on.
@@ -208,6 +229,13 @@ mod tests {
         let scale = || engine::maker().map(|(_, cut)| (cut.scale, cut.world));
         register(&Squares).unwrap();
         assert_eq!(scale(), None, "off until it is set");
+        engine::set_scale(2);
+        {
+            let _smooth = engine::smooth(2.0);
+            assert_eq!(scale(), Some((4.0, false)), "smooth bypasses global toggle");
+            engine::plain(|| assert_eq!(scale(), None, "plain still pauses smooth"));
+        }
+        assert_eq!(scale(), None, "smooth restores off state");
         set(true);
         engine::set_scale(3);
         {
