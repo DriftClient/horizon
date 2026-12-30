@@ -23,6 +23,7 @@ pub enum Key {
     Trigger,
     Digit(u8),
     Backspace,
+    Enter,
 }
 
 /// Nothing is seen outside `area`: left, top, width and height. What is inside fades out over
@@ -138,6 +139,10 @@ pub trait OverlayScreen: Sync {
     /// Text typed while the screen is open; whether the screen took it. A screen that doesn't
     /// leaves its keys to [`Self::key`].
     fn typed(&self, _text: &str, _host: &mut dyn Host) -> bool {
+        false
+    }
+    /// Whether the player is currently typing in a field on this screen.
+    fn typing(&self) -> bool {
         false
     }
     fn trigger_released(&self, _host: &mut dyn Host) {}

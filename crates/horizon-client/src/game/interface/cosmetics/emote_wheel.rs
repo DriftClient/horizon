@@ -102,7 +102,7 @@ impl OverlayScreen for EmoteWheel {
         match key {
             Key::Escape | Key::Trigger => host.close(),
             Key::Digit(slot) => choose(host, slot as usize),
-            Key::Backspace => {}
+            Key::Backspace | Key::Enter => {}
         }
     }
 

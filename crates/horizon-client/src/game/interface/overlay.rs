@@ -55,16 +55,16 @@ impl Game<'_> {
         self.capture(true);
     }
 
-    fn trigger_key(screen: &'static dyn OverlayScreen) -> Option<KeyCode> {
-        screen.trigger().and_then(|m| {
-            horizon_client::keybinds::key_code(horizon_client::keybinds::KeyBinds::default_of(m))
-        })
+    fn trigger_key(&self, screen: &'static dyn OverlayScreen) -> Option<KeyCode> {
+        screen
+            .trigger()
+            .and_then(|m| horizon_client::keybinds::key_code(self.settings.keys.get(m)))
     }
 
     pub(in crate::game) fn overlay_key(&mut self, key: KeyCode) -> bool {
         if self.screen == Screen::Playing {
             for screen in horizon_hooks::screens::engine::all().iter().copied() {
-                if screen.enabled() && Self::trigger_key(screen) == Some(key) {
+                if screen.enabled() && self.trigger_key(screen) == Some(key) {
                     self.open_overlay_screen(screen);
                     return true;
                 }
@@ -74,7 +74,7 @@ impl Game<'_> {
         let Some(screen) = self.overlay_screen() else {
             return false;
         };
-        if Self::trigger_key(screen) == Some(key) {
+        if !screen.typing() && self.trigger_key(screen) == Some(key) {
             screen.key(Key::Trigger, self);
             return true;
         }
@@ -106,7 +106,7 @@ impl Game<'_> {
         match event {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
                 if let PhysicalKey::Code(k) = event.physical_key
-                    && self.settings.keys.translate(k) == Self::trigger_key(screen).map(Ok)
+                    && self.settings.keys.translate(k) == self.trigger_key(screen).map(Ok)
                 {
                     screen.trigger_released(self);
                     return true;
@@ -139,6 +139,13 @@ impl Game<'_> {
                 }
                 if event.physical_key == PhysicalKey::Code(KeyCode::Backspace) {
                     screen.key(Key::Backspace, self);
+                    return true;
+                }
+                if matches!(
+                    event.physical_key,
+                    PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter)
+                ) {
+                    screen.key(Key::Enter, self);
                     return true;
                 }
                 match event.text.as_deref() {
