@@ -350,7 +350,7 @@ impl Game<'_> {
                 ) {
                     continue;
                 }
-                let marks = self.hooks_name_marks(m, Some(m.id) == own_id);
+                let mut marks = self.hooks_name_marks(m, Some(m.id) == own_id);
                 let at = match marks.top {
                     Some(top) => p + glam::DVec3::Y * cosmetic_lift(top, m.model_scale()),
                     None => p,
@@ -458,19 +458,14 @@ impl Game<'_> {
                 let shown = text
                     .map(|text| Text::untrusted(text).resolve_legacy())
                     .unwrap_or(shown);
-                let shown = if player {
-                    let badge_uuid = if Some(m.id) == own_id {
+                if player {
+                    let uuid = if Some(m.id) == own_id {
                         self.remote.as_ref().map(|r| r.profile)
                     } else {
                         self.remote_player_uuid(m.id)
                     };
-                    match badge_uuid {
-                        Some(uuid) => horizon_client::tab_list::with_drift_badge(uuid, shown),
-                        None => shown,
-                    }
-                } else {
-                    shown
-                };
+                    marks.badge = uuid.is_some_and(horizon_hooks::badges::is_drift_player);
+                }
                 let mut lines = Vec::new();
                 // EntityRenderer.extractNameTags: the score shows within the
                 // per-entity below-name distance (10 by default), under the name.
@@ -981,6 +976,21 @@ impl Game<'_> {
                 }
                 Err(behind) => behind,
             };
+            if marks.badge && n == last {
+                use horizon_client::tab_list::{BADGE_HEIGHT, BADGE_WIDTH, PLAYER_BADGE};
+                if let Some(rect) = self.gui.atlas.inline_sprite("gui", PLAYER_BADGE) {
+                    let gap = if marks.mark.is_some() { 12.0 } else { 2.0 };
+                    let x = -self.gui.atlas.font.width_text(text) / 2.0 - gap - BADGE_WIDTH as f32;
+                    batch.rect_uv(
+                        x,
+                        y0,
+                        BADGE_WIDTH as f32,
+                        BADGE_HEIGHT as f32,
+                        rect,
+                        text_alpha << 24 | 0xFF_FFFF,
+                    );
+                }
+            }
             if let Some(mark) = marks.mark.filter(|_| n == last) {
                 let x = -self.gui.atlas.font.width_text(text) / 2.0 - 10.0;
                 // 8 text pixels square, a pixel left of the background.
@@ -1160,6 +1170,7 @@ struct NameTag {
 /// before it (Horizon's: they play Horizon) and a name tag style.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Marks {
+    pub badge: bool,
     pub mark: Option<horizon_hooks::players::Mark>,
     pub style: Option<TagStyle>,
     /// How high the cosmetics drawn on their body get above the neck, in model pixels: the tag
