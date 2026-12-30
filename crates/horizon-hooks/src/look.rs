@@ -148,9 +148,9 @@ pub struct Frame {
     pub glint: u32,
 }
 
-/// The chat's extras. Each is off in vanilla.
+/// The chat's extras.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chat {
     /// The local time before each message.
     pub timestamps: bool,
@@ -160,6 +160,23 @@ pub struct Chat {
     pub copy: bool,
     /// Ctrl+F in the chat searches its messages.
     pub search: bool,
+    /// Maximum messages kept in each chat history (100 to 16,384).
+    pub history: u32,
+    /// Clear chat history when joining or switching servers.
+    pub clear_on_join: bool,
+}
+
+impl Default for Chat {
+    fn default() -> Self {
+        Self {
+            timestamps: false,
+            compact: false,
+            copy: false,
+            search: false,
+            history: 1000,
+            clear_on_join: true,
+        }
+    }
 }
 
 /// A pixel of a [`Drawn`] crosshair that inverts what is under it.
@@ -288,6 +305,12 @@ pub fn update(change: impl FnOnce(&mut Look)) {
     }
     if next.chat.search != before.chat.search {
         cur.chat.search = next.chat.search;
+    }
+    if next.chat.history != before.chat.history {
+        cur.chat.history = next.chat.history;
+    }
+    if next.chat.clear_on_join != before.chat.clear_on_join {
+        cur.chat.clear_on_join = next.chat.clear_on_join;
     }
     if next.hide_effect_icons != before.hide_effect_icons {
         cur.hide_effect_icons = next.hide_effect_icons;

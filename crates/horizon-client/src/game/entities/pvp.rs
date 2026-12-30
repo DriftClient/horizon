@@ -400,6 +400,8 @@ impl Game<'_> {
             compact: chat.compact,
             copy: chat.copy,
             search: chat.search,
+            history: chat.history,
+            clear_on_join: chat.clear_on_join,
         }
     }
     /// This player attacked entity `id`, `distance` from the eyes to where the crosshair's
