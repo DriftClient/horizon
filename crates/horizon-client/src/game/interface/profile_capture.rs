@@ -1084,13 +1084,24 @@ impl Game<'_> {
             None => return,
             Some(Wish::Stop) if !self.profile.perf.capturing() => return,
             Some(Wish::Stop) => self.stop_profile(StopReason::Normal),
-            Some(Wish::Start) => {
+            Some(Wish::Start(capture)) => {
                 // Someone else's server is not asked to record itself.
                 let side = self.integrated.is_none().then_some(ProfileSide::Client);
                 let options = StartOptions {
-                    threads: request::Threads::All,
+                    seconds: capture.seconds,
+                    hz: capture.hz,
+                    threads: if capture.all_threads {
+                        request::Threads::All
+                    } else {
+                        request::Threads::Main
+                    },
                     wall: true,
-                    gpu: GpuSwitch::Passes,
+                    samples: capture.samples,
+                    gpu: if capture.gpu {
+                        GpuSwitch::Passes
+                    } else {
+                        GpuSwitch::Off
+                    },
                     ..StartOptions::default()
                 };
                 self.start_profile(side, &options, Trigger::Ctl).map(|_| ())

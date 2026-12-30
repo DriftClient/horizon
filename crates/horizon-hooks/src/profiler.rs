@@ -25,8 +25,35 @@ pub struct Now {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Wish {
-    Start,
+    Start(Capture),
     Stop,
+}
+
+/// What a capture should record. The game's own choice when nothing is asked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Capture {
+    /// Look at the stack for functions, so the capture can say where the time went.
+    pub samples: bool,
+    /// How often a second to look, or `None` for the recorder's own choice.
+    pub hz: Option<u32>,
+    /// How long to record, or `None` until stopped. The game ends one after ten minutes.
+    pub seconds: Option<u32>,
+    /// Every thread's spans, not only the main one.
+    pub all_threads: bool,
+    /// How long the GPU passes took.
+    pub gpu: bool,
+}
+
+impl Default for Capture {
+    fn default() -> Self {
+        Self {
+            samples: true,
+            hz: None,
+            seconds: None,
+            all_threads: true,
+            gpu: true,
+        }
+    }
 }
 
 static STATE: Mutex<(Option<Wish>, Option<Now>)> = Mutex::new((None, None));
@@ -35,10 +62,15 @@ fn state() -> MutexGuard<'static, (Option<Wish>, Option<Now>)> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Asks for a capture of this game and, in an own world, of its server. It ends by itself after ten
-/// minutes.
+/// Asks for a capture of this game and, in an own world, of its server, with what the game records
+/// by itself. It ends by itself after ten minutes.
 pub fn start() {
-    state().0 = Some(Wish::Start);
+    start_with(Capture::default());
+}
+
+/// Asks for a capture that records what `capture` asks of it.
+pub fn start_with(capture: Capture) {
+    state().0 = Some(Wish::Start(capture));
 }
 
 /// Ends the capture and saves it.
@@ -84,6 +116,23 @@ mod tests {
         start();
         stop();
         assert_eq!((engine::wish(), engine::wish()), (Some(Wish::Stop), None));
+        start_with(Capture {
+            samples: false,
+            hz: Some(500),
+            seconds: Some(9),
+            all_threads: false,
+            gpu: false,
+        });
+        assert_eq!(
+            engine::wish(),
+            Some(Wish::Start(Capture {
+                samples: false,
+                hz: Some(500),
+                seconds: Some(9),
+                all_threads: false,
+                gpu: false,
+            }))
+        );
         engine::doing(Doing::Recording(2.0));
         assert_eq!(now().doing, Doing::Recording(2.0));
         engine::doing(Doing::Nothing);

@@ -125,7 +125,7 @@ pub mod pictures {
 
 /// Performance captures, for an executable that has a switch for them.
 pub mod profiler {
-    pub use horizon_hooks::profiler::{Doing, Now, now, start, stop};
+    pub use horizon_hooks::profiler::{Capture, Doing, Now, now, start, start_with, stop};
 }
 
 /// The full benchmark, for an executable that shows how it goes (`horizon_hooks::benchmark`).
