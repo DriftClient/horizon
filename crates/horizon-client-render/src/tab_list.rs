@@ -268,18 +268,38 @@ fn italic_root(c: &Comp) -> Comp {
     }
 }
 
+/// Prepends the crisp Drift badge glyph (`drift:badge`) for verified online Drift players.
+pub fn with_drift_badge(uuid: u128, text: Text) -> Text {
+    if !horizon_hooks::badges::is_drift_player(uuid) {
+        return text;
+    }
+    let style = crate::text::Style {
+        color: Some(0xFF_FFFF),
+        font: Some("drift:badge".into()),
+        bold: Some(false),
+        italic: Some(false),
+        ..Default::default()
+    };
+    let mut out = Text::styled("\u{E000} ", style);
+    out.push(text);
+    out
+}
+
 /// `PlayerTabOverlay.getNameForDisplay`.
 pub fn name_for_display(p: &TabPlayer, board: &Scoreboard) -> Text {
     let spectator = p.game_mode == SPECTATOR;
     let name = match &p.display_name {
-        Some(d) if spectator => return comp_text(&italic_root(d)),
-        Some(d) => return comp_text(d),
-        None => match board.players_team(&p.name) {
-            Some(team) => team.formatted_name(Text::literal(p.name.clone())),
-            None => Text::literal(p.name.clone()),
-        },
+        Some(d) if spectator => comp_text(&italic_root(d)),
+        Some(d) => comp_text(d),
+        None => {
+            let base = match board.players_team(&p.name) {
+                Some(team) => team.formatted_name(Text::literal(p.name.clone())),
+                None => Text::literal(p.name.clone()),
+            };
+            if spectator { base.italic() } else { base }
+        }
     };
-    if spectator { name.italic() } else { name }
+    with_drift_badge(p.uuid, name)
 }
 
 /// `PlayerTabOverlay.extractPingIcon`'s sprite.
@@ -423,6 +443,7 @@ struct LayoutCache {
     footer: Option<Text>,
     language: Option<std::sync::Arc<crate::lang::Language>>,
     dimensions: (i32, bool, u32, u64),
+    badge_epoch: u64,
     latency: (i32, bool),
     flags: Vec<bool>,
     draws: Vec<GuiDraw>,
@@ -496,6 +517,7 @@ impl TabList {
         );
         let language = crate::lang::current();
         let dimensions = (i.screen_width, i.online_mode, i.background, font.epoch());
+        let badge_epoch = horizon_hooks::badges::online_epoch();
         let flags: Vec<_> = i.players.iter().map(|p| (i.upside_down)(p.uuid)).collect();
         let valid = self.cache.as_ref().is_some_and(|c| {
             c.players == i.players
@@ -504,6 +526,7 @@ impl TabList {
                 && c.header == self.header
                 && c.footer == self.footer
                 && c.dimensions == dimensions
+                && c.badge_epoch == badge_epoch
                 && c.latency == latency
                 && c.flags == flags
                 && match (&c.language, &language) {
@@ -527,6 +550,7 @@ impl TabList {
                 footer: self.footer.clone(),
                 language,
                 dimensions,
+                badge_epoch,
                 latency,
                 flags,
                 draws,

@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 
 pub mod actions;
+pub mod badges;
 pub mod benchmark;
 pub mod glyphs;
 pub mod hud;

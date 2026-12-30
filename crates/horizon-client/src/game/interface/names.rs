@@ -458,6 +458,19 @@ impl Game<'_> {
                 let shown = text
                     .map(|text| Text::untrusted(text).resolve_legacy())
                     .unwrap_or(shown);
+                let shown = if player {
+                    let badge_uuid = if Some(m.id) == own_id {
+                        self.remote.as_ref().map(|r| r.profile)
+                    } else {
+                        self.remote_player_uuid(m.id)
+                    };
+                    match badge_uuid {
+                        Some(uuid) => horizon_client::tab_list::with_drift_badge(uuid, shown),
+                        None => shown,
+                    }
+                } else {
+                    shown
+                };
                 let mut lines = Vec::new();
                 // EntityRenderer.extractNameTags: the score shows within the
                 // per-entity below-name distance (10 by default), under the name.
