@@ -616,6 +616,8 @@ impl Pvp {
         look.chat.compact = self.chat.compact;
         look.chat.copy = self.chat.copy;
         look.chat.search = self.chat.search;
+        look.chat.history = self.chat.history;
+        look.chat.clear_on_join = self.chat.clear_on_join;
         look.hide_effect_icons = self.hud.effects;
         look.time_of_day = t.time.map(ViewTime::day_time);
         look.weather = t.weather.map(ViewWeather::levels);
@@ -830,7 +832,7 @@ impl Tweaks {
 }
 
 /// Chat options.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChatOptions {
     /// The local time before each message.
     pub timestamps: bool,
@@ -840,6 +842,23 @@ pub struct ChatOptions {
     pub copy: bool,
     /// Ctrl+F in the chat searches the chat's messages.
     pub search: bool,
+    /// Maximum messages kept in each chat history (100 to 16,384).
+    pub history: u32,
+    /// Clear chat history when joining or switching servers.
+    pub clear_on_join: bool,
+}
+
+impl Default for ChatOptions {
+    fn default() -> Self {
+        Self {
+            timestamps: false,
+            compact: false,
+            copy: false,
+            search: false,
+            history: 1000,
+            clear_on_join: true,
+        }
+    }
 }
 
 /// Combat feel (`docs/pvp.md`): how fights look. Legacy draws them as 1.8.9 did; what the
@@ -1298,6 +1317,14 @@ impl Pvp {
             "chatCompact" => self.chat.compact = flag(value, self.chat.compact),
             "chatCopy" => self.chat.copy = flag(value, self.chat.copy),
             "chatSearch" => self.chat.search = flag(value, self.chat.search),
+            "chatHistory" => {
+                self.chat.history = value
+                    .parse::<u32>()
+                    .map_or(self.chat.history, |v| v.clamp(100, 16_384));
+            }
+            "chatClearOnJoin" => {
+                self.chat.clear_on_join = flag(value, self.chat.clear_on_join);
+            }
             "combatFeel" => match value {
                 "legacy" => self.combat.legacy = true,
                 "modern" => self.combat.legacy = false,
@@ -1460,8 +1487,8 @@ impl Pvp {
         let c = &self.chat;
         let _ = write!(
             out,
-            "chatTimestamps:{}\nchatCompact:{}\nchatCopy:{}\nchatSearch:{}\n",
-            c.timestamps, c.compact, c.copy, c.search,
+            "chatTimestamps:{}\nchatCompact:{}\nchatCopy:{}\nchatSearch:{}\nchatHistory:{}\nchatClearOnJoin:{}\n",
+            c.timestamps, c.compact, c.copy, c.search, c.history, c.clear_on_join,
         );
         self.hand.write(out);
         let p = &self.picture;

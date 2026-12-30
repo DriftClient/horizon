@@ -308,7 +308,9 @@ impl Game<'_> {
         self.ui.registries = Default::default();
         self.build_registries();
         self.ui.registries.permission = 0;
-        self.ui.chat.clear();
+        if self.chat_look().clear_on_join {
+            self.ui.chat.clear();
+        }
         self.set_screen(Screen::Playing);
         self.hide_title();
         self.dim = Dim::Overworld;
@@ -618,7 +620,9 @@ impl Game<'_> {
         self.ui.registries = Default::default();
         self.build_registries();
         self.ui.registries.permission = 0;
-        self.ui.chat.clear();
+        if self.chat_look().clear_on_join {
+            self.ui.chat.clear();
+        }
         self.set_screen(Screen::Playing);
         self.title = None;
         self.dim = Dim::Overworld;
