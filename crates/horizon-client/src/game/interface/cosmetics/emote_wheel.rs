@@ -102,6 +102,7 @@ impl OverlayScreen for EmoteWheel {
         match key {
             Key::Escape | Key::Trigger => host.close(),
             Key::Digit(slot) => choose(host, slot as usize),
+            Key::Backspace | Key::Enter => {}
         }
     }
 
@@ -213,6 +214,10 @@ impl Host for Game<'_> {
 
     fn choose(&mut self, id: &str) {
         self.close_overlay();
+        if let Some(screen) = horizon_hooks::screens::engine::find(id) {
+            self.open_overlay_screen(screen);
+            return;
+        }
         self.play_emote(id);
     }
 

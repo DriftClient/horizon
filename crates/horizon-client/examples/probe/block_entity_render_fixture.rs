@@ -33,7 +33,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 /// Every texture the vanilla oracle used gets its own unit square on a small
 /// grid (offsets stay small so f32 UVs keep their precision), so a vertex's
 /// texture and sprite-local UV can be recovered.
-fn fake_sprites(list: &Path) -> Result<(HashMap<String, Rect>, Vec<String>, usize)> {
+fn fake_sprites(list: &Path) -> Result<(horizon_client::hud::SpriteMap, Vec<String>, usize)> {
     let names: Vec<String> = fs::read_to_string(list)?
         .lines()
         .filter(|l| !l.is_empty())

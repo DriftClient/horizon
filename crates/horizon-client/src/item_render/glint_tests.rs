@@ -137,7 +137,7 @@ fn gui_glint_matches_pinned_vanilla_atlas_input() {
             [x, y, x + w, y + h].map(|n| n as f32 / 64.0)
         );
     }
-    let sprites = HashMap::from([
+    let sprites = crate::hud::SpriteMap::from_iter([
         (
             "item/enchanted_book".into(),
             Rect {
@@ -551,7 +551,7 @@ fn external_item_atlas_oracle() {
         renderer
             .prepare_glint_atlas(32768, (if bit == 0 { 0 } else { 2 }, bit))
             .unwrap();
-        let hud_sprites = HashMap::from([
+        let hud_sprites = crate::hud::SpriteMap::from_iter([
             ("item/enchanted_book".into(), missing),
             ("misc/enchanted_glint_item".into(), missing),
         ]);

@@ -1113,7 +1113,7 @@ impl Reason {
     fn component(reason_json: &str, lang: &Language) -> Self {
         match serde_json::from_str::<serde_json::Value>(reason_json) {
             Ok(v) => {
-                let text = json_text(&v, lang);
+                let text = json_text(&coloured(&v), lang);
                 let root = v.as_array().and_then(|a| a.first()).unwrap_or(&v);
                 Self {
                     text: if text.is_empty()
@@ -2782,6 +2782,99 @@ pub fn json_text(v: &serde_json::Value, lang: &Language) -> String {
     out
 }
 
+/// `v` with its colours as the codes older servers write them with, which survive as plain text;
+/// without any, as it is.
+fn coloured(v: &serde_json::Value) -> serde_json::Value {
+    use serde_json::{Value, json};
+    const NAMES: [&str; 16] = [
+        "black",
+        "dark_blue",
+        "dark_green",
+        "dark_aqua",
+        "dark_red",
+        "dark_purple",
+        "gold",
+        "gray",
+        "dark_gray",
+        "blue",
+        "green",
+        "aqua",
+        "red",
+        "light_purple",
+        "yellow",
+        "white",
+    ];
+    const SHADES: [u32; 16] = [
+        0x000000, 0x0000aa, 0x00aa00, 0x00aaaa, 0xaa0000, 0xaa00aa, 0xffaa00, 0xaaaaaa, 0x555555,
+        0x5555ff, 0x55ff55, 0x55ffff, 0xff5555, 0xff55ff, 0xffff55, 0xffffff,
+    ];
+    fn has(v: &Value, depth: usize) -> bool {
+        depth <= 32
+            && match v {
+                Value::Array(all) => all.iter().any(|v| has(v, depth + 1)),
+                Value::Object(o) => {
+                    o.get("color").is_some_and(Value::is_string)
+                        || o.get("extra").is_some_and(|extra| has(extra, depth + 1))
+                }
+                _ => false,
+            }
+    }
+    /// The code of a colour: its own, or for any other shade the nearest one's.
+    fn code(colour: &str) -> Option<char> {
+        let index = NAMES.iter().position(|name| *name == colour).or_else(|| {
+            let rgb = u32::from_str_radix(colour.strip_prefix('#')?, 16).ok()?;
+            let away = |shade: u32| -> i32 {
+                let part = |v: u32, at: u32| (v >> at & 0xff) as i32;
+                [0, 8, 16]
+                    .iter()
+                    .map(|at| (part(shade, *at) - part(rgb, *at)).pow(2))
+                    .sum()
+            };
+            (0..16).min_by_key(|i| away(SHADES[*i]))
+        })?;
+        char::from_digit(index as u32, 16)
+    }
+    fn walk(v: &Value, outer: &str, depth: usize) -> Value {
+        if depth > 32 {
+            return v.clone();
+        }
+        match v {
+            Value::String(text) => Value::String(format!("{outer}{text}")),
+            // The first one's look holds for those after it.
+            Value::Array(all) => {
+                let first = all
+                    .first()
+                    .and_then(|v| v.get("color"))
+                    .and_then(Value::as_str);
+                let inner = first
+                    .and_then(code)
+                    .map_or(outer.to_owned(), |code| format!("\u{a7}r\u{a7}{code}"));
+                Value::Array(all.iter().map(|v| walk(v, &inner, depth + 1)).collect())
+            }
+            Value::Object(o) => {
+                let own = o.get("color").and_then(Value::as_str).and_then(code);
+                let own = own.map_or(outer.to_owned(), |code| format!("\u{a7}r\u{a7}{code}"));
+                let mut alone = o.clone();
+                let extra = alone.remove("extra");
+                let extra = extra
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten();
+                let mut all = vec![Value::Object(alone)];
+                all.extend(extra.map(|v| walk(v, &own, depth + 1)));
+                json!({ "text": own, "extra": all })
+            }
+            other => other.clone(),
+        }
+    }
+    if has(v, 0) {
+        walk(v, "\u{a7}r", 0)
+    } else {
+        v.clone()
+    }
+}
+
 fn append_json_text(v: &serde_json::Value, lang: &Language, out: &mut String, depth: usize) {
     use horizon_protocol::text::{MAX_TEXT, push_capped};
     if depth > 32 || out.len() >= MAX_TEXT {
@@ -3833,6 +3926,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_login_reason_keeps_its_colours() {
+        let raw = r##"{"text":"","extra":[{"text":"Banned","color":"red"},{"text":" by "},{"text":"x","color":"#5554fe"}]}"##;
+        let text = Reason::component(raw, &Language::default()).text;
+        let shown = crate::text::Text::literal(&text).resolve_legacy();
+        assert_eq!(shown.plain(), "Banned by x");
+        let of = |word: &str| {
+            let span = shown.spans.iter().find(|span| span.text.contains(word));
+            span.and_then(|span| span.style.color)
+                .map(|rgb| rgb & 0xff_ffff)
+        };
+        assert_eq!((of("Banned"), of("x")), (Some(0xff5555), Some(0x5555ff)));
+    }
     #[test]
     fn login_reason_array_component_preserves_translate_key() {
         let mut lang = Language::default();

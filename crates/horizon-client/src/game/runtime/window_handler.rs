@@ -101,9 +101,11 @@ impl Game<'_> {
     /// sequence, a `HORIZON_TICK_SCRIPT` scenario or a `record-replay`. While one runs, the keyboard,
     /// mouse and pad at this computer don't reach the game (`locks_out`, `poll_pads`), the window's
     /// focus stays as the run found it (`held_focus`) and its pointer grab stays inside the game
-    /// (`internal_grab`).
+    /// (`internal_grab`). A benchmark that is done and shows its result is one no more.
     pub(super) fn scripted_run(&self) -> bool {
-        self.options.benchmark.is_some() || self.has_scripted_frames()
+        let measures = self.options.benchmark.is_some()
+            && !horizon_hooks::benchmark::engine::shows_result();
+        measures || self.has_scripted_frames()
     }
 
     /// These runs ask for their own frames. Benchmarks use the normal redraw loop.
@@ -424,6 +426,7 @@ impl Game<'_> {
         if self.error.is_none() && self.safe_start_proof.exit() {
             horizon_client::gfx::safe_start::clear(&Self::options_path());
         }
+        self.flush_attached_options();
         self.cancel_export_on_quit();
         self.end_screenshot_sequence(Err("cancelled: the game is closing".into()));
         self.pad_close_output();
@@ -620,8 +623,9 @@ impl ApplicationHandler for Game<'_> {
         let fullscreen = self.settings.fullscreen || self.options.fullscreen;
         let size = self.options.window_size.map(f64::from);
         self.fullscreen = horizon_client::window::FullscreenState::new(fullscreen);
-        let attributes =
-            horizon_client::window::with_icon(Window::default_attributes().with_title("Horizon"));
+        let attributes = horizon_client::window::with_icon(
+            Window::default_attributes().with_title(horizon_client::window::window_title()),
+        );
         // Wayland names the window by its app id, which the horizon.desktop entry matches.
         #[cfg(target_os = "linux")]
         let attributes = winit::platform::wayland::WindowAttributesExtWayland::with_name(

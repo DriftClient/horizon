@@ -119,12 +119,16 @@ impl Loading {
             .map_or([1280, 720], |o| o.window_size)
             .map(f64::from);
         self.fullscreen = horizon_client::window::FullscreenState::new(fullscreen);
-        let attributes =
-            horizon_client::window::with_icon(Window::default_attributes().with_title("Horizon"));
-        // Wayland names the window by its app id, which the horizon.desktop entry matches.
+        let attributes = horizon_client::window::with_icon(
+            Window::default_attributes().with_title(horizon_client::window::window_title()),
+        );
+        // Wayland names the window by its app id, which the desktop entry (horizon.desktop by
+        // default) matches.
         #[cfg(target_os = "linux")]
         let attributes = winit::platform::wayland::WindowAttributesExtWayland::with_name(
-            attributes, "horizon", "horizon",
+            attributes,
+            horizon_client::window::app_id(),
+            horizon_client::window::app_id(),
         );
         // `--offscreen` renders into a texture: its window would only show white.
         let window_step = startup::step("window.create");
@@ -154,23 +158,40 @@ impl Loading {
         // horizon-threads holds it (this crate forbids unsafe code).
         #[cfg(target_os = "windows")]
         // In the fonts given to `menu_style`; with none, the window stays as it is.
-        let boot_paint_stop = hwnd(&window)
+        let boot_paint = hwnd(&window)
             .zip(horizon_client::menu_style::get().fonts)
             .map(|(hwnd, fonts)| {
-                let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-                let repaint_stop = stop.clone();
-                std::thread::spawn(move || {
-                    while !repaint_stop.load(std::sync::atomic::Ordering::Relaxed) {
-                        horizon_threads::boot_paint::paint(
-                            hwnd,
-                            fonts.semibold,
-                            fonts.mono,
-                            &horizon_client::logging::recent_lines(),
-                        );
-                        std::thread::sleep(std::time::Duration::from_millis(300));
+                let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+                let clean = horizon_hooks::widgets::engine::skin().is_some();
+                let title = horizon_client::window::window_title();
+                let handle = std::thread::spawn(move || {
+                    let start = std::time::Instant::now();
+                    let pace = std::time::Duration::from_millis(if clean { 33 } else { 300 });
+                    loop {
+                        if clean {
+                            horizon_threads::boot_paint::paint_clean(
+                                hwnd,
+                                fonts.semibold,
+                                title,
+                                start.elapsed().as_secs_f32(),
+                            );
+                        } else {
+                            horizon_threads::boot_paint::paint(
+                                hwnd,
+                                fonts.semibold,
+                                fonts.mono,
+                                &horizon_client::logging::recent_lines(),
+                            );
+                        }
+                        if !matches!(
+                            stop_rx.recv_timeout(pace),
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                        ) {
+                            break;
+                        }
                     }
                 });
-                stop
+                (stop_tx, handle)
             });
         let offscreen = self.options.as_ref().is_some_and(|o| o.offscreen);
         let boot_step = startup::step("renderer.boot");
@@ -187,8 +208,9 @@ impl Loading {
             Ok(r) => self.renderer = Some(r),
             Err(e) => {
                 #[cfg(target_os = "windows")]
-                if let Some(stop) = &boot_paint_stop {
-                    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                if let Some((stop_tx, handle)) = boot_paint {
+                    drop(stop_tx);
+                    let _ = handle.join();
                 }
                 self.error = Some(e);
                 event_loop.exit();
@@ -196,11 +218,12 @@ impl Loading {
             }
         }
         drop(boot_step);
-        // The wgpu frames take the window over: stop the boot paint thread
-        // before the first one presents.
+        // The wgpu frames take the window over: stop and join the boot paint
+        // thread before the first one presents.
         #[cfg(target_os = "windows")]
-        if let Some(stop) = &boot_paint_stop {
-            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some((stop_tx, handle)) = boot_paint {
+            drop(stop_tx);
+            let _ = handle.join();
         }
 
         self.window = Some(window);
@@ -237,8 +260,13 @@ impl Loading {
             .as_ref()
             .map_or_else(Vec::new, |options| pack_finders::data_packs(&options.mods));
         super::startup_menu::list_menu_mods(&mut self.settings.mods);
-        self.menu
-            .set_root(root, source, &self.settings, additional.into(), &gui.splashes);
+        self.menu.set_root(
+            root,
+            source,
+            &self.settings,
+            additional.into(),
+            &gui.splashes,
+        );
         self.gui = Some(gui);
         self.title_drawn = false;
         horizon_client::ui_theme::reset_atlas();
@@ -327,6 +355,7 @@ impl Loading {
         };
         let mut batch = HudBatch::new(size, self.settings.gui_scale_inputs());
         self.draw_menu(&mut batch);
+        horizon_client::ui::menu_done(&mut batch);
         self.menu.frame_drawn((batch.width, batch.height));
         let mut frame = loading_frame(&batch);
         frame.yaw = self.panorama_rotation.update(
@@ -381,7 +410,12 @@ impl Loading {
                 &loaded.pack,
                 &gui,
                 previous.as_ref(),
-                loaded.renderer_cpu,
+                loaded
+                    .renderer_cpu
+                    .map(|textures| super::loading_window::PreparedUpload {
+                        textures,
+                        glint: None,
+                    }),
                 self.settings.horizon.effective_api(),
                 self.settings.horizon.translucent_batching,
                 self.settings.vsync,

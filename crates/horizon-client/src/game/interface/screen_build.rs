@@ -134,6 +134,8 @@ pub(super) struct PauseLayout {
     /// `(x, y, sprite)`: the friends, other players, report bugs and feedback
     /// icons, in that order (26.4 `PauseScreen.createPauseMenu`).
     pub(super) icons: [(f32, f32, &'static str); 4],
+    /// The height of a button and the size of an icon: vanilla's 20 unless a front has others.
+    pub(super) high: [f32; 2],
 }
 
 /// What `PauseScreen.init` reads and the paused screen can see change while it
@@ -1042,6 +1044,7 @@ mod tests {
                 (221.0, 122.0, "gui/sprites/pause_menu/bug"),
                 (245.0, 122.0, "gui/sprites/pause_menu/feedback"),
             ],
+            high: [20.0; 2],
         };
         state.sync(
             Screen::Paused,
@@ -1067,6 +1070,7 @@ mod tests {
             inputs: PauseInputs::default(),
             buttons: vec![(500.0, 200.0, 204.0, "menu.returnToGame", 0, true)],
             icons: layout.icons,
+            high: [20.0; 2],
         };
         state.sync(
             Screen::Paused,
@@ -1101,6 +1105,7 @@ mod tests {
             },
             buttons: moved.buttons.clone(),
             icons: moved.icons,
+            high: [20.0; 2],
         };
         state.sync(
             Screen::Paused,

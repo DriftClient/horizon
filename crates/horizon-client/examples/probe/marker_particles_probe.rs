@@ -111,7 +111,7 @@ pub fn main() -> Result<()> {
     }
     let mut engine = ParticleEngine::new(
         &horizon_assets::resource_source::ResourceSource::directory(root.to_path_buf()),
-        &HashMap::new(),
+        &Default::default(),
         &Default::default(),
     );
     // One all-of-that-block world per state the tick cases name: the whole

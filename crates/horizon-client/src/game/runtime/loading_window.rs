@@ -22,6 +22,12 @@ pub(super) fn prepare_renderer_textures(
     )
 }
 
+pub(super) struct PreparedUpload {
+    pub textures: horizon_client::gfx::PreparedTextures,
+    /// Device limit and filtering used to lay out the item sprites on the worker.
+    pub glint: Option<(u32, (i32, i32))>,
+}
+
 /// Upload pack textures and create the renderer on the window's device.
 pub(super) fn build_renderer(
     window: Arc<Window>,
@@ -29,7 +35,7 @@ pub(super) fn build_renderer(
     pack: &PackResources,
     gui: &UiResources,
     previous: Option<&Renderer>,
-    prepared: Option<horizon_client::gfx::PreparedTextures>,
+    prepared: Option<PreparedUpload>,
     api: horizon_client::graphics::GraphicsApi,
     translucent_batching: bool,
     vsync: bool,
@@ -51,7 +57,12 @@ pub(super) fn build_renderer(
     // over to the game.
     atlas.font.reset_cache();
     // Made here when the worker did not: the renderer's own fallback has no LabPBR maps.
-    let prepared = Some(prepared.unwrap_or_else(|| prepare_renderer_textures(pack)));
+    let glint = prepared.as_ref().and_then(|upload| upload.glint);
+    let prepared = Some(
+        prepared
+            .map(|upload| upload.textures)
+            .unwrap_or_else(|| prepare_renderer_textures(pack)),
+    );
     let atlas_pixels = atlas.pixels();
     let mut renderer = pollster::block_on(Renderer::new(
         window,
@@ -92,8 +103,11 @@ pub(super) fn build_renderer(
     // waiting for `Game::apply_settings` after the handoff.
     renderer.set_present_mode(vsync, settings.present_mode);
     renderer.hud.install_atlas(&renderer.device, atlas);
-    pack.item_renderer
-        .prepare_glint_atlas(renderer.device.limits().max_texture_dimension_2d, filtering)?;
+    // A settings change or device replacement during staging can invalidate this layout.
+    let maximum = renderer.max_texture_side();
+    if glint != Some((maximum, filtering)) {
+        pack.item_renderer.prepare_glint_atlas(maximum, filtering)?;
+    }
     renderer.set_lines_shader(atlas.lines_shader.as_deref());
     renderer.set_world_text_shaders(&atlas.text_shaders);
     renderer.set_sky_shaders(
@@ -387,6 +401,7 @@ pub(super) fn start_game<'a>(
                 game_dir: std::env::current_dir()?,
                 set: game.options.benchmark_set.clone(),
                 profile: game.options.benchmark_profile,
+                watched: horizon_threads::hotspots::Watched::current("render"),
             },
         );
     }

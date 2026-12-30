@@ -82,6 +82,7 @@ pub(super) fn pick_mob_within(
         if let Some(t) = ray_box(eye, dir, reach, m.bounds())
             && (t > 0.0 || mob_can_be_picked_from_inside(m))
             && best.is_none_or(|b| t < b.1)
+            && camera_root.is_none_or(|root| root_with_parents(m.id, parent_of) != root)
         {
             let point = Vec3::new(
                 eye[0] + dir[0] * t,

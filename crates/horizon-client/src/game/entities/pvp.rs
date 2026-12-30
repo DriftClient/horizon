@@ -4,19 +4,23 @@ use crate::game::{Dim, Game};
 use horizon_client::{
     extras::Corner,
     extras_hud::Corners,
-    hud::{HudBatch, rgba},
+    hud::{HudBatch, pictures::Picture, rgba},
     mesher::Vertex,
     particles::ParticleType,
     pvp::{ChatOptions, Colour, CrosshairCache, Frame},
     pvp_hud::{self, Combo, Durability, Icon, Key, Line, Widget},
     text::Text,
 };
+use horizon_hooks::hud as hooks_hud;
 use std::sync::Arc;
+use std::time::Instant;
 use winit::event::MouseButton;
 
 #[derive(Default)]
 pub(in crate::game) struct PvpState {
     crosshair: CrosshairCache,
+    /// What presenters were last told, and when it was read.
+    readings: Option<(Instant, hooks_hud::Widget)>,
     /// Each armour slot's item, damage and maximum damage, and whether durability is in percent.
     armour: Widget<([Option<(Arc<str>, u32, u32)>; 4], bool)>,
     /// Each effect: id, amplifier, whole seconds left (-1 infinite).
@@ -45,6 +49,8 @@ pub(in crate::game) struct PvpState {
     pub(in crate::game) boxes: Vec<(pvp_hud::WidgetId, [f32; 4])>,
     /// The HUD editor, while it is open.
     pub(in crate::game) editor: Option<crate::game::hud_editor::HudEditor>,
+    /// Pictures a presenter keeps, by its numbers.
+    pictures: std::collections::HashMap<u32, Arc<Picture>>,
     /// The open chat's box holds a chat search's query (Ctrl+F).
     pub(in crate::game) chat_search: bool,
     /// What the chat box held when the search borrowed it.
@@ -78,20 +84,106 @@ const ARROWS: [&str; 3] = [
 ];
 
 impl Game<'_> {
-    /// Whether the custom crosshair replaces vanilla's sprite.
-    pub(in crate::game) fn custom_crosshair(&self) -> bool {
-        self.settings.extras.pvp.crosshair.custom
-    }
-    /// The custom crosshair, centred where vanilla's 15x15 sprite is (`Hud.extractCrosshair`):
-    /// its outline in black, then the shape, inverting what is under it when its colour is
-    /// `Inverted`. The runs are cached, so a frame only adds their quads.
-    pub(in crate::game) fn draw_custom_crosshair(&mut self, batch: &mut HudBatch, w: i32, h: i32) {
-        let mut c = self.settings.extras.pvp.crosshair;
-        if let Some(hover) = c.hover
-            && self.crosshair_living() == Some(true)
-        {
-            c.colour = hover;
+    /// Reuse the game's reach and occlusion checks. Never mark an invisible mob.
+    fn crosshair_tint(&self) -> Option<Colour> {
+        let c = self.settings.extras.pvp.crosshair;
+        if (c.hover.is_none() && c.passive.is_none()) || self.crosshair_living() != Some(true) {
+            return None;
         }
+        let (index, distance, _) = self.mob_hit()?;
+        let mob = self.mobs.get(index)?;
+        if mob.invisible
+            || mob.has_effect("minecraft:invisibility")
+            || self
+                .armor_stand_hit()
+                .is_some_and(|(_, d, _)| d <= distance)
+        {
+            return None;
+        }
+        if mob.is_enemy() || &*mob.kind.id == "minecraft:player" {
+            c.hover
+        } else {
+            c.passive
+        }
+    }
+
+    /// Return true when the first vanilla draw was replaced. For pack sprites
+    /// adjust the original draw so pack changes and atlas scaling still apply.
+    pub(in crate::game) fn draw_custom_crosshair(
+        &mut self,
+        batch: &mut HudBatch,
+        w: i32,
+        h: i32,
+        sprite: &mut horizon_client::hud_layout::GuiDraw,
+    ) -> bool {
+        use horizon_client::hud_layout::{Blend, GuiDraw};
+        let mut c = self.settings.extras.pvp.crosshair;
+        let drawn = horizon_hooks::look::engine::crosshair();
+        if !c.custom && drawn.is_none() {
+            return false;
+        }
+        let tint = self.crosshair_tint();
+        if c.custom && c.pack {
+            if let GuiDraw::Sprite {
+                x,
+                y,
+                w: width,
+                h: height,
+                color,
+                blend,
+                ..
+            } = sprite
+            {
+                let size = i32::from(c.pack_size);
+                *x = (w - size) / 2;
+                *y = (h - size) / 2;
+                *width = size;
+                *height = size;
+                if !c.invert || tint.is_some() {
+                    *blend = Blend::Textured;
+                }
+                if let Some(tint) = tint {
+                    *color = tint.argb();
+                }
+            }
+            return false;
+        }
+        if let Some(drawn) = drawn {
+            let half = drawn.side as f32 * drawn.unit / 2.0;
+            // Around the middle of vanilla's sprite.
+            let (left, top) = (
+                ((w - 15) / 2) as f32 + 7.5 - half,
+                ((h - 15) / 2) as f32 + 7.5 - half,
+            );
+            // Combine adjacent ink so even a filled 63-square costs one quad per row.
+            for (row, pixels) in drawn.pixels.chunks_exact(drawn.side).enumerate() {
+                let mut column = 0;
+                for run in pixels.chunk_by(|a, b| a == b) {
+                    let x = left + column as f32 * drawn.unit;
+                    column += run.len();
+                    if run[0] >> 24 == 0 {
+                        continue;
+                    }
+                    let y = top + row as f32 * drawn.unit;
+                    let width = run.len() as f32 * drawn.unit;
+                    let inverted = run[0] == horizon_hooks::look::INVERT;
+                    if inverted && c.invert && tint.is_none() {
+                        batch.fill_native(
+                            &self.gui.atlas,
+                            [x, y, width, drawn.unit],
+                            u32::MAX,
+                            horizon_client::hud::Blend::Invert,
+                        );
+                    } else {
+                        let base = if inverted { u32::MAX } else { run[0] };
+                        let [a, r, g, b] = tint.map_or(base, Colour::argb).to_be_bytes();
+                        batch.fill(&self.gui.atlas, x, y, width, drawn.unit, rgba(r, g, b, a));
+                    }
+                }
+            }
+            return true;
+        }
+        c.colour = tint.unwrap_or(c.colour);
         let (cx, cy) = ((w - 15) / 2 + 7, (h - 15) / 2 + 7);
         let atlas = &self.gui.atlas;
         let (shape, rim) = self.pvp.crosshair.runs(&c);
@@ -108,10 +200,11 @@ impl Game<'_> {
             fill(batch, run, rgba(0, 0, 0, 255), false);
         }
         let [a, r, g, b] = c.colour.argb().to_be_bytes();
-        let invert = c.colour == Colour::Inverted;
+        let invert = c.invert && c.colour == Colour::Inverted;
         for run in shape {
             fill(batch, run, rgba(r, g, b, a), invert);
         }
+        true
     }
     /// The block outline's fill: each box of the targeted block's shape (`getShape`, the boxes
     /// the outline's edges come from) as translucent faces drawn after translucent terrain,
@@ -231,9 +324,21 @@ impl Game<'_> {
     // keeps working when PvP & HUD leaves it (docs/layers.md, plan M5). The HUD editor
     // (`hud_editor.rs`) reads the widgets.
 
-    /// Combat feel Legacy's pictures: 1.8.9's sword block, flat item pose and hand swing.
+    /// Combat feel Legacy's pictures: 1.8.9's flat item pose.
     pub(in crate::game) fn pvp_legacy_look(&self) -> bool {
-        self.legacy_pose()
+        self.legacy_pose()[0]
+    }
+    /// Its sword block.
+    pub(in crate::game) fn pvp_legacy_block(&self) -> bool {
+        self.legacy_pose()[1]
+    }
+    /// Its hand, which doesn't dip after a hit.
+    pub(in crate::game) fn pvp_legacy_swing(&self) -> bool {
+        self.legacy_pose()[2]
+    }
+    /// A hit's swing takes as long as the attack cooldown.
+    pub(in crate::game) fn pvp_paced_swing(&self) -> bool {
+        self.swing_paced()
     }
     /// Combat feel Legacy hides the attack indicator unless the player keeps it.
     pub(in crate::game) fn pvp_hides_attack_indicator(&self) -> bool {
@@ -304,11 +409,21 @@ impl Game<'_> {
         let now = self.started.elapsed().as_secs_f64();
         self.pvp.combo.attacked(id, now);
         self.pvp.reach.hit(distance, now);
+        if let (Some(eye), Some(player)) = (self.eye_position(), &self.player) {
+            let along = crate::game::view_vector(player.yaw, player.pitch);
+            let critical = self.critical_attack(1.0);
+            horizon_hooks::shaders::engine::happened(
+                horizon_hooks::shaders::Event::Attack { critical },
+                std::array::from_fn(|i| eye[i] + along[i] * distance),
+            );
+        }
     }
     /// A mouse press, counted for clicks per second while playing with a widget that shows them.
     pub(in crate::game) fn pvp_click(&mut self, button: MouseButton) {
         let hud = &self.settings.extras.pvp.hud;
-        if !(hud.cps || hud.keys) || self.screen != crate::game::Screen::Playing {
+        // A presenter may show the clicks anywhere.
+        let shown = hud.cps || hud.keys || horizon_hooks::hud::engine::presenter().is_some();
+        if !shown || self.screen != crate::game::Screen::Playing {
             return;
         }
         let i = match button {
@@ -345,9 +460,13 @@ impl Game<'_> {
     /// lines only when what it shows changed.
     pub(in crate::game) fn draw_pvp_hud(&mut self, batch: &mut HudBatch, corners: &mut Corners) {
         let hud = self.settings.extras.pvp.hud;
+        let presenter = horizon_hooks::hud::engine::presenter();
         if self.player.is_none() || !hud.any() {
             // The editor frames only what was drawn.
             self.pvp.boxes.clear();
+            if let Some(presenter) = presenter.filter(|_| self.player.is_some()) {
+                self.present(presenter, batch, &[], Vec::new());
+            }
             return;
         }
         // What each widget shows, read before its cache is borrowed.
@@ -653,6 +772,30 @@ impl Game<'_> {
                 p.speed_shown.size,
             ),
         ];
+        if let Some(presenter) = presenter {
+            let on = widgets.iter().filter(|w| w.1);
+            let icons = on
+                .clone()
+                .map(|w| w.3.iter().map(|line| line.icon.clone()).collect())
+                .collect::<Vec<Vec<Icon>>>();
+            let mut shown = on
+                .map(|w| hooks_hud::Widget {
+                    id: w.0.name(),
+                    lines: w.3.iter().map(hook_line).collect(),
+                    keys: Vec::new(),
+                })
+                .collect::<Vec<_>>();
+            if hud.keys {
+                shown.push(hooks_hud::Widget {
+                    id: W::Keys.name(),
+                    lines: Vec::new(),
+                    keys: self.hook_keys(),
+                });
+            }
+            self.pvp.boxes = boxes;
+            self.present(presenter, batch, &shown, icons);
+            return;
+        }
         // The editor shows a widget with nothing to show yet by its name.
         let editing = self.hud_editing();
         for (id, on, corner, lines, size) in widgets {
@@ -686,6 +829,221 @@ impl Game<'_> {
             }
         }
         self.pvp.boxes = boxes;
+    }
+    /// The keystrokes as a presenter gets them.
+    fn hook_keys(&self) -> Vec<hooks_hud::WidgetKey> {
+        let k = &self.pvp.keys;
+        let clicks = |i: usize| k.cps.lines.get(i).map(|line| line.text.plain());
+        Key::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(i, key)| hooks_hud::WidgetKey {
+                label: k.labels.get(i).map(|l| l.0.plain()).unwrap_or_default(),
+                held: k.held[i],
+                clicks: match key {
+                    Key::Attack => clicks(0),
+                    Key::Use => clicks(1),
+                    _ => None,
+                },
+            })
+            .collect()
+    }
+    /// Lets `presenter` draw the widgets; `icons` are their lines' pictures.
+    /// The living thing under the crosshair within reach: its name, health and most health. One
+    /// that is invisible is left out, so this never tells of what the player can't see.
+    fn target_seen(&self) -> Option<(String, f32, f32)> {
+        if self.crosshair_living() != Some(true) {
+            return None;
+        }
+        let (index, ..) = self.mob_hit()?;
+        let mob = self.mobs.get(index)?;
+        let id = mob.id as i32;
+        if mob.invisible || mob.has_effect("minecraft:invisibility") {
+            return None;
+        }
+        let player = || {
+            let remote = self.remote.as_ref()?;
+            let (_, uuid) = remote
+                .level_players
+                .iter()
+                .find(|(own, _)| **own == id)?;
+            remote.tab_name(uuid)
+        };
+        let own = mob.custom_name_text.as_ref().map(Text::plain);
+        let name = own.or_else(player).unwrap_or_else(|| {
+            let (namespace, path) = mob
+                .kind
+                .id
+                .split_once(':')
+                .unwrap_or(("minecraft", &mob.kind.id));
+            let known = self
+                .pack
+                .names
+                .display_get(&format!("entity.{namespace}.{path}"));
+            known.unwrap_or_else(|| path.replace('_', " "))
+        });
+        let most = horizon_client::mobs::finalize::max_health(mob).max(1.0);
+        Some((name, mob.health.max(0.0), most))
+    }
+    /// Everything a presenter can put in words of its own, as one widget named `readings`: a line
+    /// for each, its name and in `detail` its value. What F3 hides when it is reduced
+    /// (`reducedDebugInfo`) is left out.
+    fn readings(&mut self) -> hooks_hud::Widget {
+        let now = self.started.elapsed().as_secs_f64();
+        let mut lines = Vec::new();
+        let mut add = |name: &str, value: String| {
+            lines.push(hooks_hud::WidgetLine {
+                icon: false,
+                text: name.to_owned(),
+                detail: Some(value),
+                colour: u32::MAX,
+            });
+        };
+        if let Some(name) = &self.options.player_name {
+            add("username", name.clone());
+        }
+        add("fps", format!("{:.0}", self.fps));
+        for (i, name) in ["left", "right"].into_iter().enumerate() {
+            add(name, self.pvp.clicks[i].per_second(now).to_string());
+        }
+        add("combo", self.pvp.combo.count(now).to_string());
+        if let Some(reach) = self.pvp.reach.hundredths(now) {
+            add("reach", pvp_hud::hundredths(reach).to_string());
+        }
+        let multiplayer = self.remote.is_some() && !self.has_singleplayer_server();
+        if let Some(ms) = self.own_latency().filter(|&ms| ms > 0 && multiplayer) {
+            add("ping", ms.to_string());
+        }
+        if let Some(address) = self.last_server.address().filter(|_| multiplayer) {
+            add(
+                "server",
+                horizon_client::net::shown_address(address).to_string(),
+            );
+        }
+        if let Some(remote) = self.remote.as_ref().filter(|_| multiplayer) {
+            add("players", remote.listed_player_count().to_string());
+        }
+        // The lowest one comes first.
+        let packs = &self.settings.resource_packs;
+        let packs = packs.iter().rev().filter_map(|id| id.strip_prefix("file/"));
+        let packs: Vec<_> = packs
+            .map(|name| name.strip_suffix(".zip").unwrap_or(name))
+            .collect();
+        if let Some(first) = packs.first() {
+            add("pack", (*first).to_owned());
+            add("packs", packs.join(", "));
+        }
+        let position = self.player.as_ref().map(|p| p.position);
+        if let Some(at) = position {
+            let speed = if self.settings.extras.pvp.hud.speed {
+                self.pvp.speed_shown.next
+            } else {
+                self.pvp.speed.sample(at.x, at.z, now)
+            };
+            add("speed", pvp_hud::tenths(speed).to_string());
+        }
+        if let Some(at) = position.filter(|_| !self.reduced_debug_info()) {
+            for (name, v) in [("x", at.x), ("y", at.y), ("z", at.z)] {
+                add(name, format!("{:.0}", v.floor()));
+                add(&format!("{name}.1"), format!("{v:.1}"));
+            }
+            let facing = pvp_hud::facing(self.yaw);
+            let key = format!("horizon.pvp.hud.direction.{facing}");
+            add("facing", horizon_client::lang::get_or(&key, facing));
+            add(
+                "yaw",
+                format!("{:.1}", (self.yaw + 180.0).rem_euclid(360.0) - 180.0),
+            );
+            add("pitch", format!("{:.1}", self.pitch));
+            let biome = self.biome_at([at.x, at.y, at.z]);
+            let key = format!("biome.{}", biome.replace(':', "."));
+            let plain = || biome.rsplit(':').next().unwrap_or(biome).replace('_', " ");
+            let name = self.pack.names.display_get(&key).unwrap_or_else(plain);
+            add("biome", name);
+        }
+        if let Some(p) = &self.player {
+            add("health", format!("{:.0}", p.health.health().ceil()));
+            add("food", p.health.food.food.to_string());
+            add("saturation", format!("{:.1}", p.health.food.saturation));
+        }
+        if let Some((name, health, most)) = self.target_seen() {
+            add("target", name);
+            add("target.health", format!("{health:.1}"));
+            add("target.max", format!("{most:.0}"));
+        }
+        add("day", (self.world.day_time.div_euclid(24000)).to_string());
+        // The sun is highest at 6000, noon.
+        let minutes = (self.world.day_time.rem_euclid(24000) + 6000) % 24000 * 60 / 1000;
+        add("time", format!("{:02}:{:02}", minutes / 60, minutes % 60));
+        if let Some(stack) = self.held() {
+            let max = self.items().stack_max_damage(stack);
+            if max > 0 {
+                add("durability", max.saturating_sub(stack.damage).to_string());
+                add("durability.max", max.to_string());
+            }
+        }
+        let clock = chrono::Local::now();
+        add("clock", clock.format("%H:%M").to_string());
+        add("clock.s", clock.format("%H:%M:%S").to_string());
+        hooks_hud::Widget {
+            id: "readings",
+            lines,
+            keys: Vec::new(),
+        }
+    }
+    fn present(
+        &mut self,
+        presenter: &dyn hooks_hud::Presenter,
+        batch: &mut HudBatch,
+        widgets: &[hooks_hud::Widget],
+        icons: Vec<Vec<Icon>>,
+    ) {
+        /// Text needs no more than this many frames a second, however fast the game draws.
+        const REST: std::time::Duration = std::time::Duration::from_millis(8);
+        let (made, readings) = match self.pvp.readings.take() {
+            Some((made, kept)) if made.elapsed() < REST => (made, kept),
+            _ => (Instant::now(), self.readings()),
+        };
+        let mut widgets = widgets.to_vec();
+        widgets.push(readings);
+        let image = self.hud_image.take();
+        let pictures = std::mem::take(&mut self.pvp.pictures);
+        let mut stage = PresenterStage {
+            game: self,
+            batch,
+            icons,
+            image,
+            pictures,
+        };
+        presenter.draw(&widgets, &mut stage);
+        let (image, pictures) = (stage.image, stage.pictures);
+        self.hud_image = image;
+        self.pvp.pictures = pictures;
+        self.pvp.readings = widgets.pop().map(|readings| (made, readings));
+    }
+    /// A widget line's picture at `size` GUI pixels.
+    fn draw_widget_icon(&self, batch: &mut HudBatch, icon: &Icon, [x, y]: [f32; 2], size: f32) {
+        let start = batch.vertices.len();
+        match icon {
+            Icon::None => return,
+            Icon::Armour(i) => {
+                if let Some(stack) = &self.armor[usize::from(*i)] {
+                    self.draw_item_model(batch, stack, x, y);
+                }
+            }
+            Icon::Slot(slot) => {
+                if let Some(stack) = self.stack_in(*slot) {
+                    self.draw_item_model(batch, stack, x, y);
+                }
+            }
+            Icon::Sprite(name) => {
+                if let Some(r) = self.gui.atlas.sprite_or_missing(name) {
+                    batch.rect_uv(x, y, icon.size(), icon.size(), r, u32::MAX);
+                }
+            }
+        }
+        let scale = size / icon.size();
+        batch.scale_since(start, x, y, scale, scale);
     }
     /// Where a widget of `size` goes at its `place`'s scale: where the player put it, else in
     /// its corner (unless a mod hides that corner). `[x, y, w, h]`, scaled.
@@ -867,6 +1225,82 @@ impl Game<'_> {
         }
         if sw != w {
             batch.scale_since(start, x, y, sw / w, sw / w);
+        }
+    }
+}
+
+/// A widget's line as a presenter gets it.
+fn hook_line(line: &Line) -> hooks_hud::WidgetLine {
+    hooks_hud::WidgetLine {
+        icon: !matches!(line.icon, Icon::None),
+        text: line.text.plain(),
+        detail: line.detail.as_ref().map(Text::plain),
+        colour: line.colour,
+    }
+}
+
+struct PresenterStage<'g, 'a> {
+    game: &'a Game<'g>,
+    batch: &'a mut HudBatch,
+    icons: Vec<Vec<Icon>>,
+    image: Option<Arc<Picture>>,
+    pictures: std::collections::HashMap<u32, Arc<Picture>>,
+}
+
+impl hooks_hud::Stage for PresenterStage<'_, '_> {
+    fn size(&self) -> (f32, f32) {
+        (self.batch.width, self.batch.height)
+    }
+    fn scale(&self) -> f32 {
+        self.batch.scale
+    }
+    fn covered(&self) -> bool {
+        self.game.debug
+    }
+    fn keep_picture(&mut self, id: u32, width: u32, height: u32, pixels: &[u8]) {
+        if let Some(image) = Picture::from_rgba(width, height, pixels.to_vec()) {
+            self.pictures.insert(id, image);
+        }
+    }
+    fn drop_picture(&mut self, id: u32) {
+        self.pictures.remove(&id);
+    }
+    fn picture(&mut self, id: u32, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32) -> bool {
+        let Some(image) = self.pictures.get(&id) else {
+            return false;
+        };
+        let [a, r, g, b] = argb.to_be_bytes();
+        self.batch.picture_quad(image, points, uv, rgba(r, g, b, a));
+        true
+    }
+    fn cursor(&self) -> Option<(f32, f32)> {
+        (self.game.screen == crate::game::Screen::Chat).then(|| self.game.cursor.input())
+    }
+    fn set_image(&mut self, width: u32, height: u32, pixels: &[u8]) {
+        if let Some(image) = Picture::from_rgba(width, height, pixels.to_vec()) {
+            self.image = Some(image);
+        }
+    }
+    fn share_image(&mut self, sheet: &horizon_hooks::pictures::Sheet<'_>) {
+        if let Some(image) = Picture::shared(sheet) {
+            self.image = Some(image);
+        }
+    }
+    fn has_image(&self) -> bool {
+        self.image.is_some()
+    }
+    fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32) {
+        if let Some(image) = &self.image {
+            let [a, r, g, b] = argb.to_be_bytes();
+            self.batch.picture_quad(image, points, uv, rgba(r, g, b, a));
+        }
+    }
+    fn pane(&mut self, pane: &horizon_hooks::shaders::Pane) {
+        self.batch.pane(pane);
+    }
+    fn icon(&mut self, widget: usize, line: usize, x: f32, y: f32, size: f32) {
+        if let Some(icon) = self.icons.get(widget).and_then(|w| w.get(line)) {
+            self.game.draw_widget_icon(self.batch, icon, [x, y], size);
         }
     }
 }

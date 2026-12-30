@@ -1495,11 +1495,12 @@ impl Game<'_> {
         // while a screen is open.
         let ctrl = self.has_control_down_with_quirk();
         let shift = self.has_shift_down();
-        // PvP & HUD's chat search: Ctrl+F starts and stops it, Enter stops it (sends nothing).
+        // PvP & HUD's chat search: Ctrl+F starts and stops it, Enter and Escape stop it (and
+        // send nothing).
         if self.pvp_chat().search
             && match key {
                 KeyCode::KeyF => ctrl,
-                KeyCode::Enter | KeyCode::NumpadEnter => self.pvp.chat_search,
+                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape => self.pvp.chat_search,
                 _ => false,
             }
         {
@@ -1702,6 +1703,11 @@ impl Game<'_> {
     }
     pub(super) fn chat_click(&mut self) {
         let cursor = self.cursor.input();
+        // The HUD's presenter lies under the chat's box and over nothing else.
+        let presenter = horizon_hooks::hud::engine::presenter();
+        if presenter.is_some_and(|presenter| presenter.click(cursor)) {
+            return;
+        }
         let height = self.renderer.as_ref().map_or(720.0, |r| {
             HudBatch::new(
                 [r.config.width, r.config.height],
@@ -1729,6 +1735,15 @@ impl Game<'_> {
                 self.wake_up(false, true);
                 return;
             }
+        }
+        if self
+            .ui
+            .chat_screen
+            .as_ref()
+            .is_some_and(|s| s.search_button_at(cursor.0 as f64, cursor.1 as f64))
+        {
+            self.toggle_chat_search();
+            return;
         }
         if let Some(screen) = self.ui.chat_screen.as_mut() {
             if screen.click(&m, &c, cursor.0 as f64, cursor.1 as f64) {
@@ -1932,6 +1947,14 @@ impl Game<'_> {
             self.run_command(command);
         }
     }
+    /// Ends PvP & HUD's chat search; whether there was one.
+    pub(super) fn end_chat_search(&mut self) -> bool {
+        let searching = self.pvp.chat_search && self.ui.chat_screen.is_some();
+        if searching {
+            self.toggle_chat_search();
+        }
+        searching
+    }
     /// PvP & HUD's chat search on or off. The box holds the query: what was typed is put aside
     /// when the search starts and comes back when it stops.
     fn toggle_chat_search(&mut self) {
@@ -2114,6 +2137,7 @@ impl Game<'_> {
             .ui
             .chat_opened
             .map_or(0, |t| t.elapsed().as_millis() as u64);
+        screen.set_search(self.pvp_chat().search.then_some(self.pvp.chat_search));
         let draws = screen.draw(&m, mouse, blink, background);
         self.ui.chat_screen = Some(screen);
         let tooltip = horizon_client::screen_draw::paint(batch, &self.gui.atlas, &draws);
@@ -3697,7 +3721,7 @@ mod tests {
         // The missing-glyph metrics measure without game assets.
         let font = Font::load(
             &horizon_assets::resource_source::ResourceSource::default(),
-            &HashMap::new(),
+            &horizon_client::hud::SpriteMap::default(),
             &[],
             (1, 1),
             (0, 0),

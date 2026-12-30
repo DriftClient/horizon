@@ -31,9 +31,24 @@ impl Game<'_> {
             horizon_hooks::look::update(change);
         }
     }
-    /// 1.8.9's pictures of a fight: the sword block, the flat item pose and the hand swing.
-    pub(super) fn legacy_pose(&self) -> bool {
-        self.look().legacy_pose
+    /// 1.8.9's pictures of a fight, each on its own: the flat item pose, the sword block and the
+    /// hand that doesn't dip after a hit.
+    pub(super) fn legacy_pose(&self) -> [bool; 3] {
+        let look = self.look();
+        [look.legacy_pose, look.legacy_block, look.legacy_swing]
+    }
+    /// A hit's swing takes as long as the attack cooldown.
+    pub(super) fn swing_paced(&self) -> bool {
+        self.look().paced_swing
+    }
+    /// How far one sees under water and in lava, in blocks; 0 leaves it to the game.
+    pub(super) fn fluid_sight(&self) -> [f32; 2] {
+        let look = self.look();
+        [look.water_sight, look.lava_sight]
+    }
+    /// Dropped items lie on the ground.
+    pub(super) fn items_lie(&self) -> bool {
+        self.look().items_lie
     }
     pub(super) fn attack_indicator_hidden(&self) -> bool {
         self.look().hide_attack_indicator
@@ -70,7 +85,10 @@ impl Game<'_> {
     /// Lava's fog as with fire resistance, and water's as fully adapted.
     pub(super) fn clear_fluids(&self) -> (bool, bool) {
         let look = self.look();
-        (look.clear_lava, look.clear_water)
+        let seat = horizon_hooks::seat();
+        let lava = look.clear_lava && !horizon_hooks::policy::held(seat, "clear-lava");
+        let water = look.clear_water && !horizon_hooks::policy::held(seat, "clear-water");
+        (lava, water)
     }
     /// The chat's extras: Ctrl+F search, copy on click, timestamps, repeats counted.
     pub(super) fn chat_look(&self) -> Chat {

@@ -12,8 +12,18 @@ use horizon_client::{
     hud::{HudBatch, MINIMAP_SPRITE},
     minimap::{self, Layer, Minimap, View},
 };
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 use winit::event::MouseButton;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FreelookState {
+    pub(super) yaw: f32,
+    pub(super) pitch: f32,
+    previous_camera: horizon_client::camera::CameraType,
+}
 
 #[derive(Default)]
 pub(super) struct ExtrasState {
@@ -22,11 +32,49 @@ pub(super) struct ExtrasState {
     mouse: [bool; 2],
     cps: [Cps; 2],
     minimap: Minimap,
+    /// The options last given to `horizon_hooks::options`, with toggle sprint and sneak
+    /// and the language.
+    published: Option<(horizon_client::extras::Extras, bool, bool, String)>,
+    /// When `horizon_hooks::options` last changed something the files do not have yet.
+    unsaved: Option<Instant>,
     /// The dimension the minimap's tiles belong to.
     minimap_dim: Option<Dim>,
     /// Captured before pre listeners; shared by the draw and post listeners.
     pub(super) frame_partial_ticks: Option<(f32, f32)>,
+    /// Active scrolled zoom factor while holding the zoom key.
+    zoom_wheel_level: Option<f32>,
+    /// Active freelook camera state while perspective freelook is active.
+    pub(super) freelook: Option<FreelookState>,
+    /// Last frame's raw perspective key state (for toggle edge detection).
+    perspective_key_down: bool,
+    /// Whether perspective freelook is toggled on.
+    perspective_toggled: bool,
 }
+
+fn next_freelook_active(
+    allowed: bool,
+    toggle_mode: bool,
+    key_down: bool,
+    was_down: bool,
+    was_toggled: bool,
+) -> (bool, bool) {
+    if !allowed {
+        return (false, false);
+    }
+    if toggle_mode {
+        let just_pressed = key_down && !was_down;
+        let toggled = if just_pressed {
+            !was_toggled
+        } else {
+            was_toggled
+        };
+        (toggled, toggled)
+    } else {
+        (key_down, false)
+    }
+}
+/// How long options changed through `horizon_hooks::options` rest before they are saved.
+const OPTIONS_REST: Duration = Duration::from_millis(500);
 /// CPU time the minimap's tiles may take per frame.
 const MINIMAP_BUDGET: Duration = Duration::from_micros(300);
 
@@ -88,6 +136,7 @@ impl Game<'_> {
         // A clear a mod asked for (in this frame's `RenderFrameEvent.Pre`, or after the last
         // frame was drawn) lands before this frame's particles are drawn, paused or not.
         self.apply_mod_particle_clear();
+        self.attached_options();
         self.pvp_frame();
         self.recipes_received_now();
     }
@@ -183,9 +232,188 @@ impl Game<'_> {
     /// A mod's zoom in effect (`native_zoom`): (factor, smooth, turning
     /// scale); none is 1.
     fn zoom_now(&self) -> (f32, bool, f64) {
-        self.native_zoom_now().map_or((1.0, true, 1.0), |z| {
-            (z.factor, z.smooth, f64::from(z.turn))
+        if let Some(z) = self.native_zoom_now() {
+            return (z.factor, z.smooth, f64::from(z.turn));
+        }
+        self.built_in_zoom().unwrap_or((1.0, true, 1.0))
+    }
+    fn built_in_zoom_active(&self) -> bool {
+        let e = &self.settings.extras;
+        horizon_hooks::options::engine::attached()
+            && e.zoom
+            && !horizon_hooks::policy::held(horizon_hooks::seat(), "zoom")
+            && self.screen == Screen::Playing
+            && horizon_client::keybinds::key_code(&e.zoom_key)
+                .is_some_and(|key| self.keys.raw(&key))
+    }
+    /// The zoom an executable that shows the options itself offers (`horizon_hooks::options`),
+    /// while its key is held.
+    fn built_in_zoom(&self) -> Option<(f32, bool, f64)> {
+        let e = &self.settings.extras;
+        self.built_in_zoom_active().then(|| {
+            let base = f32::from(e.zoom_level.max(1));
+            let factor = self.extras.zoom_wheel_level.unwrap_or(base);
+            let turn = if e.zoom_sensitivity {
+                1.0 / f64::from(factor)
+            } else {
+                1.0
+            };
+            (factor, e.zoom_smooth, turn)
         })
+    }
+    /// Adjust active zoom magnification with the mouse wheel. Returns true when consumed.
+    pub(super) fn built_in_zoom_scroll(&mut self, wheel: i32) -> bool {
+        if !self.built_in_zoom_active() {
+            self.extras.zoom_wheel_level = None;
+            return false;
+        }
+        if !self.settings.extras.zoom_scroll || wheel == 0 {
+            return false;
+        }
+        let base = f32::from(self.settings.extras.zoom_level.max(1));
+        let current = self.extras.zoom_wheel_level.unwrap_or(base);
+        self.extras.zoom_wheel_level = Some(next_zoom_level(current, wheel));
+        true
+    }
+    pub(super) fn clear_zoom_wheel(&mut self) {
+        self.extras.zoom_wheel_level = None;
+    }
+    /// Keep freelook state aligned with the key (hold or toggle), open screen, and server policy.
+    pub(super) fn sync_freelook(&mut self) {
+        if !self.built_in_zoom_active() {
+            self.extras.zoom_wheel_level = None;
+        }
+        let e = &self.settings.extras;
+        let key_down = horizon_client::keybinds::key_code(&e.perspective_key)
+            .is_some_and(|key| self.keys.raw(&key));
+        let was_down = self.extras.perspective_key_down;
+        self.extras.perspective_key_down = key_down;
+        let allowed = horizon_hooks::options::engine::attached()
+            && e.perspective
+            && !horizon_hooks::policy::held(horizon_hooks::seat(), "perspective")
+            && self.screen == Screen::Playing
+            && !self.replay.playing()
+            && !self.studio.flying();
+        let (wants, toggled) = next_freelook_active(
+            allowed,
+            e.perspective_mode == "toggle",
+            key_down,
+            was_down,
+            self.extras.perspective_toggled,
+        );
+        self.extras.perspective_toggled = toggled;
+        if wants {
+            if self.extras.freelook.is_none() {
+                let previous_camera = self.camera_type;
+                self.extras.freelook = Some(FreelookState {
+                    yaw: self.yaw,
+                    pitch: self.pitch,
+                    previous_camera,
+                });
+                if previous_camera.is_first_person() {
+                    self.apply_camera_type(horizon_client::camera::CameraType::ThirdPersonBack);
+                }
+            }
+        } else {
+            self.reset_freelook();
+        }
+    }
+    pub(super) fn reset_freelook(&mut self) {
+        self.extras.perspective_toggled = false;
+        if let Some(state) = self.extras.freelook.take() {
+            self.apply_camera_type(state.previous_camera);
+        }
+    }
+    fn save_attached_options(&mut self) {
+        self.extras.unsaved = None;
+        self.settings.save(&Self::options_path());
+    }
+    /// The game closes: what [`Self::attached_options`] has not written yet.
+    pub(in crate::game) fn flush_attached_options(&mut self) {
+        if horizon_hooks::options::engine::take_save() || self.extras.unsaved.is_some() {
+            self.save_attached_options();
+        }
+    }
+    /// `horizon_hooks::options`: the changes the executable asked for, checked by the file's own
+    /// parser, and the values in effect.
+    fn attached_options(&mut self) {
+        use horizon_hooks::options::engine;
+        if !engine::attached() || self.serving() {
+            return;
+        }
+        if let Some(last) = self.items().registry_order.last() {
+            let named =
+                |id: &std::sync::Arc<str>| (id.to_string(), self.pack.names.display_item(id));
+            if !engine::lists_items(&named(last)) {
+                engine::publish_items(self.items().registry_order.iter().map(named).collect());
+            }
+        }
+        let asked = engine::take();
+        if !asked.is_empty() {
+            let mut text = self.settings.extras.serialize();
+            for (key, value) in &asked {
+                let on = value == "true";
+                match key.as_str() {
+                    "toggleSprint" => self.settings.toggle_sprint = on,
+                    "toggleCrouch" => self.settings.toggle_crouch = on,
+                    // A key mapping by its own name; the controls check what it may be.
+                    name if name.starts_with("key.") => {
+                        let known = value == "key.keyboard.unknown"
+                            || horizon_client::keybinds::key_code(value).is_some();
+                        if known {
+                            self.settings.keys.set(name, value);
+                            self.settings.keys.sync_action_bindings();
+                            self.extras.published = None;
+                        }
+                    }
+                    _ => {
+                        text.push_str(key);
+                        text.push(':');
+                        text.push_str(value);
+                        text.push('\n');
+                    }
+                }
+            }
+            self.settings.extras = horizon_client::extras::Extras::parse(&text);
+            self.extras.unsaved = Some(Instant::now());
+        }
+        // A dragged slider changes its option in every frame.
+        let rested = |since: Instant| since.elapsed() >= OPTIONS_REST;
+        if engine::take_save() || self.extras.unsaved.is_some_and(rested) {
+            self.save_attached_options();
+        }
+        let s = &self.settings;
+        if self
+            .extras
+            .published
+            .as_ref()
+            .is_some_and(|(extras, sprint, crouch, language)| {
+                *extras == s.extras
+                    && *sprint == s.toggle_sprint
+                    && *crouch == s.toggle_crouch
+                    && *language == s.language
+            })
+        {
+            return;
+        }
+        self.extras.published = Some((
+            s.extras.clone(),
+            s.toggle_sprint,
+            s.toggle_crouch,
+            s.language.clone(),
+        ));
+        let mut text = self.settings.extras.serialize();
+        text.push_str(&format!(
+            "toggleSprint:{}\ntoggleCrouch:{}\nlang:{}\n",
+            self.settings.toggle_sprint, self.settings.toggle_crouch, self.settings.language
+        ));
+        for (name, ..) in horizon_hooks::actions::engine::all()
+            .iter()
+            .flat_map(|m| m.iter())
+        {
+            text.push_str(&format!("{name}:{}\n", self.settings.keys.get(name)));
+        }
+        engine::publish(text);
     }
     /// The field-of-view modifier target, divided by a smooth zoom.
     pub(super) fn zoomed_fov_target(&self, vanilla: f32) -> f32 {
@@ -209,7 +437,8 @@ impl Game<'_> {
     /// by the caller). The top left corner gives way to the debug screen.
     pub(super) fn draw_extras(&mut self, batch: &mut HudBatch) {
         let map = self.minimap_shown();
-        let visible = |corner| !(self.debug && corner == Corner::TopLeft);
+        let debug = self.debug;
+        let visible = |corner| !(debug && corner == Corner::TopLeft);
         let mut corners = Corners::new(batch.width, batch.height, self.effect_rows_height());
         let atlas = &self.gui.atlas;
         if let Some((map_corner, map_size, view)) = map
@@ -233,6 +462,30 @@ impl Game<'_> {
         }
         self.draw_pvp_hud(batch, &mut corners);
         self.native_render_gui_post(batch, &mut corners);
+        let layers = horizon_hooks::hud::engine::all();
+        if !layers.is_empty() {
+            let clicks = self.click_reading();
+            let block_position = self
+                .player
+                .as_ref()
+                .filter(|_| !self.reduced_debug_info())
+                .map(|player| {
+                    let pos = &player.position;
+                    [pos.x, pos.y, pos.z].map(|v| v.floor() as i32)
+                });
+            extras_hud::draw_layers(
+                layers,
+                batch,
+                &self.gui.atlas,
+                &mut corners,
+                Corner::ALL.map(visible),
+                extras_hud::Readings {
+                    fps: (self.fps > 0.0).then(|| self.fps.round() as u32),
+                    clicks,
+                    block_position,
+                },
+            );
+        }
     }
     /// The height the status effect icons take at the top right
     /// (`Hud.extractEffects`: beneficial at y 1, harmful at y 26).
@@ -246,5 +499,43 @@ impl Game<'_> {
                 .is_some_and(|d| d.category != horizon_client::brewing::Category::Beneficial)
         });
         if harmful { 50.0 } else { 25.0 }
+    }
+}
+
+/// Scale active zoom magnification by mouse-wheel notches, clamped to a usable range.
+fn next_zoom_level(current: f32, wheel: i32) -> f32 {
+    (current * 1.25_f32.powi(wheel)).clamp(1.5, 30.0)
+}
+
+#[cfg(test)]
+mod zoom_scroll_tests {
+    use super::{next_freelook_active, next_zoom_level};
+
+    #[test]
+    fn wheel_zooms_smoothly_and_clamps() {
+        let zoomed_in = next_zoom_level(4.0, 1);
+        assert!((zoomed_in - 5.0).abs() < 1e-4);
+        assert!((next_zoom_level(zoomed_in, -1) - 4.0).abs() < 1e-4);
+        assert_eq!(next_zoom_level(2.0, -50), 1.5);
+        assert_eq!(next_zoom_level(10.0, 50), 30.0);
+    }
+
+    #[test]
+    fn freelook_supports_hold_and_toggle_modes() {
+        // Hold mode tracks the key directly and clears toggle state.
+        assert_eq!(next_freelook_active(true, false, true, false, true), (true, false));
+        assert_eq!(next_freelook_active(true, false, false, true, true), (false, false));
+
+        // Toggle mode flips only on the rising edge while allowed.
+        assert_eq!(next_freelook_active(true, true, true, false, false), (true, true));
+        assert_eq!(next_freelook_active(true, true, true, true, true), (true, true));
+        assert_eq!(next_freelook_active(true, true, false, true, true), (true, true));
+        assert_eq!(next_freelook_active(true, true, true, false, true), (false, false));
+
+        // Returning with the key already held (e.g. Alt-Tab) does not toggle on.
+        assert_eq!(next_freelook_active(true, true, true, true, false), (false, false));
+
+        // Screen open / disconnect / server denial resets toggle state.
+        assert_eq!(next_freelook_active(false, true, true, false, true), (false, false));
     }
 }

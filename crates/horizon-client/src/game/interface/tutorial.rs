@@ -564,7 +564,7 @@ impl super::Game<'_> {
                 horizon_client::ui::nine_slice(
                     batch,
                     atlas,
-                    "gui/sprites/toast/tutorial",
+                    &horizon_client::ui::toast(atlas, "gui/sprites/toast/tutorial"),
                     x,
                     y,
                     160.0,

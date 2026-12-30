@@ -659,7 +659,7 @@ impl Game<'_> {
                     widgets::narratable(|| {
                         widgets::Narratable::checkbox(label.plain(), on, rect, true).hovered(hover)
                     });
-                    batch.sprite_scaled(atlas, sprite, x, y, BOX, BOX, u32::MAX);
+                    ui::blit_sprite(batch, atlas, sprite, x, y, BOX, BOX, u32::MAX);
                     batch.text_styled(
                         atlas,
                         label,
@@ -1458,7 +1458,7 @@ mod hover_tests {
                 &mut game.gui.atlas.font,
                 Font::load(
                     &horizon_assets::resource_source::ResourceSource::directory(root.clone()),
-                    &std::collections::HashMap::new(),
+                    &horizon_client::hud::SpriteMap::default(),
                     &[],
                     (4096, 1024),
                     (512, 512),

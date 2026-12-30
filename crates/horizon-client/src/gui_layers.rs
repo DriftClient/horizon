@@ -132,6 +132,24 @@ impl GuiLayers {
     }
 }
 
+/// The name a recording has the time of a vanilla layer under.
+pub fn span(layer: &str) -> &'static str {
+    match layer {
+        "minecraft:crosshair" => "hud_crosshair",
+        "minecraft:hotbar" => "hud_hotbar",
+        "minecraft:effects" => "hud_effects",
+        "minecraft:boss_overlay" => "hud_boss_bars",
+        "minecraft:player_health" => "hud_health",
+        "minecraft:contextual_info_bar" => "hud_info_bar",
+        "minecraft:overlay_message" => "hud_action_bar",
+        "minecraft:title" => "hud_title",
+        "minecraft:scoreboard_sidebar" => "hud_sidebar",
+        "minecraft:chat" => "hud_chat",
+        "minecraft:tab_list" => "hud_tab_list",
+        _ => "hud_layer",
+    }
+}
+
 /// Where each HUD layer drew, measured from the vertices it pushed: the box of what it drew so far
 /// this frame, and the box of what it drew in the last frame, which `hud_layer_bounds` reads. A
 /// layer keeps its entry once it has drawn, so a frame allocates nothing.
@@ -183,12 +201,7 @@ impl LayerBounds {
     /// pixels with its pose and clip applied. A layer drawn twice in a frame covers both; a vertex
     /// that is not finite is passed over.
     pub fn record(&mut self, id: &str, vertices: &[HudVertex]) {
-        let drew = vertices
-            .iter()
-            .map(|v| v.pos)
-            .filter(|[x, y]| x.is_finite() && y.is_finite())
-            .fold(None, |corners, [x, y]| Some(grow(corners, [x, y, x, y])));
-        let Some(drew) = drew else {
+        let Some(drew) = corners(vertices) else {
             return;
         };
         let at = match self.layers.iter().position(|layer| layer.id == id) {
@@ -211,6 +224,26 @@ impl LayerBounds {
     pub fn get(&self, id: &str) -> Option<[f32; 4]> {
         self.layers.iter().find(|layer| layer.id == id)?.drawn
     }
+}
+
+/// The corners `[x0, y0, x1, y1]` of what `vertices` draw; those that are not finite are passed
+/// over.
+pub fn corners(vertices: &[HudVertex]) -> Option<[f32; 4]> {
+    // Without a branch for each vertex: every letter of the HUD comes through here every frame.
+    let (mut low, mut high) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+    for [x, y] in vertices.iter().map(|v| v.pos) {
+        let drawn = x.is_finite() & y.is_finite();
+        for (axis, at) in [x, y].into_iter().enumerate() {
+            let (least, most) = if drawn {
+                (at, at)
+            } else {
+                (f32::INFINITY, f32::NEG_INFINITY)
+            };
+            low[axis] = if least < low[axis] { least } else { low[axis] };
+            high[axis] = if most > high[axis] { most } else { high[axis] };
+        }
+    }
+    (low[0] <= high[0]).then_some([low[0], low[1], high[0], high[1]])
 }
 
 /// `corners` grown to hold the corners `[x0, y0, x1, y1]`.

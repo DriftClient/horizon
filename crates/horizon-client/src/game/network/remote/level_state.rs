@@ -264,6 +264,7 @@ impl Game<'_> {
                 r.pending_items.clear();
                 // The entity ids are the old world's; the new dimension's
                 // player entities re-map to their profiles on AddEntity.
+                r.skin_cache.invalidate();
                 r.level_players.clear();
                 r.level_player_names.clear();
                 r.level_player_textures.clear();

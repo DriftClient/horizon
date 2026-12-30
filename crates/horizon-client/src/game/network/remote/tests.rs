@@ -5518,12 +5518,12 @@ fn a_player_entity_keeps_the_skin_its_entry_gave() {
     let mut players = HashMap::from([(2i32, 7u128), (3, 8)]);
     assert_eq!(
         super::skin_entries(&players, &listed, &mut kept),
-        [(7, npc.clone())]
+        [(7, &npc)]
     );
     listed.remove(&7);
     assert_eq!(
         super::skin_entries(&players, &listed, &mut kept),
-        [(7, npc.clone())]
+        [(7, &npc)]
     );
     // Player 8's entry comes after its entity.
     let late = stored(Textures {
@@ -5533,7 +5533,7 @@ fn a_player_entity_keeps_the_skin_its_entry_gave() {
     listed.insert(8, late.clone());
     let mut entries = super::skin_entries(&players, &listed, &mut kept);
     entries.sort_by_key(|(u, _)| *u);
-    assert_eq!(entries, [(7, npc), (8, late)]);
+    assert_eq!(entries, [(7, &npc), (8, &late)]);
     // A removed entity forgets its profile with it.
     players.remove(&2);
     kept.remove(&2);

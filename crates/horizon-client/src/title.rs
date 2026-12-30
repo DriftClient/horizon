@@ -24,6 +24,8 @@ mod buffet;
 mod confirm_experiments;
 mod create_world;
 mod draw;
+pub(crate) use draw::FrontList;
+pub use draw::{Contents, draw_scene, hide_vertices_since};
 mod edit_world;
 mod experiments;
 mod flat;
@@ -49,6 +51,25 @@ use world_toast::WorldToast;
 
 /// SelectWorldScreen's `HeaderAndFooterLayout(8 + 9 + 8 + 20 + 4, 60)`.
 const LIST_TOP: f32 = 49.0;
+/// Where the world list goes: vanilla's place unless a front has another.
+fn list_shape(size: (f32, f32)) -> horizon_hooks::title::List {
+    horizon_hooks::title::engine::front("worlds").map_or(
+        horizon_hooks::title::List {
+            top: LIST_TOP,
+            bottom: size.1 - LIST_BOTTOM,
+            width: ROW_WIDTH,
+            row: ROW_HEIGHT,
+        },
+        |front| front.list("worlds", size),
+    )
+}
+/// The search field over it.
+fn search_rect((w, h): (f32, f32)) -> [f32; 4] {
+    horizon_hooks::title::engine::front("worlds")
+        .map_or([(w / 2.0).floor() - 100.0, 21.0, 200.0, 20.0], |front| {
+            front.search((w, h))
+        })
+}
 const LIST_BOTTOM: f32 = 60.0;
 const ROW_HEIGHT: f32 = 36.0;
 const ROW_WIDTH: f32 = 270.0;
@@ -470,6 +491,8 @@ pub enum Action {
     Language,
     /// The Mods screen.
     Mods,
+    /// A registered overlay screen, by its id.
+    Overlay(&'static str),
     /// AccessibilityOnboardingScreen's Music & Sounds button.
     Sounds,
     /// The title's bottom text (`PlainTextButton`): `CreditsAndAttributionScreen`.
@@ -655,6 +678,10 @@ pub struct Title {
     /// title initialization; cleared on every re-init (mode change, reopen, or
     /// resize).
     removed_children: std::collections::HashSet<String>,
+    /// The picture of the front that draws this screen (`horizon_hooks::title::Front`).
+    front_image: std::cell::RefCell<Option<Arc<crate::hud::pictures::Picture>>>,
+    /// The left edge of the field pressed last, and how large its text is.
+    field_text: (f32, f32),
 }
 /// First button id reserved for buttons registered through `horizon_hooks::title`.
 const ADDED_BUTTON_BASE: u8 = 128;
@@ -662,6 +689,8 @@ pub(crate) struct Button {
     x: f32,
     y: f32,
     w: f32,
+    /// Vanilla's 20, unless a front asks for another.
+    h: f32,
     label: String,
     label_key: Option<&'static str>,
     enabled: bool,
@@ -1032,6 +1061,15 @@ pub fn apply_fetched_account_properties() {
 }
 
 impl Title {
+    /// The screen of a front (`horizon_hooks::title::Front::wants`) that shows, if any.
+    pub fn front_screen(&self) -> Option<&'static str> {
+        match self.mode {
+            Mode::Main => Some("title"),
+            Mode::Select { .. } => Some("worlds"),
+            Mode::Multiplayer(_) => Some("servers"),
+            _ => None,
+        }
+    }
     fn prepare_mode(&mut self, mode: &mut Mode) {
         if matches!(mode, Mode::Main) {
             self.request_folder = None;
@@ -1175,7 +1213,7 @@ impl Title {
                 mod_api::ScreenChild::new(
                     self.child_id(&b),
                     b.label_key.map_or(b.label, str::to_owned),
-                    [b.x, b.y, b.w, 20.0],
+                    [b.x, b.y, b.w, b.h],
                     b.enabled,
                 )
             })
@@ -1409,6 +1447,8 @@ impl Title {
             #[cfg(test)]
             added_buttons_override: None,
             removed_children: std::collections::HashSet::new(),
+            front_image: Default::default(),
+            field_text: (0.0, 1.0),
         }
     }
     /// Gate idle 3D cursor parallax on the off-by-default `titleBannerParallax` Extra.
@@ -1932,9 +1972,10 @@ impl Title {
     /// The world list's top, bottom, rows' left edge and content height.
     fn world_list(&self, worlds: &[WorldEntry], (w, h): (f32, f32)) -> (f32, f32, f32, f32) {
         let (w, h) = (w.ceil(), h.ceil());
-        let content = self.visible_worlds(worlds).count() as f32 * ROW_HEIGHT + 4.0;
-        let left = (w / 2.0).floor() - ROW_WIDTH / 2.0;
-        (LIST_TOP, h - LIST_BOTTOM, left, content)
+        let shape = list_shape((w, h));
+        let content = self.visible_worlds(worlds).count() as f32 * shape.row + 4.0;
+        let left = (w / 2.0).floor() - (shape.width / 2.0).floor();
+        (shape.top, shape.bottom, left, content)
     }
     /// The visible row under the pointer and the pointer relative to its
     /// content (`AbstractSelectionList.getEntryAtPosition`).
@@ -1945,15 +1986,16 @@ impl Title {
         size: (f32, f32),
     ) -> Option<(usize, (f32, f32))> {
         let (top, bottom, left, _) = self.world_list(worlds, size);
-        if y < top || y >= bottom || x < left || x >= left + ROW_WIDTH {
+        let shape = list_shape((size.0.ceil(), size.1.ceil()));
+        if y < top || y >= bottom || x < left || x >= left + shape.width {
             return None;
         }
         let offset = self.scroll.get().amount.trunc();
-        let row = ((y - top - 2.0 + offset) / ROW_HEIGHT).floor();
+        let row = ((y - top - 2.0 + offset) / shape.row).floor();
         if row < 0.0 || row as usize >= self.visible_worlds(worlds).count() {
             return None;
         }
-        let content_y = top + 4.0 + row * ROW_HEIGHT - offset;
+        let content_y = top + 4.0 + row * shape.row + (shape.row - ROW_HEIGHT) / 2.0 - offset;
         Some((row as usize, (x - left - 2.0, y - content_y)))
     }
     /// The pointer moved with the button held (`mouseDragged`).
@@ -2083,7 +2125,7 @@ impl Title {
             return false;
         }
         let mut scroll = self.scroll.get();
-        scroll.wheel(delta, ROW_HEIGHT / 2.0, top, bottom, content);
+        scroll.wheel(delta, list_shape(size).row / 2.0, top, bottom, content);
         self.scroll.set(scroll);
         false
     }
@@ -2608,6 +2650,7 @@ impl Title {
         self.backup = Some(receive);
         self.set_mode(Mode::Backup { world });
     }
+    /// Draws a world's picture and says which sprite it is.
     fn icon(
         &self,
         atlas: &HudAtlas,
@@ -2616,7 +2659,7 @@ impl Title {
         slot: usize,
         x: f32,
         y: f32,
-    ) {
+    ) -> String {
         let path = self.saves.join(&world.folder).join("icon.png");
         let mut icons = self.icons.borrow_mut();
         let pixels = if let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) {
@@ -2648,8 +2691,10 @@ impl Title {
                 rgba: pixels.clone(),
             });
             batch.sprite_scaled(atlas, &sprite, x, y, 32.0, 32.0, u32::MAX);
+            sprite
         } else {
             batch.sprite_scaled(atlas, "misc/unknown_server", x, y, 32.0, 32.0, u32::MAX);
+            "misc/unknown_server".to_owned()
         }
     }
     /// The worlds, newest first, cached for two seconds (drawn every frame).
@@ -3041,7 +3086,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     /// buttons' own message and tooltip, in the order the screen adds them.
     fn button_narration(&self, b: &Button) -> crate::widgets::Narratable {
         use crate::widgets::Narratable;
-        let rect = [b.x, b.y, b.w, 20.0];
+        let rect = [b.x, b.y, b.w, b.h];
         match &self.mode {
             Mode::Main => {}
             Mode::Create {
@@ -3152,7 +3197,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         let hovered = self
             .buttons(size.0, size.1)
             .into_iter()
-            .find(|b| x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + 20.0);
+            .find(|b| x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h);
         let key = match hovered.map(|b| b.id) {
             Some(10) => "selectWorld.requiresFileFixingTooltip.play",
             Some(13) => "selectWorld.requiresFileFixingTooltip.edit",
@@ -3272,7 +3317,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         let hit = self
             .buttons(w, h)
             .into_iter()
-            .find(|b| b.enabled && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + 20.0)
+            .find(|b| b.enabled && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)
             .map(|b| b.id);
         // Buttons retain focus; clicking a multiplayer text field drops it.
         if hit.is_some() || matches!(&self.mode, Mode::Multiplayer(screen) if screen.has_fields()) {
@@ -3474,6 +3519,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                     .filter(|button| button.shown(&state))
                     .map_or(Action::None, |button| match button.opens() {
                         horizon_hooks::title::Opens::Mods => Action::Mods,
+                        horizon_hooks::title::Opens::Screen(id) => Action::Overlay(id),
                         _ => Action::None,
                     })
             }
@@ -3625,17 +3671,19 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 self.press_missing_mods((x, y), (w, h))
             }
             (Mode::Select { .. }, None) => {
-                self.search_focused =
-                    (21.0..41.0).contains(&y) && (x - (w / 2.0).floor()).abs() < 100.0;
+                let [sx, sy, sw, sh] = search_rect((w, h));
+                self.search_focused = (sy..sy + sh).contains(&y) && (sx..sx + sw).contains(&x);
                 let Mode::Select { worlds, .. } = &self.mode else {
                     unreachable!()
                 };
                 let (top, bottom, left, content) = self.world_list(worlds, (w, h));
-                if self
-                    .scroll
-                    .get_mut()
-                    .press((x, y), left + ROW_WIDTH + 8.0, top, bottom, content)
-                {
+                if self.scroll.get_mut().press(
+                    (x, y),
+                    left + list_shape((w, h)).width + 8.0,
+                    top,
+                    bottom,
+                    content,
+                ) {
                     return Action::None;
                 }
                 let Mode::Select { worlds, selected } = &self.mode else {
@@ -3649,7 +3697,10 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                     });
                 if let Some((index, world, (rx, ry))) = chosen {
                     // WorldListEntry.mouseClicked: the icon joins at once.
-                    let on_icon = (0.0..32.0).contains(&rx) && (0.0..32.0).contains(&ry);
+                    // A front shows no arrow on it, so there the picture is part of the row.
+                    let on_icon = horizon_hooks::title::engine::front("worlds").is_none()
+                        && (0.0..32.0).contains(&rx)
+                        && (0.0..32.0).contains(&ry);
                     // WorldListEntry.canInteract: only a world that can be played joins.
                     if (on_icon || *selected == Some(index)) && world.can_play() {
                         return self.play(world);
@@ -3925,7 +3976,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     fn focused_rect(&self, (w, h): (f32, f32)) -> Option<[f32; 4]> {
         let x = (w / 2.0).floor() - 100.0;
         match &self.mode {
-            Mode::Select { .. } if self.search_focused => Some([x, 21.0, 200.0, 20.0]),
+            Mode::Select { .. } if self.search_focused => Some(search_rect((w, h))),
             Mode::Edit { focused: true, .. } => Some([x, edit_top(h) + 39.0, 200.0, 20.0]),
             Mode::Create { focus, options, .. } => create_world::field_rect(w, h, options.tab)
                 .filter(|(id, _)| id == focus)
@@ -3951,13 +4002,22 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         if self.rules.get_mut().is_some() {
             return;
         }
-        let Some(rect @ [fx, fy, fw, fh]) = self.focused_rect((w, h)) else {
+        let Some([fx, fy, fw, fh]) = self.focused_rect((w, h)) else {
             return;
         };
         if !crate::ui::hovered((x, y), fx, fy, fw, fh) {
             return;
         }
+        // A front's boxes may have text of another size (`Caret::draw_framed`).
+        let size = match self.mode {
+            Mode::Multiplayer(_) => fh / 20.0,
+            _ => 1.0,
+        };
         if let Some(field) = caret_field(&mut self.mode, self.search_focused, &mut self.search) {
+            self.field_text = (fx, size);
+            let _sized = horizon_hooks::letters::engine::sized(size);
+            let rect = [fx, fy, fw / size, fh / size];
+            let x = fx + (x - fx) / size;
             self.caret.get_mut().press(atlas, field, rect, x, shift);
         }
     }
@@ -3967,6 +4027,9 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             return;
         }
         if let Some(field) = caret_field(&mut self.mode, self.search_focused, &mut self.search) {
+            let (left, size) = self.field_text;
+            let _sized = horizon_hooks::letters::engine::sized(size);
+            let x = left + (x - left) / size;
             self.caret.get_mut().drag(atlas, field, x);
         }
     }
@@ -5357,6 +5420,34 @@ mod classic_tests {
         assert_eq!(
             title.click(added.x + 100.0, added.y + 10.0, (w, h)),
             (Action::Mods, true)
+        );
+    }
+
+    #[test]
+    fn an_added_button_can_open_a_registered_screen() {
+        struct Own;
+        impl horizon_hooks::title::Button for Own {
+            fn label(&self) -> &'static str {
+                "example.own"
+            }
+            fn opens(&self) -> horizon_hooks::title::Opens {
+                horizon_hooks::title::Opens::Screen("example")
+            }
+        }
+        static BUTTON: Own = Own;
+        static REGISTERED: [&dyn horizon_hooks::title::Button; 1] = [&BUTTON];
+        let mut title = Title::new(
+            PathBuf::new(),
+            Path::new("/nonexistent/horizon-test-resources"),
+            "",
+        );
+        title.added_buttons_override = Some(&REGISTERED);
+        let (w, h) = (427.0, 240.0);
+        let buttons = title.buttons(w, h);
+        let added = buttons.iter().find(|b| b.id == ADDED_BUTTON_BASE).unwrap();
+        assert_eq!(
+            title.click(added.x + 100.0, added.y + 10.0, (w, h)),
+            (Action::Overlay("example"), true)
         );
     }
 

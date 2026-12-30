@@ -409,7 +409,7 @@ impl Game<'_> {
     }
     /// `pause_layout` from inputs already read, as the build compares them.
     pub(super) fn pause_layout_for(&self, inputs: &PauseInputs, w: f32, h: f32) -> PauseLayout {
-        PauseLayout {
+        let mut layout = PauseLayout {
             inputs: inputs.clone(),
             buttons: pause_buttons(
                 w,
@@ -420,7 +420,44 @@ impl Game<'_> {
                 &inputs.rows,
             ),
             icons: pause_icons(w, h, inputs.links, inputs.additions, &inputs.rows),
+            high: [20.0; 2],
+        };
+        if let Some(front) = horizon_hooks::title::engine::front("pause") {
+            let button = |id: &'static str, icon, x, y, w| horizon_hooks::title::FrontButton {
+                id,
+                label: String::new(),
+                icon,
+                enabled: true,
+                hover: false,
+                x,
+                y,
+                w,
+                h: 20.0,
+            };
+            let words = layout.buttons.iter().map(|&(x, y, w, key, id, _)| {
+                button(
+                    pause_button_agent_id(key, id).unwrap_or_default(),
+                    false,
+                    x,
+                    y,
+                    w,
+                )
+            });
+            let icons = layout.icons.iter().zip(ICON_CHILD_IDS);
+            let icons = icons.map(|(&(x, y, _), id)| button(id, true, x, y, 20.0));
+            let mut placed: Vec<_> = words.chain(icons).collect();
+            front.place("pause", &mut placed, (w.ceil(), h.ceil()));
+            let count = layout.buttons.len();
+            for (button, at) in layout.buttons.iter_mut().zip(&placed) {
+                (button.0, button.1, button.2) = (at.x, at.y, at.w);
+                layout.high[0] = at.h;
+            }
+            for (icon, at) in layout.icons.iter_mut().zip(&placed[count..]) {
+                (icon.0, icon.1) = (at.x, at.y);
+                layout.high[1] = at.h;
+            }
         }
+        layout
     }
 
     /// The pause screen's built controls in `PauseScreen.init` order, for
@@ -491,19 +528,25 @@ impl Game<'_> {
         let reporting = self.player_reporting_active();
         let atlas = &self.gui.atlas;
         let (w, h) = (batch.width, batch.height);
-        ui::menu_background(batch, atlas, 0.0, 0.0, w, h, true);
+        let front = horizon_hooks::title::engine::front("pause");
+        if front.is_none() {
+            ui::menu_background(batch, atlas, 0.0, 0.0, w, h, true);
+        }
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
         let title = Text::translate("menu.game", &[]);
         widgets::begin_screen(|| ScreenInfo::new("pause", title.plain()));
-        let tw = atlas.font.width_text(&title);
-        batch.text_styled(
-            atlas,
-            &title,
-            ((w - tw) / 2.0).floor(),
-            40.0,
-            u32::MAX,
-            true,
-        );
+        let (hidden, mut shown) = (batch.vertices.len(), Vec::new());
+        if front.is_none() {
+            let tw = atlas.font.width_text(&title);
+            batch.text_styled(
+                atlas,
+                &title,
+                ((w - tw) / 2.0).floor(),
+                40.0,
+                u32::MAX,
+                true,
+            );
+        }
         let additions = self.pause_screen_additions();
         let fallback;
         let layout = match self.built_pause(w, h) {
@@ -520,7 +563,7 @@ impl Game<'_> {
                 continue;
             }
             let is_focused = self.pause_focus == Some(id);
-            let hover = active && (ui::hovered(cursor, x, y, bw, 20.0) || is_focused);
+            let hover = active && (ui::hovered(cursor, x, y, bw, layout.high[0]) || is_focused);
             let label = match (id, &additions) {
                 (14, Some((label, _))) => label.clone(),
                 _ => Text::translate(key, &[]),
@@ -535,7 +578,7 @@ impl Game<'_> {
             ui::focused_button(
                 batch,
                 atlas,
-                [x, y, bw, 20.0],
+                [x, y, bw, layout.high[0]],
                 &label,
                 active,
                 hover,
@@ -543,6 +586,17 @@ impl Game<'_> {
                 action,
                 agent_id,
             );
+            shown.push(horizon_hooks::title::FrontButton {
+                id: agent_id.unwrap_or_default(),
+                label: label.plain(),
+                icon: false,
+                enabled: active,
+                hover,
+                x,
+                y,
+                w: bw,
+                h: layout.high[0],
+            });
             // PauseScreen's customAdditions button: CUSTOM_OPTIONS_TOOLTIP.
             if (id == 11 || id == 14) && hover {
                 tooltip = Some(Text::translate("menu.custom_options.tooltip", &[]));
@@ -554,24 +608,36 @@ impl Game<'_> {
             }
             let active = icon_active(i, friends, reporting);
             let is_focused = self.pause_focus == Some(ICON_IDS[i]);
-            let hovered = ui::hovered(cursor, x, y, 20.0, 20.0);
+            let size = layout.high[1];
+            let hovered = ui::hovered(cursor, x, y, size, size);
             let hover = active && (hovered || is_focused);
             // The icon has no label: name it for controller focus and the
             // control socket's widget tree.
             if i == FRIENDS_ICON {
-                horizon_client::widgets::record(super::friends::TITLE, [x, y, 20.0, 20.0], active);
+                horizon_client::widgets::record(super::friends::TITLE, [x, y, size, size], active);
             }
             ui::button(
                 batch,
                 atlas,
                 x,
                 y,
-                20.0,
-                20.0,
+                size,
+                size,
                 &Text::empty(),
                 active,
                 hover,
             );
+            shown.push(horizon_hooks::title::FrontButton {
+                id: ICON_CHILD_IDS[i],
+                label: String::new(),
+                icon: true,
+                enabled: active,
+                hover,
+                x,
+                y,
+                w: size,
+                h: size,
+            });
             // PauseScreen adds the icon row after Statistics: the icons'
             // messages (their tooltips too), the friends button's own.
             widgets::last_narratable_at(3 + i, |n| {
@@ -604,6 +670,30 @@ impl Game<'_> {
                     Text::translate(icon_label(i, active), &[])
                 });
             }
+        }
+        // A front draws the menu; what the engine drew only serves clicks and narration then.
+        if let Some(front) = front {
+            horizon_client::title::hide_vertices_since(batch, hidden);
+            let scene = horizon_hooks::title::Scene {
+                screen: "pause",
+                heading: &title.plain(),
+                buttons: &shown,
+                rows: &[],
+                search: None,
+                scroll: [0.0; 2],
+                fields: &[],
+                note: "",
+            };
+            let mut image = self.front_image.take();
+            horizon_client::title::draw_scene(
+                front,
+                &scene,
+                batch,
+                atlas,
+                &mut image,
+                Default::default(),
+            );
+            self.front_image.replace(image);
         }
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
         // SpriteIconButton.withTootip: the label as a tooltip.
@@ -700,14 +790,14 @@ impl Game<'_> {
         };
         let reporting = self.player_reporting_active();
         let friends_shown = self.friends_shown();
-        let icons = layout.icons;
+        let (icons, high) = (layout.icons, layout.high);
         let hit = layout
             .buttons
             .iter()
             .copied()
             .find(|b| {
                 b.5 && !self.pause_button_removed(b.3, b.4)
-                    && ui::hovered(cursor, b.0, b.1, b.2, 20.0)
+                    && ui::hovered(cursor, b.0, b.1, b.2, high[0])
             })
             .map(|b| b.4)
             .or_else(|| {
@@ -716,7 +806,7 @@ impl Game<'_> {
                     .filter(|&i| {
                         !self.pause_icon_removed(i) && icon_active(i, friends_shown, reporting)
                     })
-                    .find(|&i| ui::hovered(cursor, icons[i].0, icons[i].1, 20.0, 20.0))
+                    .find(|&i| ui::hovered(cursor, icons[i].0, icons[i].1, high[1], high[1]))
                     .map(|i| ICON_IDS[i])
             });
         if let Some(id) = hit {

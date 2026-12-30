@@ -54,6 +54,8 @@ pub(super) struct StartupMenu {
     /// the screen it leaves (`Screen.clearFocus`).
     focus_screen: u64,
     pub pending: Option<PendingWorldEntry>,
+    /// A registered screen asked for before the game that shows it was there.
+    pending_overlay: Option<&'static str>,
     pub reload_packs: bool,
     /// Browse mods' worker (`mod_browser`).
     mod_jobs: super::mod_browser::Jobs,
@@ -142,9 +144,13 @@ impl StartupMenu {
         additional_data: Arc<[Arc<horizon_client::datapack::DataPack>]>,
         splashes: &str,
     ) {
-        horizon_client::ui::load_metadata(
-            &horizon_assets::resource_source::ResourceSource::directory(root.to_path_buf()),
-        );
+        // What this executable brings has its own scaling beside its sprites.
+        match horizon_client::packs::built_in_layer() {
+            Some(_) => horizon_client::ui::load_metadata(&source),
+            None => horizon_client::ui::load_metadata(
+                &horizon_assets::resource_source::ResourceSource::directory(root.to_path_buf()),
+            ),
+        }
         self.source = Some(source);
         horizon_client::lang::set(self.load_language(&settings.language));
         self.root = root;
@@ -216,6 +222,14 @@ impl StartupMenu {
         }
         if let Some(focus) = self.key_focus.take() {
             game.key_focus_adopt(focus, self.key_slider_edit);
+        }
+        if let Some(screen) = self
+            .pending_overlay
+            .take()
+            .filter(|_| game.title.is_some() && game.screen == Screen::Playing)
+            .and_then(horizon_hooks::screens::engine::find)
+        {
+            game.open_overlay_screen(screen);
         }
     }
 
@@ -920,6 +934,7 @@ impl Loading {
             Action::Language => self.open_menu_options(Page::Language),
             Action::Sounds => self.open_menu_options(Page::Sound),
             Action::Credits => self.open_menu_options(Page::Credits),
+            Action::Overlay(id) => self.menu.pending_overlay = Some(id),
             Action::Mods => {
                 list_menu_mods(&mut self.settings.mods);
                 self.open_menu_options(Page::Mods);
@@ -1427,6 +1442,15 @@ impl Loading {
     }
 
     pub(super) fn draw_menu(&mut self, batch: &mut HudBatch) {
+        let title = self.menu.title.as_ref().filter(|_| !self.menu.options_open);
+        horizon_hooks::widgets::engine::frame(title.and_then(|title| title.front_screen()));
+        horizon_client::ui::menu_frame();
+        horizon_hooks::letters::engine::set_scale(batch.scale.round().max(1.0) as u32);
+        horizon_client::hud::PLAIN_TEXT.store(
+            horizon_hooks::widgets::engine::skin()
+                .map_or(0, |_| batch.scale.round().max(1.0) as u32),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let logs = horizon_client::logging::recent_lines();
         let Some(gui) = &self.gui else {
             // The pack's screens do not exist yet: the boot screen holds the

@@ -110,22 +110,30 @@ pub fn mob_shadow_radius(m: &Mob) -> f32 {
 /// The mobs that cast a shadow, at their feet position interpolated by
 /// `alpha`, with their type's shadow radius and strength.
 /// `EntityRenderer.extractShadow` skips an entity whose
-/// `EntityRenderState.isInvisible` is set (`Entity.isInvisible`).
+/// `EntityRenderState.isInvisible` is set (`Entity.isInvisible`). With a `camera`, those too
+/// far from it to show one are left out.
 pub fn mob_casters<'a>(
     mobs: impl IntoIterator<Item = &'a Mob>,
     alpha: f64,
+    camera: Option<DVec3>,
 ) -> impl Iterator<Item = (DVec3, f32, f32)> {
-    mobs.into_iter()
-        .filter(|m| !m.is_invisible())
-        .map(move |m| {
-            let (p, q) = (m.previous, m.position);
-            let pos = DVec3::new(
-                p.x + (q.x - p.x) * alpha,
-                p.y + (q.y - p.y) * alpha,
-                p.z + (q.z - p.z) * alpha,
-            );
-            (pos, mob_shadow_radius(m), mob_shadow_params(m).1)
-        })
+    mobs.into_iter().filter_map(move |m| {
+        let (p, q) = (m.previous, m.position);
+        let pos = DVec3::new(
+            p.x + (q.x - p.x) * alpha,
+            p.y + (q.y - p.y) * alpha,
+            p.z + (q.z - p.z) * alpha,
+        );
+        // First of all: most mobs of a world are further away than any shadow is seen.
+        (casts_near(pos, camera) && !m.is_invisible())
+            .then(|| (pos, mob_shadow_radius(m), mob_shadow_params(m).1))
+    })
+}
+
+/// Whether a shadow at `pos` can be seen from `camera` at all (`EntityRenderer.extractShadow`
+/// fades it out over 256 blocks squared). Without a camera every one can.
+pub fn casts_near(pos: DVec3, camera: Option<DVec3>) -> bool {
+    camera.is_none_or(|camera| pos.distance_squared(camera) < 256.0)
 }
 
 /// `DisplayRenderer.getShadowRadius` and `DisplayRenderer.getShadowStrength`:
@@ -495,7 +503,7 @@ mod tests {
         // The flag follows the effect at sync (`updateDataBeforeSync`).
         crate::mobs::ai::update_data_before_sync(&mut potion);
         let mobs = [seen, flagged, potion];
-        let casters: Vec<_> = mob_casters(&mobs, 0.5).collect();
+        let casters: Vec<_> = mob_casters(&mobs, 0.5, None).collect();
         assert_eq!(
             casters,
             vec![(DVec3::new(0.5, 64.0, 1.0), 0.7, 1.0)],
@@ -631,7 +639,7 @@ mod content_shadow_tests {
         };
         let declared = make("minecraft:zombie", Some(0.2), Some(0.6));
         assert_eq!(mob_shadow_params(&declared), (0.2, 0.6));
-        assert_eq!(mob_casters([&declared], 0.0).next().unwrap().2, 0.6);
+        assert_eq!(mob_casters([&declared], 0.0, None).next().unwrap().2, 0.6);
         let ghast = make("minecraft:ghast", None, None);
         assert_eq!(mob_shadow_radius(&ghast), 1.5);
         let mut scaled = make("minecraft:zombie", Some(0.4), None);

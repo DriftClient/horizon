@@ -15,14 +15,14 @@ use horizon_client::{
     block_entity_render::{diffuse_lights, vertex_light},
     cit::{Hand as CitHand, Kind as CitKind},
     graphics::EntityCullingMode,
-    hud::{HudBatch, Rect},
+    hud::HudBatch,
     item_render::{self, ItemRenderState, SpecialHost, WorldSink},
     items::ItemStack,
     mesher::Vertex,
 };
 use horizon_core::geometry::{Aabb, Vec3};
 use serde_json::Value;
-use std::{cell::RefCell, collections::HashMap, sync::Arc};
+use std::{cell::RefCell, sync::Arc};
 
 struct ItemEntityDraw<'a> {
     item: &'a horizon_client::entities::ItemEntity,
@@ -351,7 +351,7 @@ pub(super) fn local_time(pattern: &str) -> String {
 /// Banner and shield pattern textures from the banner pattern registry.
 pub(super) struct Host<'a> {
     banners: &'a horizon_client::banner::Banners,
-    sprites: &'a HashMap<String, Rect>,
+    sprites: &'a horizon_client::hud::SpriteMap,
     skins: &'a RefCell<horizon_client::skins::Downloader>,
     profiles: &'a RefCell<horizon_client::skins::Resolver>,
 }
@@ -644,7 +644,7 @@ impl Game<'_> {
         // `GuiGraphicsExtractor.item`'s catch details, in force while this
         // draws: a panic's report (read by the crash hook at panic time)
         // names the item being rendered.
-        let _crash = ItemCrashGuard::new(stack, self.has_foil(stack));
+        let _crash = describe_item(stack, self.has_foil(stack));
         let renderer = &self.pack.item_renderer;
         if let Some(cached) = renderer.resolve_static_stack(stack, DisplayContext::Gui) {
             item_render::gui::draw(
@@ -1125,9 +1125,13 @@ impl Game<'_> {
             let min_offset_y = -lo.y + 0.0625;
             let bob = (age / 10.0 + item.bob_offset).sin() * 0.1 + 0.1;
             let spin = item_render::item_spin(age, item.bob_offset);
-            let pose = glam::Mat4::from_translation(pos.as_vec3())
-                * glam::Mat4::from_translation(glam::Vec3::new(0.0, bob + min_offset_y, 0.0))
-                * glam::Mat4::from_rotation_y(spin);
+            let pose = if entity && self.items_lie() {
+                lying_item(pos.as_vec3(), lo, hi, item.bob_offset, item.on_ground, age)
+            } else {
+                glam::Mat4::from_translation(pos.as_vec3())
+                    * glam::Mat4::from_translation(glam::Vec3::new(0.0, bob + min_offset_y, 0.0))
+                    * glam::Mat4::from_rotation_y(spin)
+            };
             // `EntityRenderer.getPackedLightCoords`: an item entity is lit from
             // the block its light probe (its eye, 0.2125 up) is in, at 15 block
             // light while it burns. A pickup particle is not an entity and keeps
@@ -1232,6 +1236,72 @@ impl Game<'_> {
         }
     }
 }
+/// The pose of a dropped item that lies (`Look::items_lie`): a flat one on its face, a block on
+/// its side as it stands, each turned its own way by `turn`, its lowest point just above the
+/// ground. In the air it tumbles. `lo` and `hi` are the model's bounds.
+fn lying_item(
+    at: glam::Vec3,
+    lo: glam::Vec3,
+    hi: glam::Vec3,
+    turn: f32,
+    on_ground: bool,
+    age: f32,
+) -> glam::Mat4 {
+    let flat = hi.z - lo.z < 0.2 * (hi.y - lo.y).max(hi.x - lo.x);
+    let lean = if flat {
+        std::f32::consts::FRAC_PI_2
+    } else {
+        0.0
+    };
+    let tumble = if on_ground { 0.0 } else { age * 0.35 };
+    let middle = (lo + hi) / 2.0;
+    let turned = glam::Mat4::from_rotation_y(turn) * glam::Mat4::from_rotation_x(lean + tumble);
+    // Around its own middle, so it doesn't swing about a corner.
+    let turned = turned * glam::Mat4::from_translation(-middle);
+    let lowest = (0..8)
+        .map(|i| {
+            let pick = |bit: usize, lo: f32, hi: f32| if i >> bit & 1 == 0 { lo } else { hi };
+            let corner = glam::Vec3::new(
+                pick(0, lo.x, hi.x),
+                pick(1, lo.y, hi.y),
+                pick(2, lo.z, hi.z),
+            );
+            turned.transform_point3(corner).y
+        })
+        .fold(f32::INFINITY, f32::min);
+    // Clear of the ground by less than one sees, and two items on a spot don't flicker.
+    let above = 0.004 + turn.rem_euclid(1.0) * 0.004;
+    glam::Mat4::from_translation(at + glam::Vec3::Y * (above - lowest)) * turned
+}
+#[cfg(test)]
+mod lying_tests {
+    use super::lying_item;
+    use glam::Vec3;
+
+    /// Whatever its turn, an item rests on the ground: nothing of it below, its face up.
+    #[test]
+    fn an_item_lies_on_the_ground() {
+        let at = Vec3::new(3.0, 64.0, -2.0);
+        for turn in [0.0, 1.3, 5.9] {
+            let (lo, hi) = (Vec3::new(-0.25, 0.0, -0.016), Vec3::new(0.25, 0.5, 0.016));
+            let pose = lying_item(at, lo, hi, turn, true, 40.0);
+            let up = pose.transform_vector3(Vec3::Z);
+            assert!(up.y.abs() > 0.999, "a flat item lies on its face: {up}");
+            let heights = [lo, hi].map(|p| pose.transform_point3(p).y - at.y);
+            assert!(
+                heights.iter().all(|h| (0.0..0.05).contains(h)),
+                "{heights:?}"
+            );
+            // A block stays upright.
+            let (lo, hi) = (
+                Vec3::new(-0.125, 0.0, -0.125),
+                Vec3::new(0.125, 0.25, 0.125),
+            );
+            let pose = lying_item(at, lo, hi, turn, true, 40.0);
+            assert!(pose.transform_vector3(Vec3::Y).y > 0.999);
+        }
+    }
+}
 /// Ticks until an item entity of `age` is discarded at age 6000, the partial tick included,
 /// clamped at 0; none at age -32768, which never increments and never despawns.
 fn item_despawn_in(age: i32, partial: f32) -> Option<f32> {
@@ -1258,10 +1328,6 @@ fn item_hdr_light(state: &ItemRenderState, light: u32) -> u32 {
     item_hdr_light_level(state.hdr_light, light)
 }
 
-/// `GuiGraphicsExtractor.item`'s catch category ("Item being rendered"):
-/// the detail keys its `setDetail` calls use.
-const ITEM_CRASH_KEYS: [&str; 3] = ["Item Type", "Item Components", "Item Foil"];
-
 /// Those three details of `stack` (`ItemStack.getItem` / `getComponents` /
 /// `hasFoil`, with `foil` the game's answer for `hasFoil`).
 fn item_crash_details(stack: &ItemStack, foil: bool) -> [(&'static str, String); 3] {
@@ -1279,38 +1345,11 @@ fn item_crash_details(stack: &ItemStack, foil: bool) -> [(&'static str, String);
     ]
 }
 
-/// [`item_crash_details`] as crash details for one item draw: set on entry
-/// (the report is built at panic time, before any unwind), the values they
-/// replace restored on exit, unwind included.
-struct ItemCrashGuard {
-    previous: [Option<String>; 3],
-}
-
-impl ItemCrashGuard {
-    fn new(stack: &ItemStack, foil: bool) -> Self {
-        let current = mod_api::content::crash::details();
-        let previous = ITEM_CRASH_KEYS.map(|key| {
-            current
-                .iter()
-                .find(|(name, _)| *name == key)
-                .map(|(_, value)| value.clone())
-        });
-        for (key, value) in item_crash_details(stack, foil) {
-            mod_api::content::crash::set_detail(key, value);
-        }
-        Self { previous }
-    }
-}
-
-impl Drop for ItemCrashGuard {
-    fn drop(&mut self) {
-        for (key, previous) in ITEM_CRASH_KEYS.iter().zip(self.previous.iter()) {
-            match previous {
-                Some(value) => mod_api::content::crash::set_detail(key, value.clone()),
-                None => mod_api::content::crash::clear_detail(key),
-            }
-        }
-    }
+/// [`item_crash_details`] as crash details for one item draw, put into words only if a report is
+/// made meanwhile.
+fn describe_item(stack: &ItemStack, foil: bool) -> mod_api::content::crash::Describing {
+    let stack = stack.clone();
+    mod_api::content::crash::describe(move || item_crash_details(&stack, foil).to_vec())
 }
 
 fn item_hdr_light_level(hdr_light: u8, light: u32) -> u32 {
@@ -1769,7 +1808,8 @@ mod tests {
     /// item draws (so a panic's report names it), restored after, a panic
     /// included.
     #[test]
-    fn item_crash_guard_names_the_item_while_it_draws_and_restores_after() {
+    fn an_item_is_named_while_it_draws_and_not_after() {
+        const ITEM_CRASH_KEYS: [&str; 3] = ["Item Type", "Item Components", "Item Foil"];
         // `mod_api` here is the vocab alias: its crash writes go nowhere
         // until the platform backend is installed, which entering a mod
         // call through the platform does (once, process-wide).
@@ -1789,7 +1829,7 @@ mod tests {
             ]
         );
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = ItemCrashGuard::new(&stack, true);
+            let _guard = describe_item(&stack, true);
             let mut present: Vec<_> = mod_api::content::crash::details()
                 .into_iter()
                 .filter(|(key, _)| ITEM_CRASH_KEYS.contains(key))

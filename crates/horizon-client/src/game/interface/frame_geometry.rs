@@ -3,6 +3,7 @@
 //! `first_person_arm`) and the rain and snow around the camera (`weather_geometry`).
 use super::*;
 use horizon_client::breaking::CrackSprite;
+use horizon_client::pvp::SwingStyle;
 
 impl Game<'_> {
     /// The cracks to draw and their stage sprites: our own mining and the other players'
@@ -273,17 +274,25 @@ impl Game<'_> {
         // FirstPersonHandsAndItemsRenderer: the swing goes to the hand that
         // swings; each hand has its inverse arm height (the swap scale is 1
         // for every item but spears).
-        let swing = self.swing.animation(a);
+        let shown = self.shown_swing();
+        let (swing, swinging) = (shown.animation(a), shown.attack_hand());
+        // PvP & HUD: how the hands look.
+        let view = self.settings.extras.pvp.hand;
         let attacks = Hand::BOTH.map(|h| {
-            if self.swing.attack_hand() == h {
+            if swinging == h && view.swing != SwingStyle::Still {
                 swing
             } else {
                 0.0
             }
         });
-        let heights = self.heights.interpolated(a);
+        let heights = if view.no_switch {
+            [1.0; 2]
+        } else {
+            self.heights.interpolated(a)
+        };
         // The hand sway: both hands turn by a tenth of the bobs' lag.
-        let to_world = self.sway.to_world(a, &self.view);
+        let sway = f32::from(view.sway) / 100.0;
+        let to_world = self.sway.to_world_by(a, &self.view, sway);
         let eye = self.eye_position().unwrap_or_default();
         let light = self.world.light(
             eye[0].floor() as i32,
@@ -356,6 +365,21 @@ impl Game<'_> {
             };
             // The main hand on its arm, the off hand on the other one.
             let left = self.settings.main_hand_left != (hand == Hand::Off);
+            // PvP & HUD's place of the hands, turned and sized about where the arm holds.
+            let to_world = match view.pose(hand == Hand::Off, left) {
+                Some(pose) => {
+                    let side = if left { -1.0 } else { 1.0 };
+                    let held = glam::Vec3::new(side * 0.56, -0.52, -0.72);
+                    to_world
+                        * glam::Mat4::from_translation(held)
+                        * native_hooks::hand_pose_matrix(pose)
+                        * glam::Mat4::from_translation(-held)
+                }
+                None => to_world,
+            };
+            if hand == Hand::Off && view.hide_off {
+                continue;
+            }
             // A Legacy sword held up hides the off hand's shield.
             if hand == Hand::Off && legacy_block {
                 continue;
@@ -364,7 +388,7 @@ impl Game<'_> {
                 // renderArmWithItem: only the main hand's empty arm shows,
                 // on the main arm (the left one with the main hand set to
                 // left), and not while the player is invisible.
-                if hand == Hand::Off || self.own_invisible() {
+                if hand == Hand::Off || self.own_invisible() || view.hide_empty {
                     continue;
                 }
                 // renderPlayerArm
@@ -472,6 +496,23 @@ impl Game<'_> {
                 }
                 _ => ItemPose::Swing,
             };
+            let pose = match pose {
+                ItemPose::Eat { .. } if view.no_eat => ItemPose::Using,
+                pose => pose,
+            };
+            // A swing in place: without the way item_pose lets it travel.
+            let to_world = if view.swing == SwingStyle::InPlace && matches!(pose, ItemPose::Swing) {
+                let pi = std::f32::consts::PI;
+                let (root, side) = (attack.sqrt(), if left { -1.0 } else { 1.0 });
+                to_world
+                    * glam::Mat4::from_translation(glam::Vec3::new(
+                        side * 0.4 * (root * pi).sin(),
+                        -0.2 * (root * pi * 2.0).sin(),
+                        0.2 * (attack * pi).sin(),
+                    ))
+            } else {
+                to_world
+            };
             let mut m = to_world
                 * horizon_client::first_person::item_pose(left, inverse_height, attack, pose);
             // PvP & HUD's shield size (100% is vanilla's), toward the hand holding it.
@@ -479,6 +520,15 @@ impl Game<'_> {
             if shield_size != 100 && &*stack.item == "minecraft:shield" {
                 m *= glam::Mat4::from_scale(glam::Vec3::splat(f32::from(shield_size) / 100.0));
             }
+            // An executable that shows the options itself sizes the held totem with its animation.
+            if horizon_hooks::options::engine::attached()
+                && &*stack.item == "minecraft:totem_of_undying"
+            {
+                m *= glam::Mat4::from_scale(glam::Vec3::splat(self.pvp_totem_scale()));
+            }
+            let size = self.settings.extras.pvp.item_sizes.scale(&stack.item);
+            let sized = glam::Mat4::from_scale(glam::Vec3::splat(size));
+            m *= sized;
             // Seeded by the player id plus the context ordinal.
             let (context, seed) = if left {
                 (
@@ -498,7 +548,8 @@ impl Game<'_> {
             };
             let state = self.resolve_item_in_hand(&stack, context, Some(&owner), seed, cit_hand);
             // Combat feel Legacy: 1.8.9's pose for a flat item drawn with vanilla's display.
-            if self.pvp_legacy_look()
+            if (self.pvp_legacy_look()
+                || self.pvp_legacy_block() && hand == Hand::Main && legacy_block)
                 && !state.layers.is_empty()
                 && state
                     .layers
@@ -512,7 +563,7 @@ impl Game<'_> {
                     hand == Hand::Main && legacy_block,
                 )
             {
-                m = to_world * legacy;
+                m = to_world * legacy * sized;
             }
             runs.push((out.len() as u32, item_id));
             self.mark_hand_material(out.len(), Some(&stack.item));
@@ -549,7 +600,7 @@ impl Game<'_> {
                 .remote
                 .as_ref()
                 .is_some_and(|r| r.input.queued()[1] > 0);
-        self.pvp_legacy_look()
+        self.pvp_legacy_block()
             && self.right
             && !pending_use
             && (self.legacy_block_suppressed != Some(self.selected)
@@ -826,7 +877,7 @@ const DESTROY_STAGES_OIT: [&str; 10] = [
     "block/destroy_oit_stage_9",
 ];
 
-type Sprites = std::collections::HashMap<String, horizon_client::hud::Rect>;
+type Sprites = horizon_client::hud::SpriteMap;
 
 /// A stage sprite as `[u0, v0, width, height]`: each crack carries its own size, as a resource
 /// pack may replace one set and not the other (a 32x pack's `destroy_stage_*` beside vanilla's 16x
@@ -871,7 +922,7 @@ mod crack_sprite_tests {
             h: 16,
         };
         // A pack's 32x destroy stages beside vanilla's 16x transparency stages, in a 1024-wide atlas.
-        let mut sprites = Sprites::from([
+        let mut sprites = Sprites::from_iter([
             ("block/destroy_stage_3".to_owned(), rect(0.0, 32.0 / 1024.0)),
             (
                 "block/destroy_oit_stage_3".to_owned(),
@@ -895,7 +946,7 @@ mod crack_sprite_tests {
             })
         );
         // Without a transparency sprite the crack still draws, classic.
-        let classic_only = Sprites::from([sprites.remove_entry("block/destroy_stage_3").unwrap()]);
+        let classic_only = Sprites::from_iter([sprites.remove_entry("block/destroy_stage_3").unwrap()]);
         assert_eq!(
             crack_sprite(&classic_only, 3, true),
             Some(CrackSprite {

@@ -91,6 +91,14 @@ pub fn draw_lines(
     }
 }
 
+/// Measurements available to layers for this frame.
+#[derive(Default)]
+pub struct Readings {
+    pub fps: Option<u32>,
+    pub clicks: (u32, u32),
+    pub block_position: Option<[i32; 3]>,
+}
+
 /// Draws the HUD layers crates registered, after the extras' and mods' boxes, which they stack
 /// with. `shown`: whether each corner of `Corner::ALL` shows (the debug screen covers some).
 pub fn draw_layers(
@@ -99,12 +107,14 @@ pub fn draw_layers(
     atlas: &HudAtlas,
     corners: &mut Corners,
     shown: [bool; 4],
+    readings: Readings,
 ) {
     let mut canvas = Canvas {
         batch,
         atlas,
         corners,
         shown,
+        readings,
     };
     for layer in layers {
         layer.draw(&mut canvas);
@@ -116,6 +126,7 @@ struct Canvas<'a> {
     atlas: &'a HudAtlas,
     corners: &'a mut Corners,
     shown: [bool; 4],
+    readings: Readings,
 }
 
 /// `0xAARRGGBB` as the batch's colour.
@@ -125,6 +136,15 @@ fn argb_color(argb: u32) -> u32 {
 }
 
 impl hud::Canvas for Canvas<'_> {
+    fn fps(&self) -> Option<u32> {
+        self.readings.fps
+    }
+    fn clicks(&self) -> Option<(u32, u32)> {
+        Some(self.readings.clicks)
+    }
+    fn block_position(&self) -> Option<[i32; 3]> {
+        self.readings.block_position
+    }
     fn size(&self) -> (f32, f32) {
         (self.batch.width, self.batch.height)
     }
@@ -220,6 +240,7 @@ mod tests {
             &atlas,
             &mut corners,
             [false, true, true, true],
+            Readings::default(),
         );
         let (_, y) = right.at.lock().unwrap()[0].expect("the top right shows");
         assert_eq!(y, 2.0 + 64.0 + 2.0, "under the minimap");

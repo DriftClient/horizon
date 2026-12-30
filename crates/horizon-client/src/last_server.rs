@@ -21,7 +21,9 @@ impl LastServer {
     pub fn connecting(&mut self, address: &str, name: &str, lan: bool) {
         self.address = Some(address.to_owned());
         self.lan = lan;
-        engine::connecting(&Server::new(address, name, lan));
+        let mut server = Server::new(address, name, lan);
+        server.realm = self.realm;
+        engine::connecting(&server);
     }
     /// The server let the player in.
     pub fn joined(&self) {

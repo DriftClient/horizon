@@ -226,15 +226,16 @@ impl Game<'_> {
         for (key, entity) in self
             .world
             .block_entities
-            .listed(horizon_client::block_entities::Listed::Shelf)
+            .listed_near(
+                horizon_client::block_entities::Listed::Shelf,
+                camera.to_array(),
+                64.0,
+            )
         {
             let BlockEntity::Shelf(shelf) = entity else {
                 continue;
             };
             let at = glam::DVec3::new(f64::from(key.0), f64::from(key.1), f64::from(key.2));
-            if at.distance_squared(camera) >= 64.0 * 64.0 {
-                continue;
-            }
             let block = self.world.block(key.0, key.1, key.2);
             let facing = self
                 .pack

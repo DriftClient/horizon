@@ -194,7 +194,11 @@ impl Game<'_> {
         for (key, entity) in self
             .world
             .block_entities
-            .listed(horizon_client::block_entities::Listed::Campfire)
+            .listed_near(
+                horizon_client::block_entities::Listed::Campfire,
+                camera.to_array(),
+                64.0,
+            )
         {
             let BlockEntity::Campfire(c) = entity else {
                 continue;
@@ -203,9 +207,6 @@ impl Game<'_> {
                 continue;
             }
             let at = glam::DVec3::new(f64::from(key.0), f64::from(key.1), f64::from(key.2));
-            if at.distance_squared(camera) >= 64.0 * 64.0 {
-                continue;
-            }
             // Direction.get2DDataValue: south 0, west 1, north 2, east 3.
             let state = self.world.block(key.0, key.1, key.2);
             let facing = match self

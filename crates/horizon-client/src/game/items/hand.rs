@@ -308,15 +308,41 @@ impl Game<'_> {
         self.request_remote_mining_stop();
         self.mining = None;
     }
+    /// The swing pictures show: a paced one while it lasts, else the real one. With a speed of
+    /// its own every swing is paced, and a fast one is over before the real one.
+    pub(super) fn shown_swing(&self) -> &horizon_client::first_person::SwingState {
+        if self.paced_swing.swinging() || self.settings.extras.pvp.hand.swing_speed != 100 {
+            &self.paced_swing
+        } else {
+            &self.swing
+        }
+    }
+    /// A hit has just restarted the attack cooldown: let its swing take as long. Other swings,
+    /// mining and using, and a spear's stab keep their own length, at the speed they are shown.
+    fn pace_swing(&mut self, hand: Hand, animation: SwingAnimation, duration: i32) {
+        let hit = hand == Hand::Main && self.hand_strength.ticker == 0 && animation.kind != 2;
+        if hit && self.pvp_paced_swing() {
+            let delay = horizon_client::attack_strength::delay(self.main_hand_attack_speed());
+            let ticks = (delay.round() as i32).clamp(duration, 100);
+            self.paced_swing.start_if_able(hand, animation, ticks);
+            return;
+        }
+        let speed = i32::from(self.settings.extras.pvp.hand.swing_speed);
+        if speed != 100 {
+            let ticks = (duration * 100 / speed.max(1)).clamp(1, 100);
+            self.paced_swing.start_if_able(hand, animation, ticks);
+        }
+    }
     /// Mirror the local swing onto the player model, so a frame drawn before
     /// the next `tick_player_model` reads the live swing state: set the moment
     /// a swing starts, and cleared the moment `tick_hand` expires it, even on
     /// a tick whose model update is skipped.
     fn sync_swing_mirror(&mut self) {
-        let swing_right_arm = self.swing.swinging().then(|| {
-            (self.swing.attack_hand() == Hand::Main) != self.settings.main_hand_left
-        });
-        let swing_stab = self.swing.current.is_some_and(|c| c.animation.kind == 2);
+        let swing = *self.shown_swing();
+        let swing_right_arm = swing
+            .swinging()
+            .then(|| (swing.attack_hand() == Hand::Main) != self.settings.main_hand_left);
+        let swing_stab = swing.current.is_some_and(|c| c.animation.kind == 2);
         if let Some(m) = self.player_model.as_mut() {
             m.extra.swing_right_arm = swing_right_arm;
             m.extra.swing_stab = swing_stab;
@@ -345,6 +371,7 @@ impl Game<'_> {
             .max(effects.amplifier("conduit_power"));
         let fatigue = effects.amplifier("mining_fatigue");
         let duration = swing_duration(animation, dig_speed, fatigue);
+        self.pace_swing(hand, animation, duration);
         if self.swing.start_if_able(hand, animation, duration) {
             self.sync_swing_mirror();
             self.swings_started += 1;
@@ -924,6 +951,7 @@ impl Game<'_> {
             self.sway.tick_wrapped(self.pitch, self.yaw);
         }
         self.swing.tick();
+        self.paced_swing.tick();
         self.sync_swing_mirror();
         if self
             .legacy_block_suppressed
@@ -979,7 +1007,7 @@ impl Game<'_> {
             self.hands_busy(),
             self.hand_strength.swap_scale(1.0, speed),
             changed,
-            self.pvp_legacy_look(),
+            self.pvp_legacy_swing(),
         );
         for h in 0..2 {
             if replace[h] {

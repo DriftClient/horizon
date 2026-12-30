@@ -2,6 +2,111 @@
 
 use super::*;
 
+use horizon_client::skins::{Download, Kind, OFFLINE_SKIN_LOCATION, Textures};
+const OFFLINE_CAPE: &str = "capes/offline";
+
+/// Connection-local results. Atlas residency and model overrides still run each frame.
+#[derive(Default)]
+pub(super) struct SkinCache {
+    key: Option<(u128, bool, bool, u64)>,
+    pending: Vec<(u128, Textures)>,
+    slim: std::collections::HashSet<u128>,
+    capes: HashMap<u128, String>,
+}
+
+impl SkinCache {
+    pub(super) fn invalidate(&mut self) {
+        self.key = None;
+    }
+}
+
+impl Remote {
+    pub(super) fn resolve_skins(
+        &mut self,
+        replay: bool,
+        evictions: u64,
+        mut download: impl FnMut(Kind, &str) -> Download,
+    ) {
+        let local = self.profile;
+        // The account fetch settles once. Never reuse an unsigned local skin
+        // after a profile change, or the account's textures in a replay.
+        let key = (
+            local,
+            replay,
+            matches!(self.own_profile, OwnProfile::Done(Some(_))),
+            evictions,
+        );
+        let previous = if self.skin_cache.key != Some(key) {
+            let mut pending: Vec<_> = skin_entries(
+                &self.level_players,
+                &self.skin_textures,
+                &mut self.level_player_textures,
+            )
+            .into_iter()
+            .map(|(id, stored)| (id, stored.textures.clone()))
+            .collect();
+            // The account can supply a missing skin or just the equipped cape.
+            if !replay && let OwnProfile::Done(Some(own)) = &self.own_profile {
+                if let Some((_, textures)) = pending.iter_mut().find(|(id, _)| *id == local) {
+                    fill_from_account(textures, own);
+                } else if own.skin.is_some() || own.cape.is_some() {
+                    pending.push((local, own.clone()));
+                }
+            }
+            self.skin_cache = SkinCache {
+                key: Some(key),
+                pending,
+                ..Default::default()
+            };
+            Some(std::mem::take(&mut self.skins))
+        } else {
+            None
+        };
+        let cache = &mut self.skin_cache;
+        let mut changed = false;
+        cache.pending.retain(|(uuid, textures)| {
+            let mut retry = false;
+            let resolved = horizon_client::skins::lookup(textures, *uuid != local, |kind, url| {
+                let state = download(kind, url);
+                // Failed downloads have a retry deadline owned by the downloader.
+                retry |= state != Download::Ready;
+                state
+            });
+            if let Some(skin) = resolved {
+                if let Some(skin) = skin {
+                    cache.slim.remove(uuid);
+                    if textures.slim {
+                        cache.slim.insert(*uuid);
+                    }
+                    self.skins.insert(*uuid, skin);
+                    changed = true;
+                }
+                if let Some(cape) = horizon_client::skins::cape(textures) {
+                    cache.capes.insert(*uuid, cape);
+                }
+            }
+            retry
+        });
+        if previous.is_some() && !replay && !horizon_client::skins::debug_default_skin_override() {
+            if !self.skins.contains_key(&local)
+                && let Some((_, slim)) = horizon_client::skins::offline_skin()
+            {
+                if *slim {
+                    cache.slim.insert(local);
+                }
+                self.skins.insert(local, OFFLINE_SKIN_LOCATION.into());
+            }
+            if !cache.capes.contains_key(&local) && horizon_client::skins::offline_cape().is_some()
+            {
+                cache.capes.insert(local, OFFLINE_CAPE.into());
+            }
+        }
+        if previous.as_ref().map_or(changed, |old| old != &self.skins) {
+            self.skins_revision = self.skins_revision.wrapping_add(1);
+        }
+    }
+}
+
 impl OwnProfile {
     pub(in crate::game) fn poll(
         &mut self,
@@ -240,7 +345,9 @@ impl Game<'_> {
             .layer(model_key)
             .cloned()
             .unwrap_or_else(|| kind.model.clone());
-        let image = self.skin_downloads.borrow().image(skin)?.to_vec();
+        // The game's own skins never went through the downloader: they are in the packs.
+        let held = self.skin_downloads.borrow().image(skin).map(<[u8]>::to_vec);
+        let image = held.or_else(|| self.skin_downloads.borrow().packed(skin))?;
         let model = std::sync::Arc::new(skin_layers::extrude(
             &base,
             &image,
@@ -253,125 +360,54 @@ impl Game<'_> {
 
     pub(super) fn update_remote_skins_body(&mut self) {
         self.update_mannequin_skins();
-        let local = self.remote.as_ref().map(|r| r.profile);
-        // The standalone replay's own session: its player wears what the recording kept, not
-        // the viewing account's skin and cape or the launcher's offline ones. (The session's
-        // brand is no marker: a server names its own.)
-        let replay = self.replay.standalone;
+
         self.poll_own_profile();
         let Some(r) = self.remote.as_mut() else {
             return;
         };
         r.settle_skin_signatures();
-        let local = local.unwrap_or(r.profile);
-        let mut entries = skin_entries(
-            &r.level_players,
-            &r.skin_textures,
-            &mut r.level_player_textures,
+        let mut downloads = self.skin_downloads.borrow_mut();
+        r.resolve_skins(
+            self.replay.standalone,
+            downloads.ready_evictions(),
+            |kind, url| downloads.state(kind, url),
         );
-        let own = match &r.own_profile {
-            OwnProfile::Done(Some(t)) => Some(t.clone()),
-            _ => None,
-        };
-        // Minecraft.profileFuture: the signed-in account's active skin and cape
-        // from `/minecraft/profile` when the server sent none (single player) or
-        // only a skin without the equipped cape.
-        if let Some(own) = own.filter(|_| !replay) {
-            if let Some((_, stored)) = entries.iter_mut().find(|(u, _)| *u == local) {
-                fill_from_account(&mut stored.textures, &own);
-            } else if own.skin.is_some() || own.cape.is_some() {
-                entries.retain(|(u, _)| *u != local);
-                entries.push((
-                    local,
-                    super::StoredTextures {
-                        textures: own,
-                        property: None,
-                        verified: true,
-                    },
-                ));
-            }
-        }
-        let mut resolved: Vec<(u128, String)> = Vec::new();
-        // PlayerSkin.model of each resolved skin: the textures' `slim`.
-        let mut slim = std::collections::HashSet::new();
-        // PlayerSkin.cape of each resolved skin.
-        let mut capes: HashMap<u128, String> = HashMap::new();
-        for (uuid, stored) in entries {
-            let textures = stored.textures;
-            // PlayerInfo.createSkinLookup: only the local player's own skin
-            // may be unsigned (`requireSecure`); the signature state itself
-            // was verified against the profile-property keys, not presence.
-            let skin = {
-                let mut downloads = self.skin_downloads.borrow_mut();
-                horizon_client::skins::lookup(&textures, uuid != local, |kind, url| {
-                    downloads.state(kind, url)
-                })
-            };
-            // The set resolves whole or not at all: only a resolved set's
-            // cape applies, and a set naming no skin leaves the body to the
-            // UUID-default skin (`skin_of` below).
-            if let Some(skin) = skin {
-                if let Some(skin) = skin {
-                    if textures.slim {
-                        slim.insert(uuid);
-                    }
-                    resolved.push((uuid, skin));
-                }
-                if let Some(cape) = horizon_client::skins::cape(&textures) {
-                    capes.insert(uuid, cape);
-                }
-            }
-        }
-        // An offline name's skin from the launcher, where neither the server
-        // nor an account gives the local player one. Under the debug default
-        // skin override the whole default skin shows instead (see `lookup`).
-        if !replay
-            && !horizon_client::skins::debug_default_skin_override()
-            && !resolved.iter().any(|(u, _)| *u == local)
-            && let Some((rgba, is_slim)) = horizon_client::skins::offline_skin()
+        drop(downloads);
+
+        let offline_skin = r
+            .skins
+            .get(&r.profile)
+            .is_some_and(|s| s == OFFLINE_SKIN_LOCATION);
+        let offline_cape = r
+            .skin_cache
+            .capes
+            .get(&r.profile)
+            .is_some_and(|s| s == OFFLINE_CAPE);
+        if offline_skin
+            && (!self.skin_slots.contains(OFFLINE_SKIN_LOCATION)
+                || !self.gui.atlas.sprites.contains_key(OFFLINE_SKIN_LOCATION))
+            && let Some((rgba, _)) = horizon_client::skins::offline_skin()
         {
-            use horizon_client::skins::OFFLINE_SKIN_LOCATION as OFFLINE;
-            if !self.skin_slots.contains(OFFLINE) || !self.gui.atlas.sprites.contains_key(OFFLINE) {
-                self.store_skin(OFFLINE.into(), rgba.clone());
-            }
-            if *is_slim {
-                slim.insert(local);
-            }
-            resolved.push((local, OFFLINE.into()));
+            self.store_skin(OFFLINE_SKIN_LOCATION.into(), rgba.clone());
         }
-        // An offline name's cape from the launcher, where the profile has none
-        // (never under the debug default skin override: the default shows whole).
-        if !replay
-            && !horizon_client::skins::debug_default_skin_override()
-            && !capes.contains_key(&local)
+        if offline_cape
+            && (!self.skin_slots.contains(OFFLINE_CAPE)
+                || !self.gui.atlas.sprites.contains_key(OFFLINE_CAPE))
             && let Some(rgba) = horizon_client::skins::offline_cape()
         {
-            const OFFLINE: &str = "capes/offline";
-            if !self.skin_slots.contains(OFFLINE) || !self.gui.atlas.sprites.contains_key(OFFLINE) {
-                self.store_skin(OFFLINE.into(), rgba.to_vec());
-            }
-            capes.insert(local, OFFLINE.into());
+            self.store_skin(OFFLINE_CAPE.into(), rgba.to_vec());
         }
-        // PlayerInfo.getSkin: the downloaded skin and its model, else the
-        // profile's default skin (DefaultPlayerSkin.get), slim or wide.
-        let skin_of = |skins: &HashMap<u128, String>, uuid: u128| match skins.get(&uuid) {
-            Some(skin) => (skin.clone(), slim.contains(&uuid)),
+        let Some(r) = self.remote.as_ref() else {
+            return;
+        };
+        let own = r.profile;
+        let capes = &r.skin_cache.capes;
+        let skin_of = |uuid: u128| match r.skins.get(&uuid) {
+            Some(skin) => (skin.clone(), r.skin_cache.slim.contains(&uuid)),
             None => {
                 let skin = horizon_client::tab_list::default_skin(uuid);
                 (skin.to_owned(), skin.contains("/slim/"))
             }
-        };
-        let skins: HashMap<_, _> = resolved.into_iter().collect();
-        let Some((level, own)) = self.remote.as_ref().map(|r| {
-            (
-                r.level_players
-                    .iter()
-                    .map(|(id, uuid)| (*id as u32, *uuid))
-                    .collect::<Vec<_>>(),
-                r.profile,
-            )
-        }) else {
-            return;
         };
         // Only the skins drawn hold atlas slots: the level's players, not
         // every entry of a busy server's player list.
@@ -383,11 +419,11 @@ impl Game<'_> {
             .filter(|(_, m)| &*m.kind.id == "minecraft:player")
             .map(|(i, m)| (m.id, i))
             .collect();
-        for (id, uuid) in level {
-            let Some(&i) = players.get(&id) else {
+        for (&id, &uuid) in &r.level_players {
+            let Some(&i) = players.get(&(id as u32)) else {
                 continue;
             };
-            let (skin, is_slim) = self.drawn_skin(uuid, skin_of(&skins, uuid));
+            let (skin, is_slim) = self.drawn_skin(uuid, skin_of(uuid));
             let kind = self.mobs[i].kind.clone();
             let skin_3d = self.skin_3d_model(&kind, &skin, is_slim);
             let cape = capes.get(&uuid).filter(|c| self.again_skin(c)).cloned();
@@ -398,7 +434,7 @@ impl Game<'_> {
             mob.cape = cape;
         }
         if self.player_model.is_some() {
-            let (skin, is_slim) = self.drawn_skin(own, skin_of(&skins, own));
+            let (skin, is_slim) = self.drawn_skin(own, skin_of(own));
             // Avatar.isModelPartShown(CAPE): the Skin Customization option.
             let cape = capes
                 .get(&own)
@@ -421,12 +457,6 @@ impl Game<'_> {
             // extraction that follow see the override, not the profile.
             self.reapply_local_player_skin_override();
         }
-        if let Some(r) = self.remote.as_mut()
-            && r.skins != skins
-        {
-            r.skins_revision = r.skins_revision.wrapping_add(1);
-            r.skins = skins;
-        }
     }
 
     /// Resolves every mannequin's skin and arm model from `DATA_PROFILE`:
@@ -435,14 +465,10 @@ impl Game<'_> {
     /// `name`/`id` lookup.
     pub(super) fn update_mannequin_skins(&mut self) {
         // `ClientMannequin` resolves through `PlayerSkinRenderCache` into
-        // `SkinManager.get`, which has no require-secure filter; the
-        // signature state is still verified (never presence) so `signed`
-        // stays truthful for any secure consumer of the same textures.
-        let property_keys = self
-            .remote
-            .as_ref()
-            .map(|r| r.property_keys())
-            .unwrap_or_default();
+        // `SkinManager.get`, which has no require-secure filter: nobody asks
+        // whether these textures are signed, so they are called unsigned
+        // instead of checking each signature.
+        use horizon_client::skins::Signature::Unsigned;
         let mut resolved: Vec<(usize, Option<String>, bool)> = Vec::new();
         for (i, m) in self.mobs.iter().enumerate() {
             if &*m.kind.id != "minecraft:mannequin" {
@@ -464,12 +490,7 @@ impl Game<'_> {
             }
             let t = profile.properties.iter().find(|p| p.name == "textures");
             let textures = if let Some(t) = t {
-                let signature = horizon_client::skins::verify_property(
-                    &t.value,
-                    t.signature.as_deref(),
-                    &property_keys,
-                );
-                horizon_client::skins::unpack_known(&t.value, signature)
+                horizon_client::skins::unpack_known(&t.value, Unsigned)
             } else {
                 // `ResolvableProfile.resolveProfile`: no `textures` and
                 // only a name or an id resolves through the services.
@@ -482,10 +503,8 @@ impl Game<'_> {
                     |key| match self.skin_profiles.borrow_mut().state_for_game(&key) {
                         horizon_client::skins::Resolve::Done(Some(resolved_profile)) => {
                             resolved_profile
-                                .textures(&property_keys)
-                                .map(|(value, signature)| {
-                                    horizon_client::skins::unpack_known(&value, signature)
-                                })
+                                .packed_textures()
+                                .map(|value| horizon_client::skins::unpack_known(value, Unsigned))
                         }
                         _ => None,
                     },
@@ -665,6 +684,167 @@ pub(super) fn fill_from_account(
 mod tests {
     use super::fill_from_account;
     use horizon_client::skins::Textures;
+
+    #[test]
+    #[ignore = "daily"]
+    fn remote_skin_cache_retries_only_unsettled_profiles() {
+        use crate::game::native_entity_refs::tests::with_client_game;
+        use horizon_client::skins::{Download, Kind};
+        use horizon_protocol::packets::play::{self, Clientbound as C};
+
+        with_client_game(|game| {
+            let (client, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(client, "skin-cache").unwrap();
+            let r = game.remote.as_mut().unwrap();
+            r.profile = 0;
+            for uuid in 1..=256 {
+                r.skin_textures.insert(
+                    uuid,
+                    super::StoredTextures {
+                        textures: Textures {
+                            skin: Some(format!("https://textures.minecraft.net/texture/{uuid}")),
+                            signed: uuid != 1,
+                            slim: uuid == 2,
+                            cape: (uuid == 2)
+                                .then(|| "https://textures.minecraft.net/texture/cape".into()),
+                            ..Default::default()
+                        },
+                        property: None,
+                        verified: true,
+                    },
+                );
+            }
+            let mut calls = 0;
+            r.resolve_skins(false, 0, |kind, _| {
+                calls += 1;
+                if kind == Kind::Cape {
+                    Download::Pending
+                } else {
+                    Download::Ready
+                }
+            });
+            assert_eq!(calls, 257);
+            assert_eq!(r.skins.len(), 254);
+            assert!(!r.skins.contains_key(&1));
+            assert!(!r.skins.contains_key(&2));
+            let revision = r.skins_revision;
+            r.resolve_skins(false, 0, |_, _| Download::Failed);
+            assert_eq!(revision, r.skins_revision);
+            r.resolve_skins(false, 0, |_, _| {
+                calls += 1;
+                Download::Ready
+            });
+            assert_eq!(calls, 259);
+            assert!(r.skin_cache.slim.contains(&2));
+            assert!(r.skin_cache.capes.contains_key(&2));
+            assert_ne!(revision, r.skins_revision);
+            for _ in 0..100 {
+                r.resolve_skins(false, 0, |_, _| panic!("looked up a settled profile"));
+            }
+            // A ready texture lost from the downloader must be queried again.
+            r.resolve_skins(false, 1, |_, _| Download::Pending);
+            assert!(r.skins.is_empty());
+            r.profile = 1;
+            r.resolve_skins(false, 1, |_, _| Download::Ready);
+            assert!(r.skins.contains_key(&1));
+            r.profile = 0;
+            r.resolve_skins(false, 1, |_, _| Download::Ready);
+            assert!(!r.skins.contains_key(&1));
+            game.handle_packet(C::PlayerInfoRemove(play::PlayerInfoRemove {
+                uuids: vec![2],
+            }))
+            .unwrap();
+            let r = game.remote.as_mut().unwrap();
+            r.resolve_skins(false, 1, |_, _| Download::Ready);
+            assert!(!r.skins.contains_key(&2));
+            assert!(!r.skin_cache.slim.contains(&2));
+            assert!(!r.skin_cache.capes.contains_key(&2));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn remote_skin_cache_tracks_account_replay_and_late_keys() {
+        use crate::game::native_entity_refs::tests::with_client_game;
+        use horizon_client::skins::Download;
+        use horizon_server_files::profiles::ServicesKeySets;
+        with_client_game(|game| {
+            let (client, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(client, "skin-account").unwrap();
+            let r = game.remote.as_mut().unwrap();
+            r.profile = 0;
+            let textures = Textures {
+                skin: Some("https://textures.minecraft.net/texture/test".into()),
+                ..Default::default()
+            };
+            r.skin_textures.insert(
+                1,
+                super::StoredTextures {
+                    textures: textures.clone(),
+                    property: Some(("invalid".into(), None)),
+                    verified: false,
+                },
+            );
+            r.resolve_skins(false, 0, |_, _| Download::Ready);
+            assert!(!r.skins.contains_key(&1));
+            *r.services_keys.lock().unwrap() = super::ServicesKeys::Ready(ServicesKeySets {
+                profile_property: vec![],
+                player_certificate: vec![],
+            });
+            r.settle_skin_signatures();
+            assert!(r.skin_textures[&1].verified);
+            assert!(r.skin_cache.key.is_none());
+            r.resolve_skins(false, 0, |_, _| Download::Ready);
+            assert!(!r.skins.contains_key(&1));
+            r.own_profile = super::OwnProfile::Done(Some(textures));
+            r.resolve_skins(false, 0, |_, _| Download::Ready);
+            assert_eq!(r.skins[&0], horizon_client::skins::skin_location("test"));
+            r.resolve_skins(true, 0, |_, _| Download::Ready);
+            assert!(r.skins.is_empty());
+        });
+    }
+
+    /// A worker checks signatures. Nobody is signed before it answers, and a
+    /// player who came meanwhile is checked next.
+    #[test]
+    #[ignore = "daily"]
+    fn signatures_are_checked_off_the_frame() {
+        use crate::game::native_entity_refs::tests::with_client_game;
+        use horizon_protocol::rsa::{RsaPrivateKey, SignatureHash};
+        use horizon_server_files::profiles::ServicesKeySets;
+        with_client_game(|game| {
+            let (client, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(client, "signed-skins").unwrap();
+            let r = game.remote.as_mut().unwrap();
+            let key = RsaPrivateKey::generate(1024).unwrap();
+            let signature = key.sign(SignatureHash::Sha1, b"real").unwrap();
+            let signature = horizon_client::lan::base64(&signature);
+            *r.services_keys.lock().unwrap() = super::ServicesKeys::Ready(ServicesKeySets {
+                profile_property: vec![key.public.clone()],
+                player_certificate: vec![],
+            });
+            let stored = |value: &str| super::StoredTextures {
+                textures: Textures::default(),
+                property: Some((value.into(), Some(signature.clone()))),
+                verified: false,
+            };
+            r.skin_textures.insert(1, stored("real"));
+            r.skin_textures.insert(2, stored("forged"));
+            r.settle_skin_signatures();
+            assert!(!r.skin_textures[&1].verified && !r.skin_textures[&1].textures.signed);
+            r.skin_textures.insert(3, stored("real"));
+            for _ in 0..500 {
+                r.settle_skin_signatures();
+                if r.skin_textures.values().all(|s| s.verified) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let signed = |id| (r.skin_textures[&id].verified, r.skin_textures[&id].textures.signed);
+            assert_eq!([1, 2, 3].map(signed), [(true, true), (true, false), (true, true)]);
+            assert!(r.skin_checks.is_none());
+        });
+    }
 
     #[test]
     fn the_account_fills_only_what_the_server_names_none_of() {

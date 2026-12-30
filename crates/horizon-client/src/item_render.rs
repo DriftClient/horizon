@@ -293,7 +293,7 @@ impl ItemRenderState {
     pub fn submit(
         &self,
         renderer: &ItemRenderer,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         host: &dyn SpecialHost,
         pose: Mat4,
         sink: &mut dyn ItemSink,
@@ -331,7 +331,7 @@ impl ItemRenderState {
     pub fn submit_skinned(
         &self,
         renderer: &ItemRenderer,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         pose: Mat4,
         sink: (u32, Option<(Vec3, Vec3)>, u8),
         skin: &mut crate::mobs::skin::Skin,
@@ -345,7 +345,7 @@ impl ItemRenderState {
     pub fn submit_skinned_poses(
         &self,
         renderer: &ItemRenderer,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         poses: &[Mat4],
         sink: (u32, Option<(Vec3, Vec3)>, u8),
         skin: &mut crate::mobs::skin::Skin,
@@ -435,7 +435,7 @@ impl ItemRenderState {
 fn resolve_run_rects(
     stored: &crate::mobs::skin::StoredItem,
     baked: &BakedItemModel,
-    sprites: &HashMap<String, Rect>,
+    sprites: &crate::hud::SpriteMap,
     out: &mut [Option<[f32; 4]>],
 ) {
     debug_assert_eq!(stored.runs.len(), out.len());
@@ -589,7 +589,7 @@ fn submit_quads(
     layer: &LayerRender,
     display: DisplayContext,
     m: Mat4,
-    sprites: &HashMap<String, Rect>,
+    sprites: &crate::hud::SpriteMap,
     sink: &mut dyn ItemSink,
 ) {
     let foil = match layer.foil {
@@ -912,8 +912,8 @@ pub struct ItemRenderer {
     /// The enabled packs' OptiFine CIT rules and their swapped bakes; `None`
     /// without rules.
     pub cit: Option<cit::CitModels>,
-    glint_atlas: Mutex<HashMap<String, Rect>>,
-    core_gui_atlas: Mutex<HashMap<String, Rect>>,
+    glint_atlas: Mutex<crate::hud::SpriteMap>,
+    core_gui_atlas: Mutex<crate::hud::SpriteMap>,
     core_gui: std::sync::atomic::AtomicBool,
 }
 
@@ -969,7 +969,7 @@ impl ItemRenderer {
     /// Install the GPU-side GUI item material atlas derived from the baked item sprites.
     pub fn install_core_gui(
         &self,
-        install: impl FnOnce(&HashMap<String, Rect>) -> HashMap<String, Rect>,
+        install: impl FnOnce(&crate::hud::SpriteMap) -> crate::hud::SpriteMap,
     ) {
         let atlas = self
             .glint_atlas
@@ -1736,7 +1736,7 @@ impl ItemRenderer {
         argument: &Value,
         has_foil: bool,
         pose: Mat4,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         host: &dyn SpecialHost,
         sink: &mut dyn ItemSink,
     ) {
@@ -2935,7 +2935,7 @@ mod tests {
             })
             .collect();
         // Each sprite its own rect, so a run drawn with another's shows.
-        let mut sprites: HashMap<String, Rect> = HashMap::new();
+        let mut sprites: crate::hud::SpriteMap = Default::default();
         for (_, state) in &states {
             for layer in &state.layers {
                 if let LayerGeometry::Quads(baked) = &layer.geometry {
@@ -3665,7 +3665,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let r = build_static_cache_pack(dir.path(), "test:item/a", false, false);
 
-        let mut sprites = HashMap::from([
+        let mut sprites = crate::hud::SpriteMap::from_iter([
             (
                 "test:item/a".to_owned(),
                 Rect {
@@ -3702,7 +3702,7 @@ mod tests {
         let mut frame = SkinFrame::default();
 
         let check_item = |item: &str,
-                          sprites: &HashMap<String, Rect>,
+                          sprites: &crate::hud::SpriteMap,
                           expected_rects: &[[f32; 4]],
                           models: &mut SkinModels,
                           frame: &mut SkinFrame|

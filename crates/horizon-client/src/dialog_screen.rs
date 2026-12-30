@@ -607,7 +607,7 @@ mod tests {
         use crate::{component, hud::Rect, text::ClickEvent};
         let font = Font::load(
             &horizon_assets::resource_source::ResourceSource::default(),
-            &std::collections::HashMap::new(),
+            &Default::default(),
             &[],
             (1, 1),
             (0, 0),
@@ -679,7 +679,7 @@ mod tests {
         }
         let font = Font::load(
             &horizon_assets::resource_source::ResourceSource::directory(root.clone()),
-            &std::collections::HashMap::new(),
+            &Default::default(),
             &[],
             (4096, 1024),
             (512, 512),
@@ -728,7 +728,7 @@ mod tests {
         use horizon_core::nbt::Tag;
         let font = Font::load(
             &horizon_assets::resource_source::ResourceSource::default(),
-            &std::collections::HashMap::new(),
+            &Default::default(),
             &[],
             (1, 1),
             (0, 0),
@@ -809,7 +809,7 @@ mod tests {
     fn glyphless_font() -> Font {
         Font::load(
             &horizon_assets::resource_source::ResourceSource::default(),
-            &std::collections::HashMap::new(),
+            &Default::default(),
             &[],
             (1, 1),
             (0, 0),
@@ -995,7 +995,7 @@ mod tests {
         }
         let font = Font::load(
             &horizon_assets::resource_source::ResourceSource::directory(root.clone()),
-            &std::collections::HashMap::new(),
+            &Default::default(),
             &[],
             (4096, 1024),
             (512, 512),

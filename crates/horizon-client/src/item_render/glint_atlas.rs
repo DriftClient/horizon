@@ -2,7 +2,6 @@
 use crate::{atlas_sources, hud::Rect};
 use horizon_assets::animation::AnimationMetadata;
 use horizon_assets::resource_source::ResourceSource;
-use std::collections::HashMap;
 
 type Entry = (String, u32, u32);
 
@@ -11,7 +10,7 @@ pub(super) fn load(
     root: &ResourceSource,
     padding: u32,
     maximum: u32,
-) -> crate::Result<HashMap<String, Rect>> {
+) -> crate::Result<crate::hud::SpriteMap> {
     let sources = atlas_sources::atlases(root);
     let sources = sources
         .get("minecraft:items")
@@ -159,7 +158,7 @@ impl Region {
         entries: &[Entry],
         size: [u32; 2],
         padding: u32,
-        out: &mut HashMap<String, Rect>,
+        out: &mut crate::hud::SpriteMap,
     ) {
         if let Some(i) = self.entry {
             let (name, w, h) = &entries[i];
@@ -183,7 +182,7 @@ impl Region {
 }
 
 /// `Stitcher.stitch/expand`: mip level zero, padding from the filtering option.
-fn stitch(entries: &[Entry], padding: u32, maximum: u32) -> Option<HashMap<String, Rect>> {
+fn stitch(entries: &[Entry], padding: u32, maximum: u32) -> Option<crate::hud::SpriteMap> {
     let mut order: Vec<_> = entries
         .iter()
         .enumerate()
@@ -235,7 +234,7 @@ fn stitch(entries: &[Entry], padding: u32, maximum: u32) -> Option<HashMap<Strin
         region.add(index, w, h);
         regions.push(region);
     }
-    let mut out = HashMap::new();
+    let mut out = crate::hud::SpriteMap::default();
     for r in regions {
         r.gather(entries, [width, height], padding, &mut out);
     }

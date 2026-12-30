@@ -2194,11 +2194,11 @@ mod tests {
     #[test]
     fn doused_campfire_smoke_goes_through_the_particle_limiter() {
         use horizon_core::random::RandomSource as _;
-        use std::collections::{HashMap, HashSet};
+        use std::collections::HashSet;
         let run = |level: u8, camera: [f64; 3]| {
             let mut engine = ParticleEngine::new(
                 &crate::resource_source::ResourceSource::indexed(Default::default()),
-                &HashMap::new(),
+                &Default::default(),
                 &HashSet::new(),
             );
             engine.seed_randoms(5, 9, 0);
@@ -2264,10 +2264,7 @@ mod tests {
     fn nether_portal_curtain_follows_a_neighbour_of_the_other_axis() {
         use crate::{assets::Assets, chunk::Chunk};
         use horizon_world::chunk::BlockState as StateSpec;
-        use std::{
-            collections::{HashMap, HashSet},
-            sync::Arc,
-        };
+        use std::{collections::HashSet, sync::Arc};
         let root = std::env::var_os("HORIZON_TEST_RESOURCES")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| {
@@ -2332,7 +2329,7 @@ mod tests {
             };
             let mut engine = ParticleEngine::new(
                 &crate::resource_source::ResourceSource::directory(Path::new("").to_path_buf()),
-                &HashMap::new(),
+                &Default::default(),
                 &HashSet::new(),
             );
             engine.seed_randoms(5, 9, 0);
@@ -2405,10 +2402,7 @@ mod tests {
     #[test]
     fn recording_animate_picks_changes_no_vanilla_draw() {
         use crate::{assets::Assets, chunk::Chunk};
-        use std::{
-            collections::{HashMap, HashSet},
-            sync::Arc,
-        };
+        use std::{collections::HashSet, sync::Arc};
         let root = std::env::var_os("HORIZON_TEST_RESOURCES")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| {
@@ -2457,7 +2451,7 @@ mod tests {
         let run = |record: bool| {
             let mut engine = ParticleEngine::new(
                 &crate::resource_source::ResourceSource::directory(Path::new("").to_path_buf()),
-                &HashMap::new(),
+                &Default::default(),
                 &HashSet::new(),
             );
             engine.seed_randoms(5, 9, 0);

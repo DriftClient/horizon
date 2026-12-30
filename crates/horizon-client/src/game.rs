@@ -8,6 +8,7 @@ use loading_screen::{
     App, Loading, leave_fullscreen_after, missing_resources, run_event_loop, unclean_start_recovery,
 };
 use motion_ids::{motion_at, motion_block_entity};
+pub use packs::enable_background_pack_reloads;
 use resource_load::{
     Progress, launch_world, load_resources, named_scope, owns_device_loss_marker,
     synchronous_startup,
@@ -918,7 +919,7 @@ pub struct PackResources {
     block_registries: Arc<horizon_client::command::args::Registries>,
     render: Arc<RenderAssets>,
     context: Arc<WorkerContext>,
-    layer_names: Arc<HashMap<u32, String>>,
+    layer_names: Arc<horizon_client::fast_hash::FxHashMap<u32, String>>,
     /// Item definitions, baked item models and special renderers.
     item_renderer: Arc<horizon_client::item_render::ItemRenderer>,
     names: Arc<Names>,
@@ -1113,6 +1114,8 @@ impl FallingVertexCache {
     }
 }
 
+/// Where from, which way and how far a mob was looked for, and what [`Game::mob_hit`] says.
+type FramePick = (([f64; 3], [f64; 3], f64), Option<(usize, f64, [f64; 3])>);
 struct Game<'a> {
     /// What ticking by regions keeps (`regions.rs`).
     regions: regions::RegionState,
@@ -1138,11 +1141,11 @@ struct Game<'a> {
     /// A pack reload staged on a worker (`LoadingOverlay`): the frame draws
     /// its progress and fades back to the screen after application.
     pack_reload: Option<packs::PackReload>,
-    /// A mod hid the reload overlay in `reload_overlay` on the last frame it
-    /// was consulted: the world or screen draws as usual and input stays
-    /// live until the reload applies. Cleared when a reload starts or applies.
+    /// Time of the last background renderer swap, until terrain returns.
+    reload_terrain: Option<Instant>,
+    /// Background mode or a mod keeps the world and input live during staging.
     reload_overlay_hidden: bool,
-    /// The hiding mod's draw for the frame being built, merged onto its HUD
+    /// The progress bar or a mod's draw for this frame, merged onto its HUD
     /// in `prepare_frame_hud`; taken there, so a frame that never reaches it
     /// drops it with the next frame's clear.
     reload_overlay_draw: Option<HudBatch>,
@@ -1459,6 +1462,8 @@ struct Game<'a> {
     hud_layer_next: Option<usize>,
     /// Where each HUD layer drew this frame and the last (`hud_layer_bounds`).
     hud_layers_drawn: horizon_client::gui_layers::LayerBounds,
+    /// How a presenter wants the layer that is being drawn.
+    hud_layer_look: Option<horizon_hooks::hud::LayerLook>,
     /// The mod block entities' view distances, asked of the parts once (`native_block_entity_draw`).
     mod_view_distances: std::cell::OnceCell<native_block_entity_draw::ViewDistances>,
     /// `item_level` for one frame, game time, day time and dimension.
@@ -1491,6 +1496,7 @@ struct Game<'a> {
     hud_draws: Vec<hud_layout::GuiDraw>,
     /// Reusable per-frame glyph scratch buffer shared across HUD text draws.
     hud_glyph_scratch: HudGlyphScratch,
+    sidebar_kept: std::cell::RefCell<horizon_client::hud::kept::Kept>,
     /// What ends the game with an error; kept as it is, so main can tell a debug crash.
     error: Option<held_error::HeldError>,
     message: Option<(String, Instant)>,
@@ -1725,6 +1731,8 @@ struct Game<'a> {
     level_up_sound: horizon_client::entities::LevelUpSound,
     /// The arm swing (`LivingEntity.SwingState`) and how many swings started.
     swing: horizon_client::first_person::SwingState,
+    /// The swing of a hit as `Look::paced_swing` shows it; nothing but pictures reads it.
+    paced_swing: horizon_client::first_person::SwingState,
     swings_started: u32,
     /// The host's own swings already broadcast to the LAN guests
     /// (`LivingEntity.swing` to the tracking players): `swings_started`
@@ -1944,6 +1952,12 @@ struct Game<'a> {
     dragon_model: Option<horizon_client::mobs::Part>,
     /// Map textures waiting for the next HUD batch to upload them.
     map_patches: Vec<horizon_client::font::Patch>,
+    /// The HUD presenter's picture (`horizon_hooks::hud::Stage::set_image`).
+    hud_image: Option<std::sync::Arc<horizon_client::hud::pictures::Picture>>,
+    /// The picture of the front that draws the pause menu.
+    front_image: std::cell::RefCell<Option<std::sync::Arc<horizon_client::hud::pictures::Picture>>>,
+    /// The open overlay screen's own picture (`horizon_hooks::screens::Canvas::set_image`).
+    overlay_image: Option<std::sync::Arc<horizon_client::hud::pictures::Picture>>,
     /// Client mods' dynamic textures (`native_dynamic_textures`): standalone GPU textures keyed
     /// by id, with pending commands and shared GPU store.
     dynamic_textures: horizon_client::hud::dynamic_textures::DynamicTextures,
@@ -2316,6 +2330,9 @@ struct Game<'a> {
     /// (`LocalPlayer.raycastHitResult`: a spear's `attack_range`), before the
     /// tick's number keys change it.
     tick_mob: Option<Option<(usize, f64, [f64; 3])>>,
+    /// The mobs picked while a frame is drawn, by eye, direction and reach: the crosshair, the
+    /// block outline, the name tags and the HUD all ask, and nothing moves meanwhile.
+    frame_picks: std::cell::RefCell<Option<Vec<FramePick>>>,
     /// Number keys queued by mods via `ClientHost::click_mapping`: FIFO, 64 per drain, 1,024 max.
     hotbar_presses: horizon_client::input_queue::InputQueue<(u64, usize)>,
     /// Physical keyboard/gamepad hotbar number keys (`keyHotbarSlots[i].consumeClick`):
@@ -2688,6 +2705,30 @@ impl Game<'_> {
         horizon_world::dimension_type::DimensionFacts::of_level(
             horizon_core::LevelKey::parse(dim.id()).unwrap_or(horizon_core::LevelKey::OVERWORLD),
         )
+    }
+    /// Tells the executable how things stand, before its HUD is drawn. Without a camera there is
+    /// no world to see.
+    fn publish_facts(&self, camera: Option<horizon_hooks::shaders::Camera>, day: f32) {
+        use horizon_hooks::shaders::{Facts, engine};
+        let player = self.player.as_ref().zip(camera);
+        engine::set_facts(player.map(|(player, camera)| Facts {
+            position: [player.position.x, player.position.y, player.position.z],
+            velocity: [player.velocity.x, player.velocity.y, player.velocity.z],
+            on_ground: player.ground.on_ground,
+            day,
+            camera,
+            hides_position: self.reduced_debug_info(),
+        }));
+        let world = match &self.integrated {
+            Some(own) => Some((true, own.save_folder.as_str())),
+            None => self.last_server.address().map(|address| (false, address)),
+        };
+        let level = self.level_key().to_string();
+        engine::set_place(
+            world
+                .filter(|_| player.is_some())
+                .map(|(own, world)| (own, world, level.as_str())),
+        );
     }
     fn eye_position(&self) -> Option<[f64; 3]> {
         let p = self.player.as_ref()?;
@@ -5556,13 +5597,13 @@ impl Game<'_> {
     }
     /// The title remains the no-level sentinel while a screen of the game's own
     /// or a mod's own screen covers it: debug options, a link confirmation asked
-    /// from the options, or a mod screen. Only UI dispatch ignores it; world
+    /// from the options, a mod screen or a registered overlay. Only UI dispatch ignores it; world
     /// loading and simulation still see it.
     fn title_input_active(&self) -> bool {
         self.title.is_some()
             && !matches!(
                 self.screen,
-                Screen::DebugOptions | Screen::ConfirmLink | Screen::Mod
+                Screen::DebugOptions | Screen::ConfirmLink | Screen::Mod | Screen::Overlay(_)
             )
     }
     /// `EditBox.keyPressed` on the title screens' caret fields: Backspace,
@@ -5814,7 +5855,7 @@ impl Game<'_> {
         if let Some(sprite) = shadow_sprite {
             let ambient = self.dimension_type().ambient_light;
             let darken = self.sky_darken();
-            let casters = self.entity_shadow_casters(alpha);
+            let casters = self.entity_shadow_casters(alpha, Some(camera));
             // Packs may move vertices or draw from another view.
             let shadow_view = self
                 .view_frustum
@@ -6312,11 +6353,17 @@ impl Game<'_> {
     /// (`ProjectileUtil.getHitResultOnViewVector` with another range).
     pub(super) fn mob_hit_within(&self, reach: f64) -> Option<(usize, f64, [f64; 3])> {
         let (eye, dir) = self.aim()?;
+        let asked = (eye, dir, reach);
+        if let Some(picks) = &*self.frame_picks.borrow()
+            && let Some((_, hit)) = picks.iter().find(|(known, _)| *known == asked)
+        {
+            return *hit;
+        }
         // ProjectileUtil.getEntityHitResult also skips whatever shares the
         // camera entity's root vehicle chain: resolve that root and the
         // passenger links once for the whole pick.
         let parents = self.vehicle_parents();
-        pick_entity::pick_mob_within(
+        let hit = pick_entity::pick_mob_within(
             &self.mobs,
             eye,
             dir,
@@ -6324,7 +6371,11 @@ impl Game<'_> {
             [self.riding, self.remote_camera_id()],
             self.camera_root_vehicle(),
             &|id| parents.get(&id).copied(),
-        )
+        );
+        if let Some(picks) = &mut *self.frame_picks.borrow_mut() {
+            picks.push((asked, hit));
+        }
+        hit
     }
     /// `Player.isSweepAttack` with the player's speed as it is, then
     /// `native_sweep_attack`, on either side: whether the hit on `target` sweeps.
@@ -8534,6 +8585,22 @@ impl Game<'_> {
         if self.screenshot_sequence.is_some() {
             return self.render_sequence_frame();
         }
+        // Keep processing updates and input. Only hold the last presented frame,
+        // for at most one tick even if the player is in an empty world.
+        if let Some(swapped) = self.reload_terrain {
+            if self.screen == Screen::Playing
+                && self.title.is_none()
+                && self.player.is_some()
+                && self
+                    .renderer
+                    .as_ref()
+                    .is_some_and(|r| r.section_count() == 0)
+                && swapped.elapsed() < Duration::from_millis(50)
+            {
+                return Ok(false);
+            }
+            self.reload_terrain = None;
+        }
         self.render_frame()
     }
     /// Render the frame, then its two moments after that: `render_frame_post` whatever
@@ -8589,6 +8656,15 @@ impl Game<'_> {
         &mut self,
         consume: impl FnOnce(&mut Renderer, &Frame<'_>) -> Result<bool>,
     ) -> Result<bool> {
+        *self.frame_picks.get_mut() = Some(Vec::new());
+        let drawn = self.render_frame_with(consume);
+        *self.frame_picks.get_mut() = None;
+        drawn
+    }
+    fn render_frame_with(
+        &mut self,
+        consume: impl FnOnce(&mut Renderer, &Frame<'_>) -> Result<bool>,
+    ) -> Result<bool> {
         self.shader_overlay_frame = false;
         self.reload_overlay_draw = None;
         // Every read of `hud_layer_bounds` in this frame sees the last HUD pass's boxes.
@@ -8604,6 +8680,7 @@ impl Game<'_> {
         }
         // Before any text of this frame: a full glyph region starts over.
         self.gui.atlas.font.begin_frame();
+        horizon_hooks::letters::engine::find_own(|c| self.gui.atlas.font.own_letter(c));
         if self.clock.still() {
             // Obfuscated text picks the same glyphs in a frame of the same world tick.
             self.gui.atlas.font.reseed(self.visual_ticks() as i64);
@@ -8744,6 +8821,15 @@ impl Game<'_> {
                 let mut batch = HudBatch::new(size, self.settings.gui_scale_inputs());
                 self.native_reload_overlay(progress, stage, line, &mut batch, &mut canceled);
                 draw = canceled.then_some(batch);
+            }
+            if !canceled && self.pack_reload.as_ref().is_some_and(|r| r.background) {
+                let mut bar = HudBatch::new(size, self.settings.gui_scale_inputs());
+                let width = bar.width.min(96.0);
+                let x = (bar.width - width) * 0.5;
+                bar.fill(&self.gui.atlas, x, 2.0, width, 1.0, 0x80000000);
+                bar.fill(&self.gui.atlas, x, 2.0, width * progress, 1.0, 0xe6ffffff);
+                draw = Some(bar);
+                canceled = true;
             }
             let was_hidden = self.reload_overlay_hidden;
             self.reload_overlay_hidden = canceled;
@@ -9253,6 +9339,17 @@ impl Game<'_> {
             self.extract_arm_poses();
             self.apply_local_player_skin_override();
         }
+        self.publish_facts(
+            (!title).then_some(horizon_hooks::shaders::Camera {
+                position: camera.to_array(),
+                yaw,
+                pitch,
+                fov: fov_degrees,
+                turn: (bob * spin * horizon_client::camera::view_matrix(yaw, pitch))
+                    .to_cols_array_2d(),
+            }),
+            sky.sky_light_factor,
+        );
         // GUI hooks project against this frame's camera, including its bob/spin and FOV.
         let mut hud = self.prepare_frame_hud(size, reload_frame);
         pr.lap("pr_hud");
@@ -9547,6 +9644,7 @@ impl Game<'_> {
         let skin = std::mem::take(self.skin_frame.get_mut());
         let shader_game_time =
             horizon_client::gfx::shader_game_time(self.world.game_time, alpha as f32);
+        let own_sky = self.overworld_skybox() && horizon_hooks::shaders::engine::hides_bodies();
         let frame = Frame {
             weather: &weather,
             weather_time: horizon_client::weather::Time::new(self.world.game_time, alpha as f32),
@@ -9653,12 +9751,12 @@ impl Game<'_> {
             see_through: &see_through,
             world_primitives: world_geometry.batch_with(&self.pack.render.mod_pipelines),
             shadow_only: &shadow_only,
-            celestial: if self.settings.horizon.sky || title {
+            celestial: if (self.settings.horizon.sky && !own_sky) || title {
                 &celestial
             } else {
                 &[]
             },
-            stars: stars.filter(|_| self.settings.horizon.sky || title),
+            stars: stars.filter(|_| (self.settings.horizon.sky && !own_sky) || title),
             hand: &hand,
             hand_items: &hand_items,
             hand_fov_degrees: hud_fov,
@@ -10224,6 +10322,8 @@ impl Game<'_> {
             let title_text = control::title_owns_text(&self.screen, self.title.is_some());
             if self.screen_hooks_open()
                 && self.screen != Screen::Options
+                // An overlay screen reads its characters from the event (`overlay_event`).
+                && !matches!(self.screen, Screen::Overlay(_))
                 && (!title_text || self.title.as_mut().is_some_and(|t| t.has_caret_field()))
             {
                 typed = key_event.text.take().map(|text| text.to_string());
@@ -10610,6 +10710,16 @@ impl Game<'_> {
                         let Some((wheel, _)) = scroll else {
                             return Ok(());
                         };
+                        if self.built_in_zoom_scroll(wheel) {
+                            return Ok(());
+                        }
+                        // A spectator's wheel is no hotbar's.
+                        if !self.settings.extras.pvp.tweaks.hotbar_scroll
+                            && !horizon_hooks::policy::held(horizon_hooks::seat(), "no-scroll")
+                            && !self.spectator()
+                        {
+                            return Ok(());
+                        }
                         // MC-266429, off by default: on macOS with Shift held,
                         // the wheel arrived horizontal and vanilla's negated
                         // value runs the hotbar backwards.
@@ -11394,8 +11504,11 @@ impl Game<'_> {
                         None
                     };
                     // The frame's spans, taken every frame they are recorded so they never
-                    // pile up: the slow-frame line's.
-                    let frame_spans = if horizon_client::spans::recording_here() {
+                    // pile up: the slow-frame line's. While a pack swap holds the picture they
+                    // stay for the next drawn frame, whose time covers the swap.
+                    let frame_spans = if self.reload_terrain.is_none()
+                        && horizon_client::spans::recording_here()
+                    {
                         horizon_client::spans::take_raw()
                     } else {
                         Vec::new()
@@ -11744,6 +11857,7 @@ impl<'a> Game<'a> {
             frame_attempted: render_settings::FrameAttempt::default(),
             pack_folder: None,
             pack_reload: None,
+            reload_terrain: None,
             reload_overlay_hidden: false,
             reload_overlay_draw: None,
             loading_overlay_preview: Cell::new(None),
@@ -11896,6 +12010,7 @@ impl<'a> Game<'a> {
             hotbar_items: Default::default(),
             hud_draws: Vec::new(),
             hud_glyph_scratch: HudGlyphScratch::new(),
+            sidebar_kept: Default::default(),
             started: now,
             spectator_gui: Default::default(),
             previous: now,
@@ -11917,6 +12032,7 @@ impl<'a> Game<'a> {
             debug_hitboxes: Vec::new(),
             hud_layer_next: None,
             hud_layers_drawn: Default::default(),
+            hud_layer_look: None,
             mod_view_distances: Default::default(),
             item_level_cache: Default::default(),
             world_frames: 0,
@@ -12042,6 +12158,7 @@ impl<'a> Game<'a> {
             ordered: Default::default(),
             level_up_sound: Default::default(),
             swing: Default::default(),
+            paced_swing: Default::default(),
             swings_started: 0,
             host_swings_sent: 0,
             predicted_swings: 0,
@@ -12156,6 +12273,9 @@ impl<'a> Game<'a> {
             breath_clouds: Default::default(),
             dragon_model: prepared.dragon_model,
             map_patches: Vec::new(),
+            overlay_image: None,
+            hud_image: None,
+            front_image: Default::default(),
             dynamic_textures: Default::default(),
             dynamic_render_types: Default::default(),
             kept_models: Default::default(),
@@ -12352,6 +12472,7 @@ impl<'a> Game<'a> {
             forced_hit: None,
             tick_hit: Default::default(),
             tick_mob: None,
+            frame_picks: Default::default(),
             hotbar_presses: horizon_client::input_queue::InputQueue::new(hand::HOTBAR_PRESSES),
             physical_hotbar_presses: horizon_client::input_queue::HotbarQueue::new(
                 hand::PHYSICAL_HOTBAR_PRESSES,

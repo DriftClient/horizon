@@ -483,8 +483,10 @@ impl Game<'_> {
             players: HashMap::new(),
             tab_players: HashMap::new(),
             skin_textures: HashMap::new(),
+            skin_checks: None,
             own_profile: OwnProfile::Idle,
             skins: HashMap::new(),
+            skin_cache: Default::default(),
             skins_revision: 0,
             published_skins: None,
             listed: Default::default(),
@@ -762,8 +764,10 @@ impl Game<'_> {
             players: HashMap::new(),
             tab_players: HashMap::new(),
             skin_textures: HashMap::new(),
+            skin_checks: None,
             own_profile: OwnProfile::Idle,
             skins: HashMap::new(),
+            skin_cache: Default::default(),
             skins_revision: 0,
             published_skins: None,
             listed: Default::default(),
@@ -926,6 +930,9 @@ impl Game<'_> {
             self.sky_darken_memo.set(None);
             r.session.disconnect();
         }
+        self.reset_freelook();
+        self.clear_zoom_wheel();
+        horizon_hooks::policy::engine::reset(horizon_hooks::seat());
         self.set_server_items(None);
         super::super::lan::sync::forget_sync_data();
         self.gui.atlas.clear_object_skins();

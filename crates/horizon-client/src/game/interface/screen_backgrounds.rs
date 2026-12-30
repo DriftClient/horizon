@@ -121,6 +121,9 @@ impl Game<'_> {
             || self.screen_blur_requested.get();
         let radius = self.settings.menu_blur as f32;
         let mut radius = (blurred && radius >= 1.0).then_some(radius);
+        if radius.is_none() && self.settings.menu_blur > 0 {
+            radius = self.overlay_screen().map(|screen| screen.blur());
+        }
         self.native_menu_background(&mut radius);
         radius.filter(|r| r.is_finite() && (1.0..=64.0).contains(r))
     }

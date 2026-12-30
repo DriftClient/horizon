@@ -419,7 +419,7 @@ mod tests {
     use crate::hud::Rect;
     use horizon_assets::item_model::{DisplayContext, FoilType, NoEnv};
     use horizon_core::nbt::Tag;
-    use std::{collections::HashMap, sync::Arc};
+    use std::sync::Arc;
 
     #[test]
     fn static_component_memo_matches_uncached_and_shares_non_visual_entries() {
@@ -634,7 +634,7 @@ mod tests {
                 DisplayContext::Gui,
             )
             .unwrap();
-        let sprites = HashMap::from([(
+        let sprites = crate::hud::SpriteMap::from_iter([(
             "test:item/a".to_owned(),
             Rect {
                 u0: 0.0,
