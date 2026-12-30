@@ -410,7 +410,12 @@ impl Loading {
                 &loaded.pack,
                 &gui,
                 previous.as_ref(),
-                loaded.renderer_cpu,
+                loaded
+                    .renderer_cpu
+                    .map(|textures| super::loading_window::PreparedUpload {
+                        textures,
+                        glint: None,
+                    }),
                 self.settings.horizon.effective_api(),
                 self.settings.horizon.translucent_batching,
                 self.settings.vsync,

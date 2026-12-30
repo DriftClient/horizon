@@ -25,6 +25,7 @@ mod look;
 pub const GAME_IDENTITY: [u8; horizon_mod_package::game_identity::MARK.len()] =
     horizon_mod_package::game_identity::MARK;
 
+pub use horizon_client::game::enable_background_pack_reloads;
 pub use horizon_client::window::{set_app_id, set_build_label, set_window_title};
 
 /// Gives the windows an icon (a PNG). Call it before [`main`]; without it the windows keep the

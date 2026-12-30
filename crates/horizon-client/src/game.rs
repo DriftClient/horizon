@@ -8,6 +8,7 @@ use loading_screen::{
     App, Loading, leave_fullscreen_after, missing_resources, run_event_loop, unclean_start_recovery,
 };
 use motion_ids::{motion_at, motion_block_entity};
+pub use packs::enable_background_pack_reloads;
 use resource_load::{
     Progress, launch_world, load_resources, named_scope, owns_device_loss_marker,
     synchronous_startup,
@@ -1096,11 +1097,11 @@ struct Game<'a> {
     /// A pack reload staged on a worker (`LoadingOverlay`): the frame draws
     /// its progress and fades back to the screen after application.
     pack_reload: Option<packs::PackReload>,
-    /// A mod hid the reload overlay in `reload_overlay` on the last frame it
-    /// was consulted: the world or screen draws as usual and input stays
-    /// live until the reload applies. Cleared when a reload starts or applies.
+    /// Time of the last background renderer swap, until terrain returns.
+    reload_terrain: Option<Instant>,
+    /// Background mode or a mod keeps the world and input live during staging.
     reload_overlay_hidden: bool,
-    /// The hiding mod's draw for the frame being built, merged onto its HUD
+    /// The progress bar or a mod's draw for this frame, merged onto its HUD
     /// in `prepare_frame_hud`; taken there, so a frame that never reaches it
     /// drops it with the next frame's clear.
     reload_overlay_draw: Option<HudBatch>,
@@ -8504,6 +8505,22 @@ impl Game<'_> {
         if self.screenshot_sequence.is_some() {
             return self.render_sequence_frame();
         }
+        // Keep processing updates and input. Only hold the last presented frame,
+        // for at most one tick even if the player is in an empty world.
+        if let Some(swapped) = self.reload_terrain {
+            if self.screen == Screen::Playing
+                && self.title.is_none()
+                && self.player.is_some()
+                && self
+                    .renderer
+                    .as_ref()
+                    .is_some_and(|r| r.section_count() == 0)
+                && swapped.elapsed() < Duration::from_millis(50)
+            {
+                return Ok(false);
+            }
+            self.reload_terrain = None;
+        }
         self.render_frame()
     }
     /// Render the frame, then its two moments after that: `render_frame_post` whatever
@@ -8724,6 +8741,15 @@ impl Game<'_> {
                 let mut batch = HudBatch::new(size, self.settings.gui_scale_inputs());
                 self.native_reload_overlay(progress, stage, line, &mut batch, &mut canceled);
                 draw = canceled.then_some(batch);
+            }
+            if !canceled && self.pack_reload.as_ref().is_some_and(|r| r.background) {
+                let mut bar = HudBatch::new(size, self.settings.gui_scale_inputs());
+                let width = bar.width.min(96.0);
+                let x = (bar.width - width) * 0.5;
+                bar.fill(&self.gui.atlas, x, 2.0, width, 1.0, 0x80000000);
+                bar.fill(&self.gui.atlas, x, 2.0, width * progress, 1.0, 0xe6ffffff);
+                draw = Some(bar);
+                canceled = true;
             }
             let was_hidden = self.reload_overlay_hidden;
             self.reload_overlay_hidden = canceled;
@@ -11393,8 +11419,11 @@ impl Game<'_> {
                         None
                     };
                     // The frame's spans, taken every frame they are recorded so they never
-                    // pile up: the slow-frame line's.
-                    let frame_spans = if horizon_client::spans::recording_here() {
+                    // pile up: the slow-frame line's. While a pack swap holds the picture they
+                    // stay for the next drawn frame, whose time covers the swap.
+                    let frame_spans = if self.reload_terrain.is_none()
+                        && horizon_client::spans::recording_here()
+                    {
                         horizon_client::spans::take_raw()
                     } else {
                         Vec::new()
@@ -11743,6 +11772,7 @@ impl<'a> Game<'a> {
             frame_attempted: render_settings::FrameAttempt::default(),
             pack_folder: None,
             pack_reload: None,
+            reload_terrain: None,
             reload_overlay_hidden: false,
             reload_overlay_draw: None,
             loading_overlay_preview: Cell::new(None),

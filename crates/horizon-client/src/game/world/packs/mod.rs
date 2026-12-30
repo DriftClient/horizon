@@ -7,7 +7,6 @@ use horizon_client::{
     assets::Assets,
     creative::Creative,
     datapack::DataPack,
-    gfx::PreparedTextures,
     hud::HudAtlas,
     lang, pack_browser,
     pack_screen::{self, Compat, PackInfo, Source as PackSource},
@@ -22,6 +21,14 @@ use std::{
     sync::Arc,
     time::Instant,
 };
+
+static BACKGROUND_RELOADS: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// Keep the current screen and controls live during resource reloads. Call before launch.
+/// Startup and required server pack decisions still use their normal screens.
+pub fn enable_background_pack_reloads() {
+    let _ = BACKGROUND_RELOADS.set(());
+}
 
 /// Where overlay roots are built (beside options.txt).
 pub fn cache_dir() -> PathBuf {
@@ -352,18 +359,8 @@ impl Game<'_> {
         self.ui.options.resource_error = Some(error.to_string());
     }
     /// Stages the selection with the server's active packs on top on a
-    /// worker (`createReload`'s background executor); the frame draws its
-    /// progress meanwhile, and the overlay takes no input (`LoadingOverlay`),
-    /// so what is held is released (`KeyMapping.releaseAll`).
+    /// worker while the current resources remain available.
     pub(super) fn spawn_pack_reload(&mut self, kind: ReloadKind) -> std::io::Result<()> {
-        // A fresh reload shows its overlay until a frame's `reload_overlay`
-        // listener hides it.
-        self.reload_overlay_hidden = false;
-        self.reload_overlay_draw = None;
-        self.keys.clear();
-        self.physical_keys.clear();
-        self.left = false;
-        self.right = false;
         let vanilla = self.vanilla_root();
         if self.ui.vanilla_root.as_os_str().is_empty() {
             self.ui.vanilla_root = vanilla.clone();
@@ -412,8 +409,17 @@ impl Game<'_> {
         let runtime_sprites = super::client_reload::collect_runtime_sprites();
         let texture_atlases = super::client_reload::collect_texture_atlases();
         super::mods::register_fluid_models(self.options.execution_role);
+        let glint = self.renderer.as_ref().map(|renderer| {
+            (
+                renderer.max_texture_side(),
+                (
+                    self.settings.file.int("textureFiltering"),
+                    self.settings.file.int("maxAnisotropyBit"),
+                ),
+            )
+        });
         let stage = move |progress: &crate::game::Progress| {
-            stage_pack(
+            let mut staged = stage_pack(
                 &vanilla,
                 &selected,
                 &server,
@@ -428,11 +434,30 @@ impl Game<'_> {
                 japanese,
                 progress,
             )
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+            if let Some((maximum, filtering)) = glint {
+                staged
+                    .pack
+                    .item_renderer
+                    .prepare_glint_atlas(maximum, filtering)
+                    .map_err(|e| e.to_string())?;
+                staged.upload.glint = glint;
+            }
+            progress.set(3);
+            Ok(staged)
         };
         #[cfg(test)]
         let stage = mod_api::testing::inherit_mods(stage);
-        self.pack_reload = Some(PackReload::spawn(kind, stage)?);
+        let reload = PackReload::spawn(kind, stage)?;
+        self.reload_overlay_hidden = reload.background;
+        self.reload_overlay_draw = None;
+        if !reload.background {
+            self.keys.clear();
+            self.physical_keys.clear();
+            self.left = false;
+            self.right = false;
+        }
+        self.pack_reload = Some(reload);
         Ok(())
     }
     /// Whether the resource reload overlay (`LoadingOverlay`) is currently showing:
@@ -467,8 +492,10 @@ impl Game<'_> {
         let was_hidden = self.reload_overlay_hidden;
         self.reload_overlay_hidden = false;
         self.reload_overlay_draw = None;
-        let result =
-            staged.and_then(|staged| self.apply_staged_pack(staged).map_err(|e| e.to_string()));
+        let result = staged.and_then(|staged| {
+            horizon_client::spans::time("pack_apply", || self.apply_staged_pack(staged))
+                .map_err(|e| e.to_string())
+        });
         match kind {
             ReloadKind::Selection => {
                 self.mods_reloaded(result.is_ok());
@@ -484,7 +511,7 @@ impl Game<'_> {
             }
         }
         // Both failure paths may have installed a recovery reload instead.
-        if self.renderer.is_some() && self.pack_reload.is_none() {
+        if !applied.background && self.renderer.is_some() && self.pack_reload.is_none() {
             applied.overlay.finish(Instant::now());
             self.reload_overlay_hidden = was_hidden;
             self.pack_reload = Some(applied);
@@ -507,8 +534,9 @@ impl Game<'_> {
             creative,
             gui,
             pack,
-            textures,
+            upload,
             cem,
+            villager_hats,
             block_entity_shapes,
             waypoint_styles,
             armor_stand_assets,
@@ -522,33 +550,35 @@ impl Game<'_> {
             super::native_block_entity_draw::StandaloneGeometry::new(&pack, &gui);
         // Keep the working GPU resources, and hand its window surface over.
         if let Some(renderer) = &mut self.renderer {
-            renderer.release_surface();
+            horizon_client::spans::time("pack_release_surface", || renderer.release_surface());
         }
         let renderer = match self
             .window
             .clone()
             .map(|window| {
-                build_renderer(
-                    window,
-                    self.options.offscreen,
-                    &pack,
-                    &gui,
-                    self.renderer.as_ref(),
-                    Some(textures),
-                    self.settings.horizon.effective_api(),
-                    self.settings.horizon.translucent_batching,
-                    self.settings.vsync,
-                    &self.settings.horizon,
-                    super::shader_packs::picked_pack_shape(&self.settings),
-                    self.renderer
-                        .as_ref()
-                        .map(|r| r.display_reading())
-                        .unwrap_or_default(),
-                    (
-                        self.settings.file.int("textureFiltering"),
-                        self.settings.file.int("maxAnisotropyBit"),
-                    ),
-                )
+                horizon_client::spans::time("pack_renderer", || {
+                    build_renderer(
+                        window,
+                        self.options.offscreen,
+                        &pack,
+                        &gui,
+                        self.renderer.as_ref(),
+                        Some(upload),
+                        self.settings.horizon.effective_api(),
+                        self.settings.horizon.translucent_batching,
+                        self.settings.vsync,
+                        &self.settings.horizon,
+                        super::shader_packs::picked_pack_shape(&self.settings),
+                        self.renderer
+                            .as_ref()
+                            .map(|r| r.display_reading())
+                            .unwrap_or_default(),
+                        (
+                            self.settings.file.int("textureFiltering"),
+                            self.settings.file.int("maxAnisotropyBit"),
+                        ),
+                    )
+                })
             })
             .transpose()
         {
@@ -633,8 +663,7 @@ impl Game<'_> {
             .mob_data()
             .villager_hats
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            horizon_client::mobs::villager_hats::VillagerHats::load(&self.pack.source);
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = villager_hats;
         self.client_professions()?;
         *self
             .res
@@ -685,7 +714,9 @@ impl Game<'_> {
         // reload marks every section dirty.
         self.streaming.leaf_culling = self.effective_leaf_culling();
         let context = self.worker_context();
-        self.streaming.reload_resources(&mut self.world, context);
+        horizon_client::spans::time("pack_streaming", || {
+            self.streaming.reload_resources(&mut self.world, context)
+        });
         self.pending_uploads.clear();
         // New GPU textures: a renderer built from the reloaded resources; the
         // sections are uploaded again as they are meshed.
@@ -700,10 +731,14 @@ impl Game<'_> {
                 // finished result move to the new one. A failed build
                 // above returned with the old renderer keeping its work.
                 renderer.adopt_screenshot_work(old);
+                // Do not present an empty sky while the new atlas's first meshes arrive.
+                if BACKGROUND_RELOADS.get().is_some() && old.section_count() > 0 {
+                    self.reload_terrain = Some(Instant::now());
+                }
             }
             self.dynamic_textures
                 .set_max_side(renderer.max_texture_side());
-            self.renderer = Some(renderer);
+            horizon_client::spans::time("pack_replace_renderer", || self.renderer = Some(renderer));
             self.apply_ui_settings();
         }
         // Horizon's own shader pack is built again: its sprite tags name the old atlas's
@@ -770,19 +805,34 @@ pub(super) fn stage_pack(
     let mod_image = super::resource_tables::mod_image_slot();
     // The sound events, the GUI sprites' metadata and the language are read here too, not in
     // the frame that applies the reload (about 20 ms of it).
-    let (render, atlas, panorama, (sounds, ui_metadata, language)) = std::thread::scope(|s| {
+    let (render, atlas, panorama, tables) = std::thread::scope(|s| {
         let atlas = super::resource_load::named_scope(s, "pack-assets", || {
             HudAtlas::build_over_with_image(&source, &source, mod_image).map_err(|e| e.to_string())
         });
         let panorama = super::resource_load::named_scope(s, "pack-assets", || {
             horizon_client::gfx::panorama::Faces::load(&source, &source)
         });
-        let small = super::resource_load::named_scope(s, "pack-assets", || {
-            (
+        // The merged source is immutable. Read its tables alongside the atlas build.
+        let small = super::resource_load::named_scope(s, "pack-tables", || {
+            let mut creative = Creative::load(&root).map_err(|error| error.to_string())?;
+            creative.set_pack_modifiers(
+                horizon_client::polytone_creative_tabs::TabModifier::read_all(&root),
+            );
+            Ok::<_, String>((
                 horizon_client::sound_events::SoundRegistry::load(&source),
                 horizon_client::ui::read_metadata(&source),
                 lang::Language::load(&[&source], &lang::code()),
-            )
+                Arc::new(horizon_client::mobs::cem::CemModels::load(
+                    &source,
+                    res.mob_types(),
+                )),
+                res.block_entity_render().shapes_for(&source),
+                horizon_client::locator_bar::WaypointStyles::load(&source),
+                super::armor_stands::ArmorStandAssets::load(&source, None),
+                super::frames::bake_frames(&source),
+                creative,
+                horizon_client::mobs::villager_hats::VillagerHats::load(&source),
+            ))
         });
         (
             assets.reload(&resource_root),
@@ -794,6 +844,19 @@ pub(super) fn stage_pack(
         )
     });
     let render = Arc::new(render?);
+    let (
+        sounds,
+        ui_metadata,
+        language,
+        cem,
+        block_entity_shapes,
+        waypoint_styles,
+        armor_stand_assets,
+        frame_models,
+        creative,
+        villager_hats,
+    ) = tables?;
+
     let mut atlas = atlas.unwrap_or_else(|p| std::panic::resume_unwind(p))?;
     atlas.font.uniform = force_unicode;
     atlas.font.japanese = japanese;
@@ -815,18 +878,6 @@ pub(super) fn stage_pack(
     )?;
     pack.additional_data = super::pack_finders::data_packs(mod_sources).into();
     let textures = prepare_renderer_textures(&pack);
-    let cem = Arc::new(horizon_client::mobs::cem::CemModels::load(
-        &source,
-        res.mob_types(),
-    ));
-    let block_entity_shapes = res.block_entity_render().shapes_for(&source);
-    let waypoint_styles = horizon_client::locator_bar::WaypointStyles::load(&source);
-    let armor_stand_assets = super::armor_stands::ArmorStandAssets::load(&source, None);
-    let frame_models = super::frames::bake_frames(&source);
-    let mut creative = Creative::load(&root)?;
-    creative
-        .set_pack_modifiers(horizon_client::polytone_creative_tabs::TabModifier::read_all(&root));
-    progress.set(3);
     Ok(StagedPack {
         root,
         root_feature_flags: mod_sources.candidate_feature_flags(),
@@ -834,8 +885,12 @@ pub(super) fn stage_pack(
         creative,
         gui,
         pack,
-        textures,
+        upload: super::loading_window::PreparedUpload {
+            textures,
+            glint: None,
+        },
         cem,
+        villager_hats,
         block_entity_shapes,
         waypoint_styles,
         armor_stand_assets,
@@ -860,7 +915,8 @@ pub(super) struct StagedPack {
     pub creative: Creative,
     pub gui: UiResources,
     pub pack: PackResources,
-    pub textures: PreparedTextures,
+    upload: super::loading_window::PreparedUpload,
+    villager_hats: horizon_client::mobs::villager_hats::VillagerHats,
     /// The packs' custom entity models (OptiFine CEM).
     pub cem: Arc<horizon_client::mobs::cem::CemModels>,
     /// The block entities' models, the packs' custom entity models over vanilla's.
@@ -906,6 +962,7 @@ type StageResult = std::result::Result<StagedPack, String>;
 /// A pack reload whose CPU half runs on a worker while `progress` feeds the
 /// loading overlay; `Game::drive_pack_reload` applies it on the render thread.
 pub(super) struct PackReload {
+    pub(super) background: bool,
     pub(super) progress: super::Progress,
     kind: ReloadKind,
     handle: Option<std::thread::JoinHandle<StageResult>>,
@@ -925,6 +982,7 @@ impl PackReload {
         Ok(Self {
             progress,
             kind,
+            background: BACKGROUND_RELOADS.get().is_some(),
             handle: Some(handle),
             overlay: Default::default(),
         })
@@ -940,7 +998,7 @@ impl PackReload {
     }
     /// Take the result once both the worker and the visible overlay are ready.
     fn finished(&mut self, frame_time: Option<Instant>) -> Option<(ReloadKind, StageResult)> {
-        if frame_time.is_some_and(|now| !self.overlay.ready_to_finish(now))
+        if (!self.background && frame_time.is_some_and(|now| !self.overlay.ready_to_finish(now)))
             || !self.handle.as_ref()?.is_finished()
         {
             return None;
@@ -1303,6 +1361,20 @@ mod tests {
         assert_eq!(kind, ReloadKind::Selection);
         assert_eq!(result.err().as_deref(), Some("staged"));
     }
+    #[test]
+    fn background_reload_delivers_the_worker_result_once_without_a_first_draw() {
+        for kind in [ReloadKind::Selection, ReloadKind::Server] {
+            let mut reload = PackReload::spawn(kind, |_| Err("staged".into())).unwrap();
+            reload.background = true;
+            wait_for_worker(&reload);
+            let now = Some(Instant::now());
+            let (got, result) = reload.finished(now).unwrap();
+            assert_eq!(got, kind);
+            assert_eq!(result.err().as_deref(), Some("staged"));
+            assert!(reload.finished(now).is_none());
+        }
+    }
+
     #[test]
     fn a_reload_waits_for_world_resources_and_the_one_in_flight() {
         assert!(!reload_waits(false, false));
