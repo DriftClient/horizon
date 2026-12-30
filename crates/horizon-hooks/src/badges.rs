@@ -16,7 +16,8 @@ static WATCHED: OnceLock<Mutex<Vec<u128>>> = OnceLock::new();
 /// player's verified UUID, and the WebSocket URL (`wss://.../v1/ws`).
 pub fn configure(show: bool, visible: bool, url: &str) {
     let url_cell = URL.get_or_init(|| Mutex::new(String::new()));
-    let mut changed = SHOW.swap(show, Relaxed) != show || VISIBLE.swap(visible, Relaxed) != visible;
+    let mut changed = SHOW.swap(show, Relaxed) != show;
+    changed |= VISIBLE.swap(visible, Relaxed) != visible;
     {
         let mut current = url_cell.lock().unwrap_or_else(|e| e.into_inner());
         if *current != url {
