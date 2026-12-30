@@ -25,6 +25,9 @@ mod look;
 pub const GAME_IDENTITY: [u8; horizon_mod_package::game_identity::MARK.len()] =
     horizon_mod_package::game_identity::MARK;
 
+pub use horizon_client::game::enable_background_pack_reloads;
+pub use horizon_client::window::{set_app_id, set_build_label, set_window_title};
+
 /// Gives the windows an icon (a PNG). Call it before [`main`]; without it the windows keep the
 /// system's default icon. The icon is branding, so the executable gives it, not the platform.
 pub fn set_icon_png(png: &'static [u8]) {
@@ -52,12 +55,30 @@ pub fn give_menu_look() {
 /// (`horizon_platform::hooks::register`) before calling it. The menus get the platform's look
 /// first ([`give_menu_look`]); the engine alone draws vanilla's neutral one.
 pub fn main() {
+    main_with_args(std::env::args_os().skip(1));
+}
+
+/// Play as a signed-in Microsoft account the executable already verified, for servers in online
+/// mode. Call it once, before [`main_with_args`], with the same name in `--name`. The token stays
+/// in memory. An empty name, a name over 16 characters or an empty token is refused.
+pub fn sign_in(name: &str, uuid: u128, access_token: &str) -> Result<(), &'static str> {
+    if name.is_empty() || name.chars().count() > 16 || access_token.is_empty() {
+        return Err("not a usable session");
+    }
+    let session = horizon_client::auth::AuthSession::new(name, uuid, access_token);
+    horizon_client::auth::set_current(session);
+    horizon_client::auth::prepare_chat_keys(true);
+    Ok(())
+}
+
+/// Run with game arguments supplied by the executable. Do not pass credentials here.
+pub fn main_with_args(args: impl IntoIterator<Item = std::ffi::OsString>) {
     give_menu_look();
     #[cfg(feature = "controllers")]
     horizon_gamecontroller::register();
     horizon_guest_stack::prepare_main();
     horizon_mod_host::exit_if_compile_child();
-    let startup = horizon_client::entry::prepare();
+    let startup = horizon_client::entry::prepare_with_args(args);
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     std::hint::black_box(&horizon_mod_package::holder::CAPABILITY);
     horizon_mod_host::main_with(Vec::new(), &[], &[], startup);
@@ -67,6 +88,9 @@ pub fn main() {
 pub use horizon_mod_host::BuiltinMod;
 /// Registers a built-in mod before [`main`] starts the game.
 pub use horizon_mod_host::register_builtin as register_builtin_mod;
+/// Allows or refuses installed native, wasm and content packages. Enabled by default; call it
+/// before [`main`] to run a product without external mod loading.
+pub use horizon_mod_host::set_installed_mods_enabled;
 
 /// Establish the executable main thread stack before initialization.
 pub use horizon_guest_stack::prepare_main as prepare_main_stack;

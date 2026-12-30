@@ -33,7 +33,11 @@ pub(crate) fn remove_stamp(resources: &Path) -> Result<(), String> {
 /// What the resources at `resources` lack for `root`'s pinned version, each with what to run;
 /// empty when they are complete and current. Err when `root` has no readable research-lock.json.
 pub fn check(root: &Path, resources: &Path) -> Result<Vec<String>, String> {
-    let lock = Lock::read(root)?;
+    check_version(&Lock::read(root)?.version, resources)
+}
+
+/// Check a preparation against an already pinned version without needing a source tree.
+pub fn check_version(version: &str, resources: &Path) -> Result<Vec<String>, String> {
     let manifest_path = resources.join("horizon-resources.json");
     if !manifest_path.is_file() {
         return Ok(vec![format!(
@@ -51,11 +55,11 @@ pub fn check(root: &Path, resources: &Path) -> Result<Vec<String>, String> {
         ));
     }
     let minecraft = manifest.get("minecraft").and_then(Value::as_str);
-    if minecraft != Some(lock.version.as_str()) {
+    if minecraft != Some(version) {
         lacking.push(format!(
             "prepared for Minecraft {}, this preparer pins {}: horizon-prepare --prepare",
             minecraft.unwrap_or("unknown"),
-            lock.version
+            version
         ));
     }
     let stamp = read_json(&resources.join(STAMP)).ok();

@@ -293,6 +293,17 @@ impl HashSetOrder {
                 sum.saturating_add(bucket.capacity() * std::mem::size_of::<String>())
             }))
     }
+    /// The bucket table's part of [`Self::retained_bytes`].
+    pub(crate) fn table_bytes(&self) -> usize {
+        self.table.len() * std::mem::size_of::<Vec<String>>()
+    }
+    /// What the bucket of `s` retains.
+    pub(crate) fn bucket_bytes(&self, s: &str) -> usize {
+        if self.table.is_empty() {
+            return 0;
+        }
+        self.table[spread(s) & (self.table.len() - 1)].capacity() * std::mem::size_of::<String>()
+    }
     pub fn iter(&self) -> impl Iterator<Item = &String> {
         self.table.iter().flatten()
     }

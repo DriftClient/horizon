@@ -76,8 +76,8 @@ pub mod hooks {
         PlayerModel, PlayerModels, Quad, SpriteStore, Sprites, View,
     };
     pub use horizon_hooks::{
-        Activity, Client, Dimension, GameMode, GetTheGame, Hooks, Play, Started, TooLate, perf,
-        register, seat, tunnel,
+        Activity, Client, Dimension, Ended, GameMode, GetTheGame, Hooks, Play, Reconnect, Server,
+        Started, TooLate, perf, policy, register, seat, tunnel,
     };
 }
 
@@ -94,7 +94,7 @@ pub mod sound {
 
 /// Settings pages a crate adds to the options screens (docs/layers.md, "Platform registries").
 pub mod pages {
-    pub use horizon_hooks::pages::{Act, Label, Page, Place, Row, connect, register};
+    pub use horizon_hooks::pages::{Act, GameOption, Label, Page, Place, Row, connect, register};
 }
 
 /// Key mappings a crate registers (docs/layers.md, "Platform registries").
@@ -111,23 +111,75 @@ pub mod lang {
 /// How the game draws a few things a crate may change, per player (`horizon_hooks::look`):
 /// vanilla's until set.
 pub mod look {
-    pub use horizon_hooks::look::{Chat, Frame, Look, update};
+    pub use horizon_hooks::look::{Chat, Drawn, Frame, INVERT, Look, set_crosshair, update};
+}
+
+/// The game's extra options for an executable that shows them itself (`horizon_hooks::options`).
+pub mod options {
+    pub use horizon_hooks::options::{attach, default_language, get, items, save, set};
+}
+
+/// The picture several surfaces draw from (`horizon_hooks::pictures`).
+pub mod pictures {
+    pub use horizon_hooks::pictures::{Change, Sheet};
+}
+
+/// Performance captures, for an executable that has a switch for them.
+pub mod profiler {
+    pub use horizon_hooks::profiler::{Capture, Doing, Now, now, start, start_with, stop};
+}
+
+/// The full benchmark, for an executable that shows how it goes (`horizon_hooks::benchmark`).
+pub mod benchmark {
+    pub use horizon_hooks::benchmark::{Doing, Run, result, run, show_in};
 }
 
 /// Drawing on the HUD (docs/layers.md, "Platform registries").
 pub mod hud {
-    pub use horizon_hooks::hud::{Canvas, Corner, Layer, register};
+    pub use horizon_hooks::hud::{
+        BossBar, Canvas, Corner, Layer, LayerLook, NameTags, Presenter, Stage, Widget, WidgetKey,
+        WidgetLine, present, register,
+    };
 }
 
 /// Overlay screens a crate registers: opened from a key mapping, closed to play,
 /// drawn over the world (docs/layers.md, "Platform registries").
 pub mod screens {
-    pub use horizon_hooks::screens::{Canvas, Entry, Host, Key, OverlayScreen, register};
+    pub use horizon_hooks::screens::{
+        Canvas, Edit, Entry, Host, Key, Mask, OverlayScreen, Pointer, register,
+    };
 }
 
-/// Buttons a crate adds to the title screen (docs/layers.md, "Platform registries").
+/// Buttons a crate adds to the title screen (docs/layers.md, "Platform registries"), and a front
+/// that lays out and draws it.
 pub mod title {
-    pub use horizon_hooks::title::{Button, Opens, Title, register};
+    pub use horizon_hooks::title::{
+        Button, Front, FrontButton, FrontField, FrontRow, List, Opens, Scene, Stage, Title,
+        register, set_front,
+    };
+}
+
+/// Who makes the letters of the default font (`horizon_hooks::letters`).
+pub mod letters {
+    pub use horizon_hooks::letters::{Asked, Letter, Maker, Own, own, register, set};
+}
+/// Who draws the shared widgets (`horizon_hooks::widgets`).
+pub mod widgets {
+    pub use horizon_hooks::widgets::{Control, Look, Sizes, Skin, Stage, register};
+}
+
+/// Shaders an executable brings, fog, and what it needs to drive them
+/// (`horizon_hooks::shaders`).
+pub mod shaders {
+    pub use horizon_hooks::shaders::{
+        Camera, Event, Facts, Fog, NUMBERS, PANE_NUMBERS, Pane, PaneShader, Pass, Place, Point,
+        SLOTS, clock, events, facts, place, set, set_fog, set_pane_shader,
+    };
+}
+
+/// Resources an executable brings, under the player's packs (`horizon_hooks::resources`).
+pub mod resources {
+    pub use horizon_hooks::resources::{Files, register};
 }
 
 /// The multiplayer server list as vanilla stores it (`servers.dat`): read, write, add, remove,

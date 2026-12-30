@@ -20,22 +20,31 @@
 #![forbid(unsafe_code)]
 
 pub mod actions;
+pub mod benchmark;
 pub mod glyphs;
 pub mod hud;
 pub mod input;
 pub mod lang;
+pub mod letters;
 pub mod look;
 pub mod mod_links;
+pub mod options;
 pub mod pages;
 pub mod perf;
+pub mod pictures;
 pub mod players;
+pub mod policy;
+pub mod profiler;
 mod registry;
+pub mod resources;
 pub mod screens;
 pub mod server_rules;
 pub mod settings;
+pub mod shaders;
 pub mod sound;
 pub mod title;
 pub mod tunnel;
+pub mod widgets;
 
 use registry::Registry;
 use std::cell::Cell;
@@ -165,11 +174,18 @@ pub struct Server<'a> {
     pub name: &'a str,
     /// Found on the local network.
     pub lan: bool,
+    /// Joined from Realms, whose addresses are for one visit.
+    pub realm: bool,
 }
 
 impl<'a> Server<'a> {
     pub fn new(address: &'a str, name: &'a str, lan: bool) -> Self {
-        Self { address, name, lan }
+        Self {
+            address,
+            name,
+            lan,
+            realm: false,
+        }
     }
 }
 

@@ -21,6 +21,7 @@ pub struct SelectedPackage {
 
 /// The full package checks made for one launch, shared by code selection,
 /// resource admission and the installed-mod list. Explicit live reads do not use it.
+#[derive(Default)]
 pub struct StartupPackages {
     reads: HashMap<PathBuf, Result<Arc<Package>, String>>,
 }

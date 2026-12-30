@@ -18,7 +18,10 @@ pub mod heap_census;
 pub mod heap_owner;
 #[cfg(target_os = "linux")]
 pub mod heap_sample;
+pub mod hotspots;
 pub mod jobs;
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub mod last_words;
 #[cfg(windows)]
 pub mod process_job;
 pub mod process_memory;

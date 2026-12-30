@@ -1,7 +1,10 @@
 //! Installed native and wasm code loading.
 use mod_api::__private::game::Fields;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// A built-in mod compiled directly into the game executable.
 #[derive(Clone, Copy)]
@@ -13,6 +16,48 @@ pub struct BuiltinMod {
 }
 
 static BUILTINS: Mutex<Vec<BuiltinMod>> = Mutex::new(Vec::new());
+
+static INSTALLED_MODS: AtomicBool = AtomicBool::new(true);
+
+/// Allow or refuse installed native, wasm and content packages for this process.
+/// Built-in code compiled into the executable is unaffected. Enabled by default.
+pub fn set_installed_mods_enabled(enabled: bool) {
+    INSTALLED_MODS.store(enabled, Ordering::Relaxed);
+}
+
+fn installed_mods_enabled() -> bool {
+    INSTALLED_MODS.load(Ordering::Relaxed)
+}
+
+fn installed_code(
+    launch: &horizon_mod_package::selection::LaunchArguments,
+    player_dir: &Path,
+) -> (
+    horizon_mod_wasm::Loaded,
+    horizon_mod_package::selection::StartupPackages,
+) {
+    if installed_mods_enabled() {
+        horizon_mod_wasm::load_installed(launch, player_dir)
+    } else {
+        (
+            horizon_mod_wasm::Loaded::default(),
+            horizon_mod_package::selection::StartupPackages::default(),
+        )
+    }
+}
+
+fn selected_content(
+    game_dir: &Path,
+    enabled: &std::collections::BTreeSet<String>,
+    dev: &[std::path::PathBuf],
+    startup: Option<&horizon_mod_package::selection::StartupPackages>,
+) -> Vec<horizon_mod_package::selection::SelectedPackage> {
+    if !installed_mods_enabled() {
+        return Vec::new();
+    }
+    horizon_mod_package::selection::content_packages_with_snapshot(game_dir, enabled, dev, startup)
+        .collect()
+}
 
 /// Register a built-in mod before `main_with` starts the game.
 pub fn register_builtin(builtin: BuiltinMod) {
@@ -186,7 +231,7 @@ pub fn main_with(
                 std::process::exit(1);
             }
             let (mut wasm, packages) =
-                horizon_mod_wasm::load_installed(launch, &horizon_client::logging::player_dir());
+                installed_code(launch, &horizon_client::logging::player_dir());
             let mut mods = mods;
             mods.extend(std::mem::take(&mut wasm.mods));
             // One installed dispatch order for both targets; ties retain bundle order.
@@ -221,13 +266,12 @@ pub fn main_with(
             let code_ids: std::collections::HashSet<_> =
                 mods.iter().map(|entry| entry.fields().id).collect();
             let settings = horizon_mod_package::mod_list::ModList::load(&launch.context.game_dir);
-            let content: Vec<_> = horizon_mod_package::selection::content_packages_with_snapshot(
+            let content = selected_content(
                 &launch.context.game_dir,
                 &settings.enabled,
                 &launch.context.dev_mods,
                 Some(&packages),
-            )
-            .collect();
+            );
             let manifests: Vec<_> = code_manifests
                 .iter()
                 .copied()
@@ -426,5 +470,95 @@ mod tests {
         assert!(!list.enabled.contains("horizon_inventory"));
         assert!(list.disabled.contains("horizon_inventory"));
         let _ = std::fs::remove_dir_all(&legacy);
+    }
+
+    #[test]
+    fn refusing_installed_mods_skips_unapproved_code_and_content() {
+        let root =
+            std::env::temp_dir().join(format!("horizon-mod-host-refuse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+
+        // A valid content-only package: the positive control for the content scan.
+        let content = root
+            .join(horizon_mod_package::mod_list::DIR)
+            .join("content_pkg");
+        std::fs::create_dir_all(&content).unwrap();
+        std::fs::write(
+            content.join("horizon-mod.toml"),
+            "id = 'content_pkg'\nname = 'Content'\nversion = '1.0.0'\napi = '0.2'\ncapabilities = ['registries']\n",
+        )
+        .unwrap();
+
+        // An inert wasm package: if the code loader runs, it refuses this fixture by name.
+        let broken = root
+            .join(horizon_mod_package::mod_list::DIR)
+            .join("broken_wasm");
+        std::fs::create_dir_all(&broken).unwrap();
+        std::fs::write(broken.join("mod.wasm"), b"not a module").unwrap();
+        std::fs::write(
+            broken.join("horizon-mod.toml"),
+            format!(
+                "id = 'broken_wasm'\nname = 'Broken'\nversion = '1.0.0'\napi = '0.2'\ncapabilities = ['registries']\n[wasm]\nsha512 = '{}'\ntoolchain = 'test'\nbuilt_with = 'test'\n",
+                "a".repeat(128)
+            ),
+        )
+        .unwrap();
+
+        // An inert native package: the same refusal check on the native scan.
+        let native = root
+            .join(horizon_mod_package::mod_list::NATIVE_DIR)
+            .join("broken_native");
+        std::fs::create_dir_all(&native).unwrap();
+        std::fs::write(
+            native.join("horizon-mod.toml"),
+            "id = 'broken_native'\nname = 'Broken native'\nversion = '1.0.0'\napi = '0.2'\ncapabilities = ['registries']\n[native]\ngame = 'none'\nhorizon = 'none'\nmixins = 'none'\n",
+        )
+        .unwrap();
+
+        std::fs::write(
+            root.join(horizon_mod_package::mod_list::FILE),
+            "mod.content_pkg:true\nmod.broken_wasm:true\nmod.broken_native:true\n",
+        )
+        .unwrap();
+
+        let launch = horizon_mod_package::selection::LaunchArguments::parse(
+            std::iter::empty(),
+            &root,
+            &root,
+            None,
+        )
+        .unwrap();
+        let enabled = std::collections::BTreeSet::from([
+            "content_pkg".to_owned(),
+            "broken_wasm".to_owned(),
+            "broken_native".to_owned(),
+        ]);
+
+        super::set_installed_mods_enabled(false);
+        let (loaded, packages) = super::installed_code(&launch, &root);
+        assert!(loaded.mods.is_empty());
+        // An empty refusal list proves the loader did not read the broken wasm or native fixtures.
+        assert!(loaded.refused.is_empty());
+        assert!(super::selected_content(&root, &enabled, &[], Some(&packages)).is_empty());
+
+        // Control: with loading allowed, the fixtures are discovered and the broken one refused.
+        super::set_installed_mods_enabled(true);
+        let (loaded, packages) = super::installed_code(&launch, &root);
+        assert!(
+            loaded.refused.iter().any(|(id, _)| id == "broken_wasm"),
+            "{:?}",
+            loaded.refused
+        );
+        assert!(
+            loaded.refused.iter().any(|(id, _)| id == "broken_native"),
+            "{:?}",
+            loaded.refused
+        );
+        assert_eq!(
+            super::selected_content(&root, &enabled, &[], Some(&packages)).len(),
+            1
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
