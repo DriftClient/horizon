@@ -4015,7 +4015,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         };
         if let Some(field) = caret_field(&mut self.mode, self.search_focused, &mut self.search) {
             self.field_text = (fx, size);
-            let _sized = horizon_hooks::letters::engine::sized(size);
+            let _sized = horizon_hooks::letters::engine::smooth(size);
             let rect = [fx, fy, fw / size, fh / size];
             let x = fx + (x - fx) / size;
             self.caret.get_mut().press(atlas, field, rect, x, shift);
@@ -4028,7 +4028,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         }
         if let Some(field) = caret_field(&mut self.mode, self.search_focused, &mut self.search) {
             let (left, size) = self.field_text;
-            let _sized = horizon_hooks::letters::engine::sized(size);
+            let _sized = horizon_hooks::letters::engine::smooth(size);
             let x = left + (x - left) / size;
             self.caret.get_mut().drag(atlas, field, x);
         }
