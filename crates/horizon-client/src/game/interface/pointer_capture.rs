@@ -55,11 +55,17 @@ impl Game<'_> {
                 &mut look.smooth_camera,
             );
         }
-        if let Some((xo, yo)) = self
+        let turn = self
             .mouse
-            .handle_accumulated_movement(time, active, grabbed, look)
-        {
+            .handle_accumulated_movement(time, active, grabbed, look);
+        if let Some((xo, yo)) = turn {
             self.look_turn(xo, yo);
+        }
+        if self.pending_bench.is_some() {
+            self.frame_stats.mouse_turn(
+                Instant::now(),
+                turn.is_some_and(|(x, y)| x != 0.0 || y != 0.0),
+            );
         }
     }
     /// A look from any device, in `Entity.turn` units: the tutorial's "look

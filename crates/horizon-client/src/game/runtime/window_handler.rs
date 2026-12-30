@@ -770,7 +770,15 @@ impl ApplicationHandler for Game<'_> {
                 input_trace::InputOrigin::User,
                 input_trace::TraceKind::Motion { x, y },
             );
+            let sample = (self.pending_bench.is_some() && (x != 0.0 || y != 0.0))
+                .then(|| (Instant::now(), self.mouse.accumulated()));
             self.mouse.on_move(0.0, 0.0, x, y, true, true);
+            // The first event after grabbing the pointer may be ignored.
+            if let Some((at, before)) = sample
+                && self.mouse.accumulated() != before
+            {
+                self.frame_stats.mouse_event(at);
+            }
             self.last_input = Instant::now();
         }
     }

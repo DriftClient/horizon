@@ -11484,6 +11484,9 @@ impl Game<'_> {
                     } else {
                         self.render_and_flip(elapsed)?
                     };
+                    if self.pending_bench.is_some() {
+                        self.frame_stats.mouse_frame_return(Instant::now(), rendered && !exporting);
+                    }
                     if !exporting || rendered {
                         self.native_frame_end()?;
                     }
