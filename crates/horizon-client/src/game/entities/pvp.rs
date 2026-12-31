@@ -98,9 +98,10 @@ impl Game<'_> {
             &self.settings.extras.pvp,
         )
     }
-    /// Whether the custom crosshair replaces vanilla's sprite.
+    /// Whether the custom crosshair replaces vanilla's sprite. The switch alone decides: what is
+    /// set under it may look like vanilla's, and a resource pack's sprite is replaced anyway.
     pub(in crate::game) fn custom_crosshair(&self) -> bool {
-        self.pvp_options().crosshair.changed()
+        self.pvp_options().crosshair.custom
     }
     fn crosshair_tint(&self) -> Option<Colour> {
         let c = self.settings.extras.pvp.crosshair;
@@ -140,7 +141,7 @@ impl Game<'_> {
             return false;
         }
         let tint = self.crosshair_tint();
-        if c.changed() && c.pack {
+        if c.custom && c.pack {
             if let GuiDraw::Sprite {
                 x,
                 y,

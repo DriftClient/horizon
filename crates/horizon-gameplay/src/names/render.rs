@@ -7,7 +7,7 @@ use super::{
 use horizon_client::{
     block_entity_render::vertex_light,
     font::Patch,
-    hud::{HudBatch, HudVertex},
+    hud::{HudBatch, HudVertex, NameTagPlate},
     mesher::Vertex,
     text::Text,
 };
@@ -22,13 +22,20 @@ pub fn name_tag_geometry<H: NamesHost + ?Sized>(
     out: &mut Vec<Vertex>,
     see_through: &mut Vec<Vertex>,
 ) {
-    let tags = collect_name_tags(
-        h,
-        camera,
-        alpha,
-        !mod_api::__private::mods().is_empty(),
-        h.view_frustum(),
-    );
+    // An executable above the engine may hide them, make them bigger or
+    // smaller, and give their words a plate of its own.
+    let look = h.name_tag_look();
+    let tags = if look.shown {
+        collect_name_tags(
+            h,
+            camera,
+            alpha,
+            !mod_api::__private::mods().is_empty(),
+            h.view_frustum(),
+        )
+    } else {
+        Vec::new()
+    };
     if tags.is_empty() {
         let mut layouts = h.take_name_tag_layouts();
         if !layouts.lines.is_empty() {
@@ -50,7 +57,13 @@ pub fn name_tag_geometry<H: NamesHost + ?Sized>(
             },
         )
     });
-    for tag in tags {
+    let unit = NAME_TAG_UNIT * look.scale.max(0.01);
+    for mut tag in tags {
+        // It grows up from its lowest pixel, 9 under where it is fastened.
+        let grown = f64::from(look.scale);
+        for (_, lift) in &mut tag.lines {
+            *lift = *lift * grown + 9.0 * f64::from(unit - NAME_TAG_UNIT);
+        }
         let o = tag.at - camera;
         let faded = faded_name_tag_alpha(tag.faded_alpha);
         if tag.discrete {
@@ -61,10 +74,10 @@ pub fn name_tag_geometry<H: NamesHost + ?Sized>(
                 o,
                 &tag.lines,
                 faded,
-                true,
+                look.plate,
                 0,
                 light,
-                NAME_TAG_UNIT,
+                unit,
                 out,
                 tag.marks,
                 Some(&mut layouts),
@@ -81,10 +94,10 @@ pub fn name_tag_geometry<H: NamesHost + ?Sized>(
             o,
             &tag.lines,
             0xFF,
-            false,
+            None,
             0,
             light,
-            NAME_TAG_UNIT,
+            unit,
             out,
             tag.marks,
             Some(&mut layouts),
@@ -96,10 +109,10 @@ pub fn name_tag_geometry<H: NamesHost + ?Sized>(
             o,
             &tag.lines,
             faded,
-            true,
+            look.plate,
             2,
             0,
-            NAME_TAG_UNIT,
+            unit,
             see_through,
             tag.marks,
             Some(&mut layouts),
@@ -142,7 +155,7 @@ pub fn name_tag_quads<H: NamesHost + ?Sized>(
         o,
         lines,
         text_alpha,
-        background,
+        background.then_some(NameTagPlate::VANILLA),
         text_layer,
         light,
         unit,
@@ -155,19 +168,33 @@ pub fn name_tag_quads<H: NamesHost + ?Sized>(
     patches
 }
 
+/// The rotation the tags of one frame face: a posed frame's camera, the camera a freelooking
+/// player looks through, a front view's turned round, or else the body's own.
+pub fn view_rotation(
+    body: (f32, f32),
+    posed: Option<(f32, f32)>,
+    freelook: Option<(f32, f32)>,
+    front: bool,
+) -> (f32, f32) {
+    match posed.or(freelook) {
+        Some(rotation) => rotation,
+        // Freelook turns the camera and leaves the body where it was: the text faces the eye.
+        None if front => (body.0 + 180.0, -body.1),
+        None => body,
+    }
+}
+
 /// Camera basis `(right, up, away)` for camera-facing world text billboards, honoring
 /// posed rotation, third-person front view, and camera roll.
 pub fn name_tag_camera_basis<H: NamesHost + ?Sized>(
     h: &H,
 ) -> (glam::DVec3, glam::DVec3, glam::Vec3) {
-    let (yaw_base, pitch_base) = h.yaw_pitch();
-    let (view_yaw, view_pitch) = match h.posed_rotation() {
-        Some(rotation) => rotation,
-        None if h.camera_type() == mod_api::CameraType::ThirdPersonFront => {
-            (yaw_base + 180.0, -pitch_base)
-        }
-        None => (yaw_base, pitch_base),
-    };
+    let (view_yaw, view_pitch) = view_rotation(
+        h.yaw_pitch(),
+        h.posed_rotation(),
+        h.freelook_rotation(),
+        h.camera_type() == mod_api::CameraType::ThirdPersonFront,
+    );
     let (yaw, pitch) = (
         f64::from(view_yaw).to_radians(),
         f64::from(view_pitch).to_radians(),
@@ -235,7 +262,7 @@ pub fn styled_name_tag_quads_into<H: NamesHost + ?Sized>(
     o: glam::DVec3,
     lines: &[(Text, f64)],
     text_alpha: u32,
-    background: bool,
+    plate: Option<NameTagPlate>,
     text_layer: u32,
     light: u32,
     unit: f32,
@@ -251,7 +278,6 @@ pub fn styled_name_tag_quads_into<H: NamesHost + ?Sized>(
     } else {
         text_layer
     };
-    const BACKGROUND: u32 = 0x3F00_0000;
     let (right, up, away) = name_tag_camera_basis(h);
     batch.patches.clear();
     let last = lines.len().saturating_sub(1);
@@ -266,14 +292,8 @@ pub fn styled_name_tag_quads_into<H: NamesHost + ?Sized>(
         };
         batch.vertices.clear();
         let behind = match layouts.as_deref_mut() {
-            Some(layouts) => layouts.name_tag(batch, atlas, text, y0, text_alpha, background),
-            None => batch.name_tag(
-                atlas,
-                text,
-                y0,
-                text_alpha << 24 | 0xFF_FFFF,
-                if background { BACKGROUND } else { 0 },
-            ),
+            Some(layouts) => layouts.name_tag(batch, atlas, text, y0, text_alpha, plate),
+            None => batch.name_tag(atlas, text, y0, text_alpha << 24 | 0xFF_FFFF, plate),
         };
         if marks.badge && n == last {
             use horizon_client::tab_list::{BADGE_HEIGHT, BADGE_WIDTH, PLAYER_BADGE};

@@ -77,6 +77,7 @@ pub(crate) use image_decode::{read_png, resample_rgba};
 use renderer::{GUI_ADDITIVE, GUI_INVERT, item_normal};
 #[cfg(test)]
 use renderer::{HudUniform, hud_pass_runs};
+pub use text::NameTagPlate;
 use text::stamp_text_effect;
 #[cfg(test)]
 use text::{is_plain_ltr_ascii, prepare_glyphs_ascii, prepare_glyphs_general};

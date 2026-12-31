@@ -565,15 +565,15 @@ impl HudBatch {
     /// SubmitNodeCollection.submitNameTag's text in its own space (x right,
     /// y down, in GUI pixels): centred at `-Font.width / 2`, drawn as
     /// Font.prepareText draws any text (styles, fonts and glyph boxes; no
-    /// shadow), over `background` (RGBA) unless its alpha is 0. Returns how
-    /// many vertices at the start of the batch are the background.
+    /// shadow), over `plate` unless it is `None`. Returns how many vertices at
+    /// the start of the batch are the plate.
     pub fn name_tag(
         &mut self,
         atlas: &HudAtlas,
         text: &crate::text::Text,
         y: f32,
         color: u32,
-        background: u32,
+        plate: Option<NameTagPlate>,
     ) -> usize {
         let x = -atlas.font.width_text(text) / 2.0;
         let start = self.vertices.len();
@@ -588,17 +588,81 @@ impl HudBatch {
             None,
             atlas.text_shaders.has_world(),
         );
-        if background >> 24 == 0 {
+        let Some(plate) = plate.filter(|plate| plate.colour >> 24 != 0) else {
             return 0;
-        }
+        };
         // PreparedTextBuilder.markBackground: one pixel round the advances,
         // from a pixel above the line to 9 below its top.
         let glyphs = self.vertices.split_off(start);
-        self.text_background(atlas, [x - 1.0, y - 1.0, advance + 1.0, 10.0], background);
+        let [across, up] = plate.pad.map(|pad| pad.max(0.0));
+        self.text_plate(
+            atlas,
+            [
+                x - 1.0 - across,
+                y - 1.0 - up,
+                advance + 1.0 + across * 2.0,
+                10.0 + up * 2.0,
+            ],
+            plate.colour,
+            plate.round,
+        );
         let behind = self.vertices.len() - start;
         self.vertices.extend(glyphs);
         behind
     }
+
+    /// A [`NameTagPlate`]'s rectangle: one quad, or a band of them where the
+    /// corners are round.
+    fn text_plate(&mut self, atlas: &HudAtlas, rect: [f32; 4], color: u32, round: f32) {
+        let [x, y, w, h] = rect;
+        let round = round.min(w / 2.0).min(h / 2.0);
+        if round < 0.5 {
+            self.text_background(atlas, rect, color);
+            return;
+        }
+        // The corners are cut away a row of pixels at a time, the way a
+        // rounded window draws them; the batch holds quads only.
+        let step = 1.0;
+        let rows = (h / step).round().max(1.0) as usize;
+        for row in 0..rows {
+            let top = row as f32 * step;
+            let height = step.min(h - top).max(0.5);
+            // How far this row is from the nearer end of the plate.
+            let middle = top + height / 2.0;
+            let from_edge = middle.min(h - middle);
+            let cut = if from_edge < round {
+                let away = round - from_edge;
+                round - (round * round - away * away).max(0.0).sqrt()
+            } else {
+                0.0
+            };
+            if cut * 2.0 >= w {
+                continue;
+            }
+            self.text_background(atlas, [x + cut, y + top, w - cut * 2.0, height], color);
+        }
+    }
+}
+
+/// What a name tag's words stand on. Vanilla's is [`Self::VANILLA`]: a
+/// quarter-black rectangle one pixel round the words.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NameTagPlate {
+    /// Its colour, alpha included.
+    pub colour: u32,
+    /// Its corners' radius in GUI pixels; 0 is square.
+    pub round: f32,
+    /// Extra room around the words in GUI pixels: across, then up and down.
+    pub pad: [f32; 2],
+}
+
+impl NameTagPlate {
+    /// `0x3F000000` one pixel round the words, squared, as the game draws it.
+    pub const VANILLA: Self = Self {
+        colour: 0x3F00_0000,
+        round: 0.0,
+        pad: [0.0, 0.0],
+    };
 }
 
 /// True when `text` is pure ASCII in a left-to-right language: no legacy `§` codes

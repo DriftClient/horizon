@@ -4,7 +4,7 @@ use horizon_client::{
     entities::{ArmorStand, ItemFrame},
     font::Patch,
     gfx::JoinedFrusta,
-    hud::{HudAtlas, HudVertex},
+    hud::{HudAtlas, HudVertex, NameTagPlate},
     items::ItemStack,
     mesher::Vertex,
     mobs::{Mob, Who},
@@ -12,7 +12,7 @@ use horizon_client::{
     text::Text,
 };
 use horizon_core::geometry::Vec3;
-use horizon_gameplay::names::{self as gp, NamesHost};
+use horizon_gameplay::names::{self as gp, NameTagLook, NamesHost};
 
 pub(super) use horizon_gameplay::names::{Marks, NameTagLayouts, TagStyle};
 #[cfg(test)]
@@ -72,7 +72,7 @@ impl NamesHost for Game<'_> {
         self.player_text(name, uuid)
     }
     fn own_name_tag_enabled(&self) -> bool {
-        horizon_hooks::engine::own_name_tag()
+        horizon_hooks::engine::own_name_tag() || horizon_hooks::hud::engine::name_tags().own
     }
     fn camera_type(&self) -> mod_api::CameraType {
         self.camera_type
@@ -202,8 +202,32 @@ impl NamesHost for Game<'_> {
     fn yaw_pitch(&self) -> (f32, f32) {
         (self.yaw, self.pitch)
     }
+    fn freelook_rotation(&self) -> Option<(f32, f32)> {
+        // Freelook turns the camera, not the body: a name tag faces the eye.
+        self.extras.freelook.map(|f| (f.yaw, f.pitch))
+    }
     fn posed_roll(&self) -> f32 {
         self.posed_roll
+    }
+    fn name_tag_look(&self) -> NameTagLook {
+        let look = horizon_hooks::hud::engine::name_tags();
+        NameTagLook {
+            shown: look.shown,
+            scale: if look.scale.is_finite() {
+                look.scale.clamp(0.25, 4.0)
+            } else {
+                1.0
+            },
+            plate: look.background.then_some(NameTagPlate {
+                colour: look.plate,
+                round: if look.round.is_finite() {
+                    look.round.clamp(0.0, 32.0)
+                } else {
+                    0.0
+                },
+                pad: look.pad.map(|pad| if pad.is_finite() { pad.clamp(0.0, 16.0) } else { 0.0 }),
+            }),
+        }
     }
 }
 

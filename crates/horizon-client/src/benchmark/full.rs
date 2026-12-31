@@ -237,11 +237,16 @@ fn still(
     if !time_passes(control, name, report)? {
         std::thread::sleep(SETTLE);
     }
-    shown.doing(Doing::Measuring);
+    // Only the frames of the window that is timed are announced as measured. A screen above the
+    // engine counts the frames it sees while measuring, so settling, the report and the next
+    // scene's commands must come outside it, or a few long frames of loading drag its numbers
+    // far below the report's.
     std::thread::sleep(CALM);
+    shown.doing(Doing::Measuring);
     let begin = Instant::now();
     let reply = control.call(&format!("bench {STILL_SECONDS} raw"))?;
     steady.push((begin, Instant::now()));
+    shown.doing(Doing::Preparing);
     for (phase, ms) in reply["phases_avg_ms"].as_object().into_iter().flatten() {
         if let Some(ms) = ms.as_f64() {
             report.metric(&format!("cpu_phase.{name}.{phase}_ms"), &[ms]);
@@ -337,9 +342,10 @@ pub(super) fn measure(
             still(control, watched, &mut shown, "sky", report, steady)?;
             shown.scene(name);
         }
-        shown.doing(Doing::Measuring);
         std::thread::sleep(CALM);
+        shown.doing(Doing::Measuring);
         let flight = flown(control, start, end, FLIGHT_SECONDS, pitch, steady)?;
+        shown.doing(Doing::Preparing);
         stutter(report, name, &flight);
         let frames = frames_of(&flight, name, 0)?;
         fps_metrics(report, name, std::slice::from_ref(&frames));

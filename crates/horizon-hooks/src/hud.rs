@@ -160,8 +160,17 @@ pub struct BossBar {
 /// How the names over heads are drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NameTags {
+    /// Whether they are drawn at all; off leaves the world as it is without them.
+    pub shown: bool,
     pub scale: f32,
+    /// Whether the plate behind the words is drawn.
     pub background: bool,
+    /// The plate's colour, alpha included.
+    pub plate: u32,
+    /// Its corners' radius in GUI pixels; 0 is square.
+    pub round: f32,
+    /// Extra room around the words in GUI pixels: across, then up and down.
+    pub pad: [f32; 2],
     /// The player's own as well, in third person.
     pub own: bool,
 }
@@ -169,8 +178,12 @@ pub struct NameTags {
 impl Default for NameTags {
     fn default() -> Self {
         Self {
+            shown: true,
             scale: 1.0,
             background: true,
+            plate: 0x3F00_0000,
+            round: 0.0,
+            pad: [0.0, 0.0],
             own: false,
         }
     }

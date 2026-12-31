@@ -1,4 +1,10 @@
 {
+  "horizon.pvp.crosshair": "Custom crosshair",
+  "horizon.pvp.crosshair.tooltip": "Draws your own crosshair instead of vanilla's. Its first settings look like vanilla's.",
+  "horizon.pvp.outline": "Custom block outline",
+  "horizon.pvp.outline.tooltip": "Changes the outline around the block you look at.",
+  "horizon.pvp.hit": "Custom hit colour",
+  "horizon.pvp.hit.tooltip": "Changes the colour mobs and players flash when they are hurt. Red at 30% is vanilla's.",
   "%s KiB/frame": "%s KiB/okvir",
   "%s MiB/frame": "%s MiB/frame",
   "%s chunks": "%s komada",

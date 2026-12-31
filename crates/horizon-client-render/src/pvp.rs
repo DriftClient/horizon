@@ -339,6 +339,9 @@ impl ViewWeather {
 /// inverting what is under it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Crosshair {
+    /// Whether this replaces vanilla's sprite at all. A file from before the
+    /// change alone was enough writes it too (`switched_off`).
+    pub custom: bool,
     pub shape: Shape,
     /// Arm length in GUI pixels (the circle's and square's radius past the gap).
     pub size: u8,
@@ -364,6 +367,7 @@ pub const THICKNESSES: (u8, u8) = (1, 4);
 impl Default for Crosshair {
     fn default() -> Self {
         Self {
+            custom: false,
             shape: Shape::Cross,
             size: 7,
             gap: 0,
@@ -438,11 +442,6 @@ impl Mask {
     }
 }
 impl Crosshair {
-    /// Whether it takes the place of vanilla's sprite. With nothing changed the sprite stays, a
-    /// resource pack's included.
-    pub fn changed(&self) -> bool {
-        *self != Self::default()
-    }
     /// The pixels of the shape and its dot.
     pub fn mask(&self) -> Mask {
         let mut m = Mask([0; 64]);
@@ -532,6 +531,8 @@ impl CrosshairCache {
 /// black at 40%, or the accessibility option's high contrast one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Outline {
+    /// Whether this replaces vanilla's outline at all.
+    pub custom: bool,
     /// The edges are drawn; without them only the fill is.
     pub lines: bool,
     /// A solid colour, at `opacity` percent.
@@ -549,6 +550,7 @@ pub const FILL_OPACITY: u8 = 25;
 impl Default for Outline {
     fn default() -> Self {
         Self {
+            custom: false,
             lines: true,
             colour: Colour::Black,
             opacity: 40,
@@ -558,10 +560,9 @@ impl Default for Outline {
     }
 }
 impl Outline {
-    /// The stroke's ARGB and its width as a multiple of vanilla's; none for vanilla's.
+    /// The stroke's ARGB and its width as a multiple of vanilla's; none while the switch is off.
     pub fn stroke(&self) -> Option<(u32, f32)> {
-        let stroke = |o: &Self| (o.colour, o.opacity, o.thickness);
-        (stroke(self) != stroke(&Self::default())).then(|| {
+        self.custom.then(|| {
             (
                 if self.lines {
                     self.colour.with_opacity(self.opacity)
@@ -572,15 +573,19 @@ impl Outline {
             )
         })
     }
-    /// The fill's ARGB, when there is one.
+    /// The fill's ARGB, when there is one and the switch is on.
     pub fn fill(&self) -> Option<u32> {
-        self.fill.map(|c| c.with_opacity(FILL_OPACITY))
+        self.fill
+            .filter(|_| self.custom)
+            .map(|c| c.with_opacity(FILL_OPACITY))
     }
 }
 /// The tint a hurt entity flashes (`OverlayTexture`'s red rows). With nothing changed,
 /// vanilla's: red over 30%.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hit {
+    /// Whether this replaces the game's own flash at all.
+    pub custom: bool,
     pub colour: Colour,
     /// How much of the colour covers the entity, in percent.
     pub opacity: u8,
@@ -589,6 +594,7 @@ pub const HIT_OPACITIES: (u8, u8) = (0, 100);
 impl Default for Hit {
     fn default() -> Self {
         Self {
+            custom: false,
             colour: Colour::Red,
             opacity: 30,
         }
@@ -598,7 +604,7 @@ impl Hit {
     /// The overlay texel as RGBA bytes in a little-endian u32 (WGSL's `unpack4x8unorm`), its alpha
     /// what of the entity's own colour stays (`entity.fsh` mixes by it); 0 for vanilla's texel.
     pub fn texel(&self) -> u32 {
-        if *self == Self::default() {
+        if !self.custom {
             return 0;
         }
         let [a, r, g, b] = self.colour.with_opacity(self.opacity).to_be_bytes();
@@ -1295,8 +1301,9 @@ impl Pvp {
         let (o, h, u) = (&mut self.outline, &mut self.hit, &mut self.hud);
         let (t, b) = (&mut self.tweaks, &mut self.hitboxes);
         match key {
-            // Switches of files from before a change alone was enough (`switched_off`).
-            "crosshair" | "outline" | "hit" => {}
+            "crosshair" => c.custom = flag(value, c.custom),
+            "outline" => o.custom = flag(value, o.custom),
+            "hit" => h.custom = flag(value, h.custom),
             "crosshairShape" => c.shape = Shape::parse(value).unwrap_or(c.shape),
             "crosshairSize" => c.size = num(value, SIZES, c.size),
             "crosshairGap" => c.gap = num(value, GAPS, c.gap),
@@ -1466,13 +1473,13 @@ impl Pvp {
                 .fold(true, |on, (_, v)| flag(v.trim(), on))
         };
         if off("crosshair") {
-            self.crosshair = Crosshair::default();
+            self.crosshair.custom = false;
         }
         if off("outline") {
-            self.outline = Outline::default();
+            self.outline.custom = false;
         }
         if off("hit") {
-            self.hit = Hit::default();
+            self.hit.custom = false;
         }
     }
     /// The PvP lines of `horizon-extras.txt`.
@@ -1481,7 +1488,8 @@ impl Pvp {
         let c = &self.crosshair;
         let _ = write!(
             out,
-            "crosshairShape:{}\ncrosshairSize:{}\ncrosshairGap:{}\ncrosshairThickness:{}\ncrosshairColour:{}\ncrosshairOutline:{}\ncrosshairDot:{}\ncrosshairHover:{}\ncrosshairPassive:{}\ncrosshairPack:{}\ncrosshairPackSize:{}\ncrosshairInvert:{}\n",
+            "crosshair:{}\ncrosshairShape:{}\ncrosshairSize:{}\ncrosshairGap:{}\ncrosshairThickness:{}\ncrosshairColour:{}\ncrosshairOutline:{}\ncrosshairDot:{}\ncrosshairHover:{}\ncrosshairPassive:{}\ncrosshairPack:{}\ncrosshairPackSize:{}\ncrosshairInvert:{}\n",
+            c.custom,
             c.shape.name(),
             c.size,
             c.gap,
@@ -1498,12 +1506,14 @@ impl Pvp {
         let (o, h) = (&self.outline, &self.hit);
         let _ = write!(
             out,
-            "outlineLines:{}\noutlineColour:{}\noutlineOpacity:{}\noutlineThickness:{}\noutlineFill:{}\nhitColour:{}\nhitOpacity:{}\n",
+            "outline:{}\noutlineLines:{}\noutlineColour:{}\noutlineOpacity:{}\noutlineThickness:{}\noutlineFill:{}\nhit:{}\nhitColour:{}\nhitOpacity:{}\n",
+            o.custom,
             o.lines,
             o.colour,
             o.opacity,
             o.thickness,
             off_or(o.fill),
+            h.custom,
             h.colour,
             h.opacity,
         );
@@ -1647,6 +1657,7 @@ const PRESET_FIRE_LOWER: u8 = 40;
 /// so it can be undone option by option.
 pub fn apply_preset(s: &mut crate::settings::Settings) {
     let p = &mut s.extras.pvp;
+    p.crosshair.custom = true;
     p.hud.armour = true;
     p.hud.effects = true;
     if p.tweaks.fire_lower == 0 {
@@ -1683,6 +1694,8 @@ macro_rules! opts {
     };
 }
 opts! {
+    Crosshair, "crosshair", "Custom crosshair",
+        "Draws your own crosshair instead of vanilla's. Its first settings look like vanilla's.";
     CrosshairShape, "crosshair_shape", "Shape", "A cross, a T, an X, a circle, a square or only a dot.";
     CrosshairSize, "crosshair_size", "Size", "The length of each arm, in GUI pixels.";
     CrosshairGap, "crosshair_gap", "Gap", "The empty space in the middle.";
@@ -1693,10 +1706,14 @@ opts! {
     CrosshairDot, "crosshair_dot", "Centre dot", "A dot in the middle of the crosshair.";
     CrosshairHover, "crosshair_hover", "Colour on entities",
         "Another colour while the crosshair is over a mob or a player you could hit, as vanilla's attack indicator knows it.";
+    Outline, "outline", "Custom block outline",
+        "Changes the outline around the block you look at.";
     OutlineColour, "outline_colour", "Colour", "The outline's colour. Black at 40% is vanilla's.";
     OutlineOpacity, "outline_opacity", "Opacity", "How solid the outline is.";
     OutlineThickness, "outline_thickness", "Thickness", "The outline's width, in times vanilla's.";
     OutlineFill, "outline_fill", "Fill", "Tints the faces of the block you look at, lightly.";
+    Hit, "hit", "Custom hit colour",
+        "Changes the colour mobs and players flash when they are hurt. Red at 30% is vanilla's.";
     HitColour, "hit_colour", "Colour", "The colour hurt mobs and players flash. Red at 30% is vanilla's.";
     HitOpacity, "hit_opacity", "Opacity", "How much of the colour covers them.";
     HitboxEyeLine, "hitbox_eye_line", "Eye height line",
@@ -1851,6 +1868,7 @@ pub fn pages() -> Vec<OptPage> {
             vec![(
                 "horizon.pvp.header.crosshair",
                 vec![
+                    Crosshair,
                     CrosshairShape,
                     CrosshairSize,
                     CrosshairGap,
@@ -1867,9 +1885,15 @@ pub fn pages() -> Vec<OptPage> {
             vec![
                 (
                     "horizon.pvp.header.outline",
-                    vec![OutlineColour, OutlineOpacity, OutlineThickness, OutlineFill],
+                    vec![
+                        Outline,
+                        OutlineColour,
+                        OutlineOpacity,
+                        OutlineThickness,
+                        OutlineFill,
+                    ],
                 ),
-                ("horizon.pvp.header.hit", vec![HitColour, HitOpacity]),
+                ("horizon.pvp.header.hit", vec![Hit, HitColour, HitOpacity]),
                 (
                     "horizon.pvp.header.hitboxes",
                     vec![HitboxColour, HitboxThickness, HitboxEyeLine, HitboxLookLine],
@@ -1952,6 +1976,10 @@ impl Opt {
     pub fn parent(self) -> Option<Opt> {
         use Opt::*;
         Some(match self {
+            CrosshairShape | CrosshairSize | CrosshairGap | CrosshairThickness
+            | CrosshairColour | CrosshairHover | CrosshairOutline | CrosshairDot => Crosshair,
+            OutlineColour | OutlineOpacity | OutlineThickness | OutlineFill => Outline,
+            HitColour | HitOpacity => Hit,
             HudArmourCorner | HudArmourPercent | HudArmourGap => HudArmour,
             HudEffectsCorner => HudEffects,
             HudHeldCorner => HudHeld,
@@ -1972,6 +2000,9 @@ impl Opt {
     pub fn switch(self, p: &Pvp) -> Option<bool> {
         let c = &p.crosshair;
         Some(match self {
+            Opt::Crosshair => c.custom,
+            Opt::Outline => p.outline.custom,
+            Opt::Hit => p.hit.custom,
             Opt::CrosshairOutline => c.outline,
             Opt::CrosshairDot => c.dot,
             Opt::HitboxEyeLine => p.hitboxes.eye_line,
@@ -2180,7 +2211,11 @@ impl Opt {
         let u = &mut p.hud;
         let (t, b) = (&mut p.tweaks, &mut p.hitboxes);
         let corner = |c: Corner| step(&Corner::ALL, c, back);
+        let (o, h) = (&mut p.outline, &mut p.hit);
         match self {
+            Opt::Crosshair => c.custom = !c.custom,
+            Opt::Outline => o.custom = !o.custom,
+            Opt::Hit => h.custom = !h.custom,
             Opt::CrosshairShape => c.shape = step(&Shape::ALL, c.shape, back),
             Opt::CrosshairOutline => c.outline = !c.outline,
             Opt::CrosshairDot => c.dot = !c.dot,

@@ -1,4 +1,5 @@
 use super::*;
+use horizon_client::hud::NameTagPlate;
 use horizon_client::mobs::{Anim, Brain, MobType, Part, Species};
 use horizon_client::pose::Pose;
 use horizon_core::geometry::Vec3;
@@ -92,20 +93,15 @@ fn tag_bytes(
     alpha: u32,
     background: bool,
 ) -> Vec<u8> {
+    let plate = background.then_some(NameTagPlate::VANILLA);
     cache.begin_frame(atlas);
     let mut batch = HudBatch::scratch([1, 1]);
-    let behind = cache.name_tag(&mut batch, atlas, text, 0.0, alpha, background);
+    let behind = cache.name_tag(&mut batch, atlas, text, 0.0, alpha, plate);
     cache.end_frame();
     let mut fresh = HudBatch::scratch([1, 1]);
     assert_eq!(
         behind,
-        fresh.name_tag(
-            atlas,
-            text,
-            0.0,
-            alpha << 24 | 0xFF_FFFF,
-            if background { 0x3F00_0000 } else { 0 }
-        )
+        fresh.name_tag(atlas, text, 0.0, alpha << 24 | 0xFF_FFFF, plate)
     );
     let bytes: &[u8] = bytemuck::cast_slice(&batch.vertices);
     assert_eq!(bytes, bytemuck::cast_slice::<_, u8>(&fresh.vertices));
@@ -150,12 +146,12 @@ fn obfuscated_tag_glyphs_keep_animating_after_cache_warmup() {
         cache.begin_frame(&atlas);
         atlas.font.reseed(seed);
         let mut batch = HudBatch::scratch([1, 1]);
-        cache.name_tag(&mut batch, &atlas, &text, 0.0, 255, false);
+        cache.name_tag(&mut batch, &atlas, &text, 0.0, 255, None);
         cache.end_frame();
         let bytes = bytemuck::cast_slice::<_, u8>(&batch.vertices).to_vec();
         atlas.font.reseed(seed);
         let mut fresh = HudBatch::scratch([1, 1]);
-        fresh.name_tag(&atlas, &text, 0.0, u32::MAX, 0);
+        fresh.name_tag(&atlas, &text, 0.0, u32::MAX, None);
         assert_eq!(bytes, bytemuck::cast_slice::<_, u8>(&fresh.vertices));
         images.insert(bytes);
     }
@@ -412,5 +408,28 @@ fn vehicle_with_text_display_or_armor_stand_passenger_is_marked_ridden() {
     assert!(
         !sb::name_shown(None, None, view_vehicle),
         "vanilla shouldShowName hides tag for vehicles with no team"
+    );
+}
+
+/// A tag faces the camera the player looks through: a posed frame's, freelook's, a front view's
+/// turned round, or else the body's own.
+#[test]
+fn tags_face_the_eye_and_not_the_body() {
+    let body = (10.0, 20.0);
+    assert_eq!(view_rotation(body, None, None, false), body);
+    assert_eq!(view_rotation(body, None, None, true), (190.0, -20.0));
+    // Freelook turns the camera and leaves the body where it was, in any view.
+    assert_eq!(
+        view_rotation(body, None, Some((70.0, -5.0)), false),
+        (70.0, -5.0)
+    );
+    assert_eq!(
+        view_rotation(body, None, Some((70.0, -5.0)), true),
+        (70.0, -5.0)
+    );
+    // A posed frame is the camera itself, whatever else was asked for.
+    assert_eq!(
+        view_rotation(body, Some((1.0, 2.0)), Some((70.0, -5.0)), true),
+        (1.0, 2.0)
     );
 }

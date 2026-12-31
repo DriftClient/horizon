@@ -12,7 +12,7 @@ use horizon_client::{
     fast_hash::{FxHashMap, FxHashSet},
     font::Patch,
     gfx::JoinedFrusta,
-    hud::{HudAtlas, HudBatch, HudVertex, Rect},
+    hud::{HudAtlas, HudBatch, HudVertex, NameTagPlate, Rect},
     items::ItemStack,
     mobs::{Mob, Species},
     save::uuid_text,
@@ -24,7 +24,7 @@ use std::borrow::Cow;
 
 pub use render::{
     name_tag_camera_basis, name_tag_geometry, name_tag_quads, project_name_tag_quads,
-    styled_name_tag_quads_into,
+    styled_name_tag_quads_into, view_rotation,
 };
 
 /// The world size of one text pixel in a name tag: `Matrix4f.scale(0.025F, -0.025F, 0.025F)`.
@@ -48,7 +48,7 @@ pub struct NameTagLayouts {
 pub(crate) struct NameTagLine {
     text: Text,
     alpha: u32,
-    background: bool,
+    plate: Option<NameTagPlate>,
     y: f32,
     behind: usize,
     vertices: Vec<HudVertex>,
@@ -79,7 +79,7 @@ impl NameTagLayouts {
         text: &Text,
         y: f32,
         alpha: u32,
-        background: bool,
+        plate: Option<NameTagPlate>,
     ) -> usize {
         const MAX_LINES: usize = 2048;
         const MAX_VERTICES: usize = 512;
@@ -94,19 +94,13 @@ impl NameTagLayouts {
             && let Some(Some(line)) = self.lines.get(slot)
             && line.text == *text
             && line.alpha == alpha
-            && line.background == background
+            && line.plate == plate
             && line.y == y
         {
             batch.vertices.extend_from_slice(&line.vertices);
             return line.behind;
         }
-        let behind = batch.name_tag(
-            atlas,
-            text,
-            y,
-            alpha << 24 | 0xFF_FFFF,
-            if background { 0x3F00_0000 } else { 0 },
-        );
+        let behind = batch.name_tag(atlas, text, y, alpha << 24 | 0xFF_FFFF, plate);
         if slot < MAX_LINES {
             if self.lines.len() <= slot {
                 self.lines.resize_with(slot + 1, || None);
@@ -115,7 +109,7 @@ impl NameTagLayouts {
                 (stable && batch.vertices.len() <= MAX_VERTICES).then(|| NameTagLine {
                     text: text.clone(),
                     alpha,
-                    background,
+                    plate,
                     y,
                     behind,
                     vertices: batch.vertices.clone(),
@@ -156,6 +150,28 @@ pub struct TagStyle {
     pub mark: Rect,
     /// The line's colour, `0xrrggbb`.
     pub line: u32,
+}
+
+/// How name tags are drawn this frame: an executable above the engine may
+/// make them bigger or smaller, and draw its own plate behind the words.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NameTagLook {
+    /// Whether they are drawn at all.
+    pub shown: bool,
+    /// Their size compared to vanilla's.
+    pub scale: f32,
+    /// What their words stand on; `None` leaves it off.
+    pub plate: Option<NameTagPlate>,
+}
+
+impl Default for NameTagLook {
+    fn default() -> Self {
+        Self {
+            shown: true,
+            scale: 1.0,
+            plate: Some(NameTagPlate::VANILLA),
+        }
+    }
 }
 
 /// Host surface required by custom naming and name-tag collection/rendering.
@@ -231,7 +247,17 @@ pub trait NamesHost {
     fn extend_map_patches(&mut self, patches: Vec<Patch>);
     fn posed_rotation(&self) -> Option<(f32, f32)>;
     fn yaw_pitch(&self) -> (f32, f32);
+    /// The camera a freelooking player looks through, which is not the body's rotation; `None`
+    /// for one who turns both at once.
+    fn freelook_rotation(&self) -> Option<(f32, f32)> {
+        None
+    }
     fn posed_roll(&self) -> f32;
+    /// How an executable above the engine wants name tags drawn; vanilla's
+    /// unless one answers.
+    fn name_tag_look(&self) -> NameTagLook {
+        NameTagLook::default()
+    }
 }
 
 /// A named name tag names the mob under the crosshair.

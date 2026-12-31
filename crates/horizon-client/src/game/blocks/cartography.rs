@@ -8,7 +8,10 @@ use super::{
     Game,
     maps::{MapData, map_id, shown_on_frame},
 };
-use horizon_client::{hud::HudBatch, menu::Maps};
+use horizon_client::{
+    hud::{HudBatch, NameTagPlate},
+    menu::Maps,
+};
 use std::cell::RefCell;
 
 use super::maps::{MapIds, Reservation};
@@ -240,7 +243,10 @@ impl Game<'_> {
                 if f > 0.0 {
                     let f1 = (25.0 / f).clamp(0.0, 6.0 / 9.0);
                     let mut temp = HudBatch::scratch([1, 1]);
-                    temp.name_tag(&self.gui.atlas, &text, 0.0, 0xFFFF_FFFF, 0x8000_0000);
+                    temp.name_tag(&self.gui.atlas, &text, 0.0, 0xFFFF_FFFF, Some(NameTagPlate {
+                        colour: 0x8000_0000,
+                        ..NameTagPlate::VANILLA
+                    }));
                     batch.patches.extend(temp.patches);
                     let tm = glam::Mat4::from_translation(glam::Vec3::new(
                         x + (f32::from(d.x) / 2.0 + 64.0) * scale,
@@ -280,7 +286,10 @@ impl Game<'_> {
                 if f > 0.0 {
                     let f1 = (25.0 / f).clamp(0.0, 6.0 / 9.0);
                     let mut temp = HudBatch::scratch([1, 1]);
-                    temp.name_tag(&self.gui.atlas, &text, 0.0, 0xFFFF_FFFF, 0x8000_0000);
+                    temp.name_tag(&self.gui.atlas, &text, 0.0, 0xFFFF_FFFF, Some(NameTagPlate {
+                        colour: 0x8000_0000,
+                        ..NameTagPlate::VANILLA
+                    }));
                     batch.patches.extend(temp.patches);
                     let tm = glam::Mat4::from_translation(glam::Vec3::new(
                         x + (f32::from(d.x) / 2.0 + 64.0) * scale,

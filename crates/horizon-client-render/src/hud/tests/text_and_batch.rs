@@ -294,7 +294,7 @@ fn name_tags_draw_bold_text_and_tall_glyphs_like_any_text() {
     let _ = fs::remove_dir_all(&root);
     let text = crate::text::Text::literal("aй").bold();
     let mut batch = HudBatch::scratch([1, 1]);
-    let behind = batch.name_tag(&atlas, &text, 0.0, u32::MAX, 0x3F00_0000);
+    let behind = batch.name_tag(&atlas, &text, 0.0, u32::MAX, Some(NameTagPlate::VANILLA));
     // Each quad's box: x0, y0, x1, y1.
     let boxes: Vec<[f32; 4]> = batch
         .vertices

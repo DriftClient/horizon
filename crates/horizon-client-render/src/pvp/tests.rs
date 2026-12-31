@@ -160,7 +160,7 @@ fn options_round_trip_and_cycle_both_ways() {
     for opt in options() {
         opt.cycle(&mut p, false);
     }
-    assert!(p.crosshair.changed() && p.crosshair.outline && p.crosshair.dot);
+    assert!(p.crosshair.custom && p.crosshair.outline && p.crosshair.dot);
     assert_eq!(p.crosshair.shape, Shape::T);
     assert_eq!(p.crosshair.size, 8);
     assert_eq!(p.crosshair.hover, Some(Colour::Inverted));
@@ -253,7 +253,7 @@ fn the_pvp_preset_turns_its_options_on_and_keeps_their_settings() {
     s.mods.disabled.insert("fps_overlay".into());
     apply_preset(&mut s);
     let p = &s.extras.pvp;
-    assert!(p.hud.armour && p.hud.effects);
+    assert!(p.crosshair.custom && p.hud.armour && p.hud.effects);
     assert!(s.toggle_sprint && !s.toggle_crouch);
     // What the player had chosen stays: the crosshair's colour, a lower fire already set.
     assert_eq!(p.crosshair.colour, Colour::Green);
@@ -284,6 +284,7 @@ fn outline_and_hit_colours_default_to_vanillas() {
     assert_eq!(o.fill(), None);
     let [r, g, b, a] = crate::overlay::HURT_TEXEL;
     let hit = Hit {
+        custom: true,
         opacity: 31,
         ..Default::default()
     };
@@ -296,11 +297,13 @@ fn outline_and_hit_colours_default_to_vanillas() {
     );
     // Fully opaque cyan covers the entity entirely: none of its own colour stays.
     let cyan = Hit {
+        custom: true,
         colour: Colour::Cyan,
         opacity: 100,
     };
     assert_eq!(cyan.texel().to_le_bytes(), [0x40, 0xFF, 0xFF, 0]);
     let mut p = Pvp::default();
+    Opt::Outline.cycle(&mut p, false);
     Opt::OutlineFill.cycle(&mut p, false);
     assert_eq!(p.outline.fill(), Some(0x40FF_FFFF), "white at 25%");
     Opt::OutlineOpacity.cycle(&mut p, true);
@@ -415,6 +418,9 @@ fn shield_chat_fluids_and_frame_colours_reach_the_look() {
     pvp.chat.copy = true;
     pvp.chat.search = true;
     pvp.hud.effects = true;
+    // Their own switch is on; what it changes is set below.
+    pvp.outline.custom = true;
+    pvp.hit.custom = true;
     pvp.outline.thickness = 2;
     pvp.hit.colour = Colour::White;
     let look = pvp.look();
@@ -451,7 +457,7 @@ fn mixed_colours_round_trip_and_bad_ones_change_nothing() {
 }
 
 /// Older files have a switch for the crosshair, the outline and the hit colour. One that was off
-/// keeps what was set under it from showing.
+/// keeps what was set under it from showing, and keeps it for when it is turned on.
 #[test]
 fn a_switch_an_older_file_has_off_leaves_vanillas_look() {
     let read = |switch: bool| {
@@ -460,8 +466,15 @@ fn a_switch_an_older_file_has_off_leaves_vanillas_look() {
         ))
         .pvp
     };
-    assert_eq!(read(false), Pvp::default());
+    // Vanilla's look, though what the switches hold is kept.
+    let off = read(false);
+    assert!(!off.crosshair.custom && !off.outline.custom && !off.hit.custom);
+    assert_eq!(off.outline.stroke(), None);
+    assert_eq!(off.outline.fill(), None);
+    assert_eq!(off.hit.texel(), 0);
+    assert_eq!(off.crosshair.shape, Shape::X);
     let on = read(true);
+    assert!(on.crosshair.custom && on.outline.custom && on.hit.custom);
     assert_eq!(on.crosshair.shape, Shape::X);
     assert_eq!(on.outline.fill, Some(Colour::Red));
     assert_eq!(on.hit.colour, Colour::Blue);
@@ -474,8 +487,10 @@ fn a_switch_an_older_file_has_off_leaves_vanillas_look() {
         .pvp
     };
     assert_eq!(repeated(false).crosshair.shape, Shape::X);
-    assert_eq!(repeated(true), Pvp::default());
+    assert!(repeated(false).crosshair.custom);
+    assert!(!repeated(true).crosshair.custom);
     // Spaces round a key don't matter, as for every other line.
     let spaced = crate::extras::Extras::parse(" crosshair : false\n crosshairShape : x\n");
-    assert_eq!(spaced.pvp, Pvp::default());
+    assert!(!spaced.pvp.crosshair.custom);
+    assert_eq!(spaced.pvp.crosshair.shape, Shape::X);
 }

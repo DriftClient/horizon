@@ -2,7 +2,7 @@
 use super::Game;
 use glam::DVec3;
 use horizon_client::{
-    hud::{GuiScale, HudBatch, HudVertex},
+    hud::{GuiScale, HudBatch, HudVertex, NameTagPlate},
     text::Text,
     world_geometry::WorldGeometry,
     world_primitives::text_unit,
@@ -173,7 +173,7 @@ impl Game<'_> {
             &styled,
             y0,
             text_alpha << 24 | 0xFF_FFFF,
-            if background { BACKGROUND } else { 0 },
+            background.then_some(NameTagPlate { colour: BACKGROUND, ..NameTagPlate::VANILLA }),
         );
         // Glyphs new to the atlas upload with this frame (`Game::text_patches`), accepted or not:
         // the glyph cache already counts them as uploaded.

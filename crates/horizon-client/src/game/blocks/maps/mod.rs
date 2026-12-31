@@ -8,7 +8,7 @@ use super::Game;
 use horizon_client::{
     blocks::Fluid,
     gfx::WORLD_TEXT_OVERLAY,
-    hud::{ATLAS_PAGE, HudBatch, HudVertex, MAP_SLOTS, Rect, map_slot_sprite},
+    hud::{ATLAS_PAGE, HudBatch, HudVertex, MAP_SLOTS, NameTagPlate, Rect, map_slot_sprite},
     items::ItemStack,
     mesher::Vertex,
 };
@@ -2205,7 +2205,10 @@ impl Game<'_> {
                 let f1 = (25.0 / f).clamp(0.0, 6.0 / 9.0);
                 let mut text_batch = HudBatch::scratch([1, 1]);
                 let behind =
-                    text_batch.name_tag(&game.gui.atlas, text, 0.0, 0xFFFF_FFFF, 0x8000_0000);
+                    text_batch.name_tag(&game.gui.atlas, text, 0.0, 0xFFFF_FFFF, Some(NameTagPlate {
+                        colour: 0x8000_0000,
+                        ..NameTagPlate::VANILLA
+                    }));
                 game.map_patches.append(&mut text_batch.patches);
                 let tm = glam::Mat4::from_translation(glam::Vec3::new(
                     f32::from(x) / 2.0 + 64.0,

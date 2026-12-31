@@ -337,7 +337,10 @@ impl Game<'_> {
     /// parser, and the values in effect.
     fn attached_options(&mut self) {
         use horizon_hooks::options::engine;
-        if !engine::attached() || self.serving() {
+        // A world of one's own reads them too: an option the executable asks for is the client's,
+        // and dropping it whenever an integrated server ran left every switch of the menus above
+        // the engine dead in single player.
+        if !engine::attached() {
             return;
         }
         if let Some(last) = self.items().registry_order.last() {
