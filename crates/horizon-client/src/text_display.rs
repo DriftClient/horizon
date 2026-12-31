@@ -9,6 +9,9 @@ use horizon_protocol::entity_data::{Value, serializer};
 use serde::Serialize;
 use std::sync::Arc;
 
+/// Blocks to a pixel of a display's text, before its own scale.
+pub const UNIT: f32 = 0.025;
+
 /// `TextDisplay.Align`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
@@ -414,7 +417,7 @@ impl Lines {
     /// -height, 0)`.
     pub fn pose(&self) -> glam::Mat4 {
         glam::Mat4::from_rotation_y(std::f32::consts::PI)
-            * glam::Mat4::from_scale(glam::Vec3::splat(-0.025))
+            * glam::Mat4::from_scale(glam::Vec3::splat(-UNIT))
             * glam::Mat4::from_translation(glam::Vec3::new(
                 1.0 - self.width / 2.0,
                 -self.height(),
@@ -432,6 +435,8 @@ pub struct CachedQuads {
     animated: bool,
     pub lines: Lines,
     pub batch: crate::hud::HudBatch,
+    /// The batch's quads by their corners, as the world takes them.
+    pub corners: Vec<crate::hud::HudVertex>,
     /// Where the opaque lines start in `batch` ([`Self::blended_and_solid`]).
     solid: usize,
     bounds: (glam::Vec3, glam::Vec3),
@@ -493,6 +498,7 @@ impl CachedQuads {
             animated,
             lines,
             batch: crate::hud::HudBatch::scratch([1, 1]),
+            corners: Vec::new(),
             solid: 0,
             bounds: Default::default(),
         };
@@ -503,6 +509,7 @@ impl CachedQuads {
     fn paint(&mut self, atlas: &crate::hud::HudAtlas, d: &TextDisplayData, background: u32) {
         self.paint_key = (d.background, d.opacity, d.flags, background);
         let behind = draw(&mut self.batch, atlas, d, &self.lines, background);
+        self.corners = crate::hud::HudVertex::corners(&self.batch.vertices);
         // `canRenderAsSolid` looks at the text's colour alone: a translucent shadow stays with it.
         self.solid = if d.opacity as u8 == u8::MAX {
             behind

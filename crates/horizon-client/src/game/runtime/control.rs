@@ -116,6 +116,8 @@ const HELP: &[&str] = &[
     "hurtlog                        the hurts taken and melee attacks made since the last call, per player (host and guests)",
     "fill X1 Y1 Z1 X2 Y2 Z2 BLOCK   set a box of loaded blocks",
     "resume                         leave the pause menu",
+    "submit-thread [on|off]         submit frames on a thread of their own, or in place",
+    "overlay ID                     open the overlay screen a crate registered under ID",
     "screenshot PATH                write the next frame as PNG",
     "panorama PATH [--size N] [--format cube|equirect]  360-degree capture of the world (no HUD) over six frames, as PNG(s)",
     "export start|step|stop|status  capture offscreen on a fixed clock (horizon-ctl export --help)",
@@ -988,6 +990,16 @@ impl Game<'_> {
                 }
                 Ok(Some(json!({ "ok": true, "cull": r.section_cull() })))
             }
+            "submit-thread" => {
+                let r = self.renderer.as_mut().ok_or("no renderer")?;
+                match words.get(1).copied() {
+                    None => {}
+                    Some("on") => r.set_submit_apart(true),
+                    Some("off") => r.set_submit_apart(false),
+                    Some(other) => return Err(format!("submit-thread on|off, not {other}").into()),
+                }
+                Ok(Some(json!({ "ok": true, "apart": r.submit_apart() })))
+            }
             "gpu-passes" => {
                 (self.gpu_passes, self.gpu_pass_detail) = gpu_pass_switches(
                     words.get(1).copied(),
@@ -1214,6 +1226,12 @@ impl Game<'_> {
                 if self.screen == Screen::Paused {
                     self.set_screen(Screen::Playing);
                 }
+                control_ack()
+            }
+            "overlay" => {
+                let screen = horizon_hooks::screens::engine::find(arg(1)?)
+                    .ok_or("no such overlay screen")?;
+                self.open_overlay_screen(screen);
                 control_ack()
             }
             "screenshot" => {

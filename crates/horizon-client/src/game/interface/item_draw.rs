@@ -15,14 +15,14 @@ use horizon_client::{
     block_entity_render::{diffuse_lights, vertex_light},
     cit::{Hand as CitHand, Kind as CitKind},
     graphics::EntityCullingMode,
-    hud::{HudBatch, Rect},
+    hud::HudBatch,
     item_render::{self, ItemRenderState, SpecialHost, WorldSink},
     items::ItemStack,
     mesher::Vertex,
 };
 use horizon_core::geometry::{Aabb, Vec3};
 use serde_json::Value;
-use std::{cell::RefCell, collections::HashMap, sync::Arc};
+use std::{cell::RefCell, sync::Arc};
 
 struct ItemEntityDraw<'a> {
     item: &'a horizon_client::entities::ItemEntity,
@@ -377,7 +377,7 @@ pub(super) fn local_time(pattern: &str) -> String {
 /// Banner and shield pattern textures from the banner pattern registry.
 pub(super) struct Host<'a> {
     banners: &'a horizon_client::banner::Banners,
-    sprites: &'a HashMap<String, Rect>,
+    sprites: &'a horizon_client::hud::SpriteMap,
     skins: &'a RefCell<horizon_client::skins::Downloader>,
     profiles: &'a RefCell<horizon_client::skins::Resolver>,
 }
@@ -1335,9 +1335,13 @@ impl Game<'_> {
             let min_offset_y = -lo.y + 0.0625;
             let bob = (age / 10.0 + item.bob_offset).sin() * 0.1 + 0.1;
             let spin = item_render::item_spin(age, item.bob_offset);
-            let pose = glam::Mat4::from_translation(pos.as_vec3())
-                * glam::Mat4::from_translation(glam::Vec3::new(0.0, bob + min_offset_y, 0.0))
-                * glam::Mat4::from_rotation_y(spin);
+            let pose = if entity && self.items_lie() {
+                lying_item(pos.as_vec3(), lo, hi, item.bob_offset, item.on_ground, age)
+            } else {
+                glam::Mat4::from_translation(pos.as_vec3())
+                    * glam::Mat4::from_translation(glam::Vec3::new(0.0, bob + min_offset_y, 0.0))
+                    * glam::Mat4::from_rotation_y(spin)
+            };
             // `EntityRenderer.getPackedLightCoords`: an item entity is lit from
             // the block its light probe (its eye, 0.2125 up) is in, at 15 block
             // light while it burns. A pickup particle is not an entity and keeps
@@ -1447,6 +1451,72 @@ impl Game<'_> {
             if let Some(owned) = dynamic_state {
                 *scratch_layers = owned.layers;
             }
+        }
+    }
+}
+/// The pose of a dropped item that lies (`Look::items_lie`): a flat one on its face, a block on
+/// its side as it stands, each turned its own way by `turn`, its lowest point just above the
+/// ground. In the air it tumbles. `lo` and `hi` are the model's bounds.
+fn lying_item(
+    at: glam::Vec3,
+    lo: glam::Vec3,
+    hi: glam::Vec3,
+    turn: f32,
+    on_ground: bool,
+    age: f32,
+) -> glam::Mat4 {
+    let flat = hi.z - lo.z < 0.2 * (hi.y - lo.y).max(hi.x - lo.x);
+    let lean = if flat {
+        std::f32::consts::FRAC_PI_2
+    } else {
+        0.0
+    };
+    let tumble = if on_ground { 0.0 } else { age * 0.35 };
+    let middle = (lo + hi) / 2.0;
+    let turned = glam::Mat4::from_rotation_y(turn) * glam::Mat4::from_rotation_x(lean + tumble);
+    // Around its own middle, so it doesn't swing about a corner.
+    let turned = turned * glam::Mat4::from_translation(-middle);
+    let lowest = (0..8)
+        .map(|i| {
+            let pick = |bit: usize, lo: f32, hi: f32| if i >> bit & 1 == 0 { lo } else { hi };
+            let corner = glam::Vec3::new(
+                pick(0, lo.x, hi.x),
+                pick(1, lo.y, hi.y),
+                pick(2, lo.z, hi.z),
+            );
+            turned.transform_point3(corner).y
+        })
+        .fold(f32::INFINITY, f32::min);
+    // Clear of the ground by less than one sees, and two items on a spot don't flicker.
+    let above = 0.004 + turn.rem_euclid(1.0) * 0.004;
+    glam::Mat4::from_translation(at + glam::Vec3::Y * (above - lowest)) * turned
+}
+#[cfg(test)]
+mod lying_tests {
+    use super::lying_item;
+    use glam::Vec3;
+
+    /// Whatever its turn, an item rests on the ground: nothing of it below, its face up.
+    #[test]
+    fn an_item_lies_on_the_ground() {
+        let at = Vec3::new(3.0, 64.0, -2.0);
+        for turn in [0.0, 1.3, 5.9] {
+            let (lo, hi) = (Vec3::new(-0.25, 0.0, -0.016), Vec3::new(0.25, 0.5, 0.016));
+            let pose = lying_item(at, lo, hi, turn, true, 40.0);
+            let up = pose.transform_vector3(Vec3::Z);
+            assert!(up.y.abs() > 0.999, "a flat item lies on its face: {up}");
+            let heights = [lo, hi].map(|p| pose.transform_point3(p).y - at.y);
+            assert!(
+                heights.iter().all(|h| (0.0..0.05).contains(h)),
+                "{heights:?}"
+            );
+            // A block stays upright.
+            let (lo, hi) = (
+                Vec3::new(-0.125, 0.0, -0.125),
+                Vec3::new(0.125, 0.25, 0.125),
+            );
+            let pose = lying_item(at, lo, hi, turn, true, 40.0);
+            assert!(pose.transform_vector3(Vec3::Y).y > 0.999);
         }
     }
 }

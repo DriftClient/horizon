@@ -588,6 +588,20 @@ impl<'a> TerrainProgram<'a> {
             true,
             Some(alpha_blend),
         );
+        let lines_depth = self.pipeline(
+            "Block outline depth",
+            "vs_line",
+            "fs_line",
+            &debug_line_buffers,
+            wgpu::PrimitiveTopology::TriangleStrip,
+            None,
+            true,
+            true,
+            Some(wgpu::BlendState {
+                color: wgpu::BlendComponent {src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add},
+                alpha: wgpu::BlendComponent {src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add},
+            }),
+        );
         // RenderPipelines.LINES: DepthStencilState.DEFAULT, so an opaque hitbox or
         // chunk border keeps the water and clouds drawn after it behind it.
         let debug_lines_opaque = self.pipeline(
@@ -657,6 +671,7 @@ impl<'a> TerrainProgram<'a> {
             depth_reset,
             lines,
             lines_secondary,
+            lines_depth,
             debug_lines_opaque,
             debug_lines,
             debug_lines_on_top,

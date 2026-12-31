@@ -31,7 +31,7 @@ impl BlockEntityShapes {
         &'a self,
         key: &str,
         vanilla: &'a str,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
     ) -> &'a str {
         match self.textures.get(key) {
             Some(texture) if sprites.contains_key(texture) => texture,

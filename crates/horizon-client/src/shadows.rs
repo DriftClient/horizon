@@ -136,14 +136,19 @@ impl Caster {
 /// The mobs that cast a shadow, at their feet position interpolated by
 /// `alpha`, with their type's shadow radius and strength.
 /// `EntityRenderer.extractShadow` skips an entity whose
-/// `EntityRenderState.isInvisible` is set (`Entity.isInvisible`).
+/// `EntityRenderState.isInvisible` is set (`Entity.isInvisible`). With a `camera`, those too
+/// far from it to show one are left out.
 pub fn mob_casters<'a>(
     mobs: impl IntoIterator<Item = &'a Mob>,
     alpha: f64,
+    camera: Option<DVec3>,
 ) -> impl Iterator<Item = Caster> {
     let partial = alpha as f32;
     mobs.into_iter()
-        .filter(|m| !m.is_invisible())
+        .filter(move |m| {
+            camera.is_none_or(|eye| m.render_pose(partial).feet.distance_squared(eye) < 256.0)
+                && !m.is_invisible()
+        })
         .map(move |m| {
             let frame = m.render_pose(partial);
             let (radius, strength) = mob_shadow_params(m);
@@ -519,7 +524,7 @@ mod tests {
         // The flag follows the effect at sync (`updateDataBeforeSync`).
         crate::mobs::ai::update_data_before_sync(&mut potion);
         let mobs = [seen, flagged, potion];
-        let casters: Vec<_> = mob_casters(&mobs, 0.5).collect();
+        let casters: Vec<_> = mob_casters(&mobs, 0.5, None).collect();
         assert_eq!(
             casters,
             vec![Caster::new(DVec3::new(0.5, 64.0, 1.0), 0.7, 1.0)],

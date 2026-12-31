@@ -550,6 +550,7 @@ pub(super) fn row(setting: Setting, s: &Settings, out: &EffectiveOutput) -> Row<
             _ => None,
         },
         chosen: (chosen != about).then_some(chosen),
+        field: (item == Item::Vanilla(Opt::MaxFps)).then(|| s.max_fps.to_string()),
         ..Row::new(item, name, value)
             .about(about)
             .cost(setting.cost)

@@ -165,6 +165,22 @@ impl Game<'_> {
         if self.screenshot_sequence.is_some() {
             return self.render_sequence_frame();
         }
+        // Keep processing updates and input. Only hold the last presented frame,
+        // for at most one tick even if the player is in an empty world.
+        if let Some(swapped) = self.reload_terrain {
+            if self.screen == Screen::Playing
+                && self.title.is_none()
+                && self.player.is_some()
+                && self
+                    .renderer
+                    .as_ref()
+                    .is_some_and(|r| r.section_count() == 0)
+                && swapped.elapsed() < Duration::from_millis(50)
+            {
+                return Ok(false);
+            }
+            self.reload_terrain = None;
+        }
         self.render_frame()
     }
     /// Render the frame, then its two moments after that: `render_frame_post` whatever
@@ -408,6 +424,7 @@ impl Game<'_> {
         }
         // Before any text of this frame: a full glyph region starts over.
         self.gui.atlas.font.begin_frame();
+        horizon_hooks::letters::engine::find_own(|c| self.gui.atlas.font.own_letter(c));
         if self.clock.still() {
             // Obfuscated text picks the same glyphs in a frame of the same world tick.
             self.gui.atlas.font.reseed(self.visual_ticks() as i64);
@@ -600,6 +617,15 @@ impl Game<'_> {
                     let mut batch = HudBatch::new(size, self.settings.gui_scale_inputs());
                     self.native_reload_overlay(progress, stage, line, &mut batch, &mut canceled);
                     draw = canceled.then_some(batch);
+                }
+                if !canceled && self.pack_reload.as_ref().is_some_and(|r| r.background) {
+                    let mut bar = HudBatch::new(size, self.settings.gui_scale_inputs());
+                    let width = bar.width.min(96.0);
+                    let x = (bar.width - width) * 0.5;
+                    bar.fill(&self.gui.atlas, x, 2.0, width, 1.0, 0x80000000);
+                    bar.fill(&self.gui.atlas, x, 2.0, width * progress, 1.0, 0xe6ffffff);
+                    draw = Some(bar);
+                    canceled = true;
                 }
                 self.reload_overlay_hidden = canceled;
                 self.reload_overlay_draw = draw;

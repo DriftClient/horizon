@@ -10,6 +10,13 @@ impl Renderer {
         // Waiting for the previous frame (offscreen: at most two on the GPU), not work.
         let landed = landing.elapsed();
         self.queue.take_waited();
+        // What the wait was for.
+        for (name, took) in std::iter::zip(
+            super::submit::STEPS,
+            self.queue.take_steps().unwrap_or_default(),
+        ) {
+            crate::spans::record_inside(name, took.as_secs_f32() * 1000.0, None);
+        }
         // The last frame, landed now, given up on the submit thread or not (#13624).
         if self.queue.copies_lost() {
             panic!(

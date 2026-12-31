@@ -64,12 +64,19 @@ impl Startup {
 /// and resource marker metadata only: no logging, account loading, mods or worker threads.
 /// Account IO, cwd changes and command registration remain in Options::read, after leases.
 pub fn prepare() -> Startup {
+    prepare_with_args(std::env::args_os().skip(1))
+}
+
+/// Validate game arguments supplied by the embedding executable, excluding argv[0].
+pub fn prepare_with_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Startup {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    horizon_threads::last_words::install();
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     horizon_mod_package::holder::enter();
     game::exit_if_supervisor_is_gone();
     let result: crate::Result<_> = (|| {
         let mut command = std::process::Command::new(std::env::current_exe()?);
-        command.args(args()); // ios: the host's command line
+        command.args(args); // ios: the host's command line
         let launch = LaunchArguments::for_command(&command)?;
         let options = game::Options::validate(launch.clone())?;
         Ok((launch, options))

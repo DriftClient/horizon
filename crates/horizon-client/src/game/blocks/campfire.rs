@@ -191,11 +191,11 @@ impl Game<'_> {
     /// (90° about X), at a corner and three eighths of its size, drawn as a
     /// FIXED item seeded by the block's position plus the slot.
     pub(super) fn campfire_geometry(&self, camera: glam::DVec3, out: &mut Vec<Vertex>) {
-        for (key, entity) in self
-            .world
-            .block_entities
-            .listed(horizon_client::block_entities::Listed::Campfire)
-        {
+        for (key, entity) in self.world.block_entities.listed_near(
+            horizon_client::block_entities::Listed::Campfire,
+            camera.to_array(),
+            64.0,
+        ) {
             let BlockEntity::Campfire(c) = entity else {
                 continue;
             };
@@ -203,9 +203,6 @@ impl Game<'_> {
                 continue;
             }
             let at = glam::DVec3::new(f64::from(key.0), f64::from(key.1), f64::from(key.2));
-            if at.distance_squared(camera) >= 64.0 * 64.0 {
-                continue;
-            }
             self.draw_block_entity_at(
                 [key.0, key.1, key.2],
                 camera,

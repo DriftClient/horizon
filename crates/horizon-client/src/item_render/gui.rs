@@ -8,8 +8,8 @@
 use super::{Foil, Glint, ItemQuad, ItemRenderState, ItemRenderer, SpecialHost};
 use crate::cit::Rule;
 use crate::cit_glint::StackGlint;
+use crate::hud::HudBatch;
 use crate::hud::cit_glint::{GlintTextures, layer_uv, vertex_color};
-use crate::hud::{HudBatch, Rect};
 use glam::{EulerRot, Mat4, Vec2, Vec3};
 use std::{
     borrow::Cow,
@@ -190,7 +190,7 @@ fn emit_cit(batch: &mut HudBatch, fans: &[Vec<Point>], cit: CitDraw) {
 pub fn draw(
     state: &ItemRenderState,
     renderer: &ItemRenderer,
-    sprites: &HashMap<String, Rect>,
+    sprites: &crate::hud::SpriteMap,
     host: &dyn SpecialHost,
     batch: &mut HudBatch,
     x: f32,
@@ -256,7 +256,7 @@ pub fn draw(
 pub fn is_static(
     state: &ItemRenderState,
     renderer: &ItemRenderer,
-    sprites: &HashMap<String, Rect>,
+    sprites: &crate::hud::SpriteMap,
 ) -> bool {
     !renderer.core_gui_enabled() && DrawnKey::of(state, sprites, 0.0, 0.0).is_some()
 }
@@ -267,7 +267,7 @@ pub fn is_static(
 pub fn draw_scissored(
     state: &ItemRenderState,
     renderer: &ItemRenderer,
-    sprites: &HashMap<String, Rect>,
+    sprites: &crate::hud::SpriteMap,
     host: &dyn SpecialHost,
     batch: &mut HudBatch,
     x: f32,
@@ -419,7 +419,7 @@ pub(crate) struct DrawnKey {
 impl DrawnKey {
     fn of(
         state: &ItemRenderState,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         x: f32,
         y: f32,
     ) -> Option<Self> {
@@ -441,7 +441,7 @@ impl DrawnKey {
 fn draw_now(
     state: &ItemRenderState,
     renderer: &ItemRenderer,
-    sprites: &HashMap<String, Rect>,
+    sprites: &crate::hud::SpriteMap,
     host: &dyn SpecialHost,
     batch: &mut HudBatch,
     x: f32,
@@ -655,7 +655,7 @@ pub fn banner_result_pose(x0: f32, y0: f32) -> Mat4 {
 /// preview) at `(x0, y0)`: base dye and `(texture, dye)` layers.
 pub fn banner_result_quads(
     renderer: &ItemRenderer,
-    sprites: &HashMap<String, Rect>,
+    sprites: &crate::hud::SpriteMap,
     x0: f32,
     y0: f32,
     base: &str,
@@ -677,7 +677,7 @@ pub fn banner_result_quads(
 /// `Lighting.Entry.ITEMS_FLAT` and holds only its 20x40 rectangle.
 pub fn draw_banner_result(
     renderer: &ItemRenderer,
-    sprites: &HashMap<String, Rect>,
+    sprites: &crate::hud::SpriteMap,
     batch: &mut HudBatch,
     x0: f32,
     y0: f32,
@@ -732,7 +732,7 @@ pub fn enchanting_book_pages(flip: f32) -> (f32, f32) {
 /// `flip`, in the 38x31 box at `(x0, y0)`.
 pub fn draw_enchanting_book(
     renderer: &ItemRenderer,
-    sprites: &HashMap<String, Rect>,
+    sprites: &crate::hud::SpriteMap,
     batch: &mut HudBatch,
     x0: f32,
     y0: f32,
@@ -1143,7 +1143,7 @@ mod tests {
 
     #[test]
     fn drawn_key_equality_hashing_and_bypass_cover_multi_layer_items() {
-        let sprites = HashMap::new();
+        let sprites = Default::default();
         let baked_a = test_baked_quad_model("minecraft:item/apple", 0, 0.0);
         let baked_b = test_baked_quad_model("minecraft:item/stick", 1, 0.1);
         let baked_c = test_baked_quad_model("minecraft:item/bow", 2, 0.2);
@@ -1273,8 +1273,8 @@ mod tests {
     fn gui_draw_cache_hit_and_miss_match_uncached_draw_bit_for_bit() {
         use crate::hud::HudVertex;
         let renderer = test_item_renderer();
-        let mut sprites = HashMap::new();
-        let rect = Rect {
+        let mut sprites = crate::hud::SpriteMap::default();
+        let rect = crate::hud::Rect {
             u0: 0.0,
             v0: 0.0,
             u1: 0.5,

@@ -22,19 +22,33 @@ pub mod heap_census;
 pub mod heap_owner;
 #[cfg(target_os = "linux")]
 pub mod heap_sample;
+pub mod hotspots;
 pub mod jobs;
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub mod last_words;
 pub mod memory_budget;
 #[cfg(windows)]
 pub mod process_job;
 pub mod process_memory;
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(target_os = "windows", target_arch = "x86_64")
+))]
 pub mod profile;
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(target_os = "windows", target_arch = "x86_64")
+))]
+#[cfg_attr(windows, path = "windows_sampler.rs")]
 pub mod sampler;
 pub mod server_core;
 pub mod sizing;
 pub mod stack_dump;
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    all(windows, target_arch = "x86_64")
+))]
 #[path = "profile/symbols.rs"]
 mod symbols;
 /// Alt+Space and a bare Alt never open the window's system menu, as in GLFW.

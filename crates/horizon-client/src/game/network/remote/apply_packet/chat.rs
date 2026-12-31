@@ -278,7 +278,9 @@ impl Game<'_> {
                 r.tab_players.remove(&u);
                 r.chat_sessions.remove(&u);
                 r.chat_validators.remove(&u);
-                r.skin_textures.remove(&u);
+                if r.skin_textures.remove(&u).is_some() {
+                    r.skin_cache.invalidate();
+                }
                 r.listed.remove(&u);
                 r.attachments.remove(&Holder::Player(u));
             }

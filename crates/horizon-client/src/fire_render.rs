@@ -1,6 +1,5 @@
 //! Animated burning-entity flames; the first-person overlay uses screen_effects.
-use crate::{hud::Rect, mesher::Vertex};
-use std::collections::HashMap;
+use crate::mesher::Vertex;
 
 /// Test the flame's own envelope, which is taller and wider than the entity's box.
 /// This only rejects camera-invisible geometry; callers keep other-view shader/mod paths.
@@ -49,7 +48,7 @@ pub fn flames(
     height: f32,
     camera: glam::DVec3,
     yaw: f32,
-    sprites: &HashMap<String, Rect>,
+    sprites: &crate::hud::SpriteMap,
     scene_light: u8,
     out: &mut Vec<Vertex>,
 ) {
@@ -104,7 +103,7 @@ pub fn flames(
 mod tests {
     #[test]
     fn culling_envelope_contains_emitted_flames_at_every_billboard_yaw() {
-        let rect = super::Rect {
+        let rect = crate::hud::Rect {
             u0: 0.0,
             v0: 0.0,
             u1: 1.0,
@@ -112,8 +111,10 @@ mod tests {
             w: 16,
             h: 16,
         };
-        let sprites =
-            super::HashMap::from([("block/fire_0".into(), rect), ("block/fire_1".into(), rect)]);
+        let sprites = crate::hud::SpriteMap::from_iter([
+            ("block/fire_0".into(), rect),
+            ("block/fire_1".into(), rect),
+        ]);
         for (width, height) in [
             (0.25, 0.25),
             (0.5, 1.975),
@@ -172,7 +173,7 @@ mod tests {
 
     #[test]
     fn flames_cover_entity_height_and_alternate_animated_sprites() {
-        let rect = |u0| super::Rect {
+        let rect = |u0| crate::hud::Rect {
             u0,
             v0: 0.0,
             u1: u0 + 0.1,
@@ -180,7 +181,7 @@ mod tests {
             w: 16,
             h: 16,
         };
-        let sprites = super::HashMap::from([
+        let sprites = crate::hud::SpriteMap::from_iter([
             ("block/fire_0".into(), rect(0.0)),
             ("block/fire_1".into(), rect(0.5)),
         ]);

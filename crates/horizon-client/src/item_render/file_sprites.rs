@@ -42,7 +42,7 @@ impl FileSprites {
         &self,
         runs: &[crate::mobs::skin::ItemRun],
         baked: &BakedItemModel,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
     ) -> bool {
         let drawn = |run: &crate::mobs::skin::ItemRun| {
             drawn_sprite(&baked.quads[run.quad].material.sprite, sprites)

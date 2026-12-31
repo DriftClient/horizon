@@ -123,6 +123,7 @@ fn standalone_picture_draw_order_and_screen_exit_release() {
         pixels: vec![255, 0, 0, 255],
         pack_only: false,
         flags: TextureFlags::default(),
+        patches: Default::default(),
     });
     let weak = Arc::downgrade(&image);
     let mut batch = HudBatch::scratch([4, 2]);
@@ -177,6 +178,56 @@ fn standalone_picture_draw_order_and_screen_exit_release() {
         "closing the screen releases pixels and the GPU bind group"
     );
     eprintln!("standalone picture GPU rendering and release exercised");
+}
+
+/// Two surfaces share the picture, and a part filled later is all that is sent.
+#[test]
+fn a_shared_picture_takes_what_changed() {
+    use horizon_hooks::pictures::{Change, Sheet};
+    let _gpu = crate::gfx::test_gpu::lock();
+    let Some(mut gpu) = Gpu::new() else { return };
+    let mut rgba = [255, 0, 0, 255].repeat(2);
+    fn sheet<'a>(version: u64, rgba: &'a [u8], changes: &'a [Change]) -> Sheet<'a> {
+        Sheet {
+            id: 7,
+            version,
+            width: 2,
+            height: 1,
+            rgba,
+            changes,
+        }
+    }
+    let first = pictures::Picture::shared(&sheet(3, &rgba, &[])).unwrap();
+    let mut seen = |image: &Arc<pictures::Picture>| {
+        let mut batch = HudBatch::scratch([4, 2]);
+        let corners = |w: f32, h: f32| [[0.0, 0.0], [0.0, h], [w, h], [w, 0.0]];
+        batch.picture_quad(image, corners(4.0, 2.0), corners(1.0, 1.0), u32::MAX);
+        let mut uploads = crate::gfx::upload::Uploads::new(&gpu.device);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        gpu.hud
+            .prepare_pictures(&gpu.device, &mut uploads, &mut encoder, &batch);
+        uploads.finish(&encoder);
+        gpu.queue.submit([encoder.finish()]);
+        let (pixels, _) = gpu.draw(&batch, 0.0, 0.0, false);
+        [pixels[..4].to_vec(), pixels[12..16].to_vec()]
+    };
+    let (red, green) = (vec![255, 0, 0, 255], vec![0, 255, 0, 255]);
+    assert_eq!(seen(&first), [red.clone(), red.clone()]);
+    rgba[4..].copy_from_slice(&green);
+    // The second change leaves the picture and is passed over.
+    let changes = [(4, [1, 0, 1, 1]), (5, [1, 0, 2, 1])];
+    let changes = changes.map(|(version, area)| Change { version, area });
+    let second = pictures::Picture::shared(&sheet(5, &rgba, &changes)).unwrap();
+    assert!(Arc::ptr_eq(&first, &second));
+    assert_eq!(seen(&second), [red, green]);
+    pictures::Picture::shared(&sheet(5, &rgba, &changes)).unwrap();
+    assert_eq!(second.patches.lock().unwrap().len(), 1, "taken once");
+    let other = Sheet {
+        id: 8,
+        ..sheet(5, &rgba, &changes)
+    };
+    let other = pictures::Picture::shared(&other).unwrap();
+    assert!(!Arc::ptr_eq(&second, &other));
 }
 
 struct Gpu {
@@ -968,6 +1019,7 @@ fn a_pack_blit_replaces_its_native_tiles_only_with_the_packs_shader() {
         pixels: vec![255, 0, 0, 255],
         pack_only: false,
         flags: TextureFlags::default(),
+        patches: Default::default(),
     });
     let mut batch = HudBatch::scratch([4, 2]);
     batch.pictures.push(image.clone());
@@ -1163,7 +1215,7 @@ void main() {
         true,
         &image,
         &atlas,
-        [&layouts, &HashMap::new()],
+        [&layouts, &crate::hud::SpriteMap::default()],
         [[glam::Vec3::Z; 2]; 2],
         (&light_view, &sampler),
     )
@@ -1297,8 +1349,8 @@ fn oversized_item_blit_moves_a_picture_by_its_gl_origin_marker() {
         &image,
         &atlas,
         [
-            &HashMap::from([("missingno".into(), full)]),
-            &HashMap::from([
+            &crate::hud::SpriteMap::from_iter([("missingno".into(), full)]),
+            &crate::hud::SpriteMap::from_iter([
                 ("missingno".into(), half),
                 ("test:ui/button".into(), button),
             ]),

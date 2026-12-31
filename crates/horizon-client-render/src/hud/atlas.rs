@@ -448,7 +448,7 @@ pub const MISSING_SPRITE: &str = "horizon/missing";
 /// `font/ascii_sga` sheet: one past its last column with a texel that isn't
 /// transparent.
 pub(super) fn galactic_widths(
-    sprites: &HashMap<String, Rect>,
+    sprites: &super::SpriteMap,
     pixels: &[u8],
     width: u32,
     height: u32,
@@ -489,7 +489,7 @@ pub fn dump_atlas(
     width: u32,
     height: u32,
     pixels: &[u8],
-    sprites: &HashMap<String, Rect>,
+    sprites: &SpriteMap,
 ) -> std::io::Result<PathBuf> {
     // A build whose pixels were freed (`fonts`) has the size and no texels:
     // write nothing rather than a file every reader would reject.
@@ -771,10 +771,10 @@ impl HudAtlas {
             galactic_widths: [0; 128],
             width: 1,
             height: 1,
-            sprites: HashMap::new(),
+            sprites: Default::default(),
             gui_sprites: HashMap::new(),
             pack_sprite_atlas: None,
-            at_scale_one: HashMap::new(),
+            at_scale_one: Default::default(),
             object_skins: HashMap::new(),
             object_skins_revision: Self::next_revision(),
             translucent: HashSet::new(),
@@ -824,7 +824,7 @@ impl HudAtlas {
             w,
             h,
         };
-        let mut sprites = HashMap::new();
+        let mut sprites = SpriteMap::default();
         sprites.insert(
             "horizon/white".into(),
             rect(0, text_rows, 4, glyph_top, 4, 4),
@@ -855,7 +855,7 @@ impl HudAtlas {
             sprites,
             gui_sprites: HashMap::new(),
             pack_sprite_atlas: None,
-            at_scale_one: HashMap::new(),
+            at_scale_one: Default::default(),
             translucent: HashSet::new(),
             flags: HashMap::new(),
             object_skins: HashMap::new(),
@@ -1592,8 +1592,8 @@ impl HudAtlas {
         let bytes = atlas_bytes(width, height)
             .ok_or_else(|| format!("a {width}x{height} atlas is past the 1 GiB limit"))?;
         let mut pixels = vec![0u8; bytes];
-        let mut sprites = HashMap::new();
-        let mut at_scale_one = HashMap::new();
+        let mut sprites = SpriteMap::default();
+        let mut at_scale_one = SpriteMap::default();
         let mut translucent = HashSet::new();
         for ((name, w, h, data), (px, py)) in images.iter().zip(placements) {
             if data

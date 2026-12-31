@@ -63,6 +63,7 @@ impl Game<'_> {
             batch.reset_with_gui_size(gui.gui);
         } else {
             self.hud_layers_into(size, batch);
+            horizon_client::ui::menu_done(batch);
         }
         // Vanilla's confirmation replaces the dialog as the screen.
         if self.command_prompt.is_none() {
@@ -78,6 +79,7 @@ impl Game<'_> {
         // player there.
         self.draw_narrator_toast(batch);
         self.draw_mod_toasts(batch);
+        horizon_client::hud::PLAIN_TEXT.store(0, std::sync::atomic::Ordering::Relaxed);
         // Gui.extractRenderState: the debug overlay comes after the screen
         // and the toasts, so it is over everything, menus included.
         self.draw_debug_overlay(batch, size);
@@ -93,6 +95,7 @@ impl Game<'_> {
     pub(super) fn hud_layers(&mut self, size: [u32; 2]) -> HudBatch {
         let mut batch = HudBatch::new(size, self.settings.gui_scale_inputs());
         self.hud_layers_into(size, &mut batch);
+        horizon_client::ui::menu_done(&mut batch);
         batch
     }
     /// The `hud_status_layout` facts for this frame: the inputs of
@@ -133,11 +136,40 @@ impl Game<'_> {
         )
     }
     pub(super) fn hud_layers_into(&mut self, size: [u32; 2], batch: &mut HudBatch) {
+        let game = matches!(
+            self.screen,
+            Screen::Playing | Screen::Chat | Screen::Inventory | Screen::Creative
+        );
+        // Before the player is there, a screen about joining shows.
+        let menu = self.title.is_some() || !game || self.player.is_none();
         self.input_hud_begin();
         if self.title.is_some() {
             self.flush_skin_atlas();
         }
         batch.reset(size, self.settings.gui_scale_inputs());
+        let front = if self.pause_menu && self.screen == Screen::Paused {
+            Some("pause")
+        } else {
+            // Any of these covers the title.
+            let covered = matches!(
+                self.screen,
+                Screen::Options
+                    | Screen::DebugOptions
+                    | Screen::Overlay(_)
+                    | Screen::Mod
+                    | Screen::ConfirmLink
+            );
+            let title = self.title.as_ref().filter(|_| !covered);
+            title.and_then(|title| title.front_screen())
+        };
+        horizon_hooks::widgets::engine::frame(front);
+        horizon_client::ui::menu_frame();
+        horizon_hooks::letters::engine::set_scale(batch.scale.round().max(1.0) as u32);
+        let skin = horizon_hooks::widgets::engine::skin().filter(|_| menu);
+        horizon_client::hud::PLAIN_TEXT.store(
+            skin.map_or(0, |_| batch.scale.round().max(1.0) as u32),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         batch.glint_colour = self.pvp_glint_texel();
         batch.game_time = horizon_client::gfx::shader_game_time(
             self.world.game_time,
@@ -212,10 +244,13 @@ impl Game<'_> {
                 self.draw_debug_options(batch);
             }
             self.draw_screen_with_post_hook(batch);
-            self.draw_toasts(batch, false);
-            self.draw_tutorial_toasts(batch, false);
-            self.draw_pack_toasts(batch, false);
-            self.draw_music_toast(batch, false);
+            self.draw_every_toast(batch, false);
+            return;
+        }
+        if matches!(self.screen, Screen::Overlay(_)) && self.title.is_some() {
+            // A registered screen a title button opened replaces the title.
+            self.draw_overlay(batch);
+            self.draw_every_toast(batch, false);
             return;
         }
         if self.screen == Screen::Mod && self.title.is_some() {
@@ -233,10 +268,7 @@ impl Game<'_> {
                     title.draw_notice_text(&self.gui.atlas, batch);
                 }
             }
-            self.draw_toasts(batch, false);
-            self.draw_tutorial_toasts(batch, false);
-            self.draw_pack_toasts(batch, false);
-            self.draw_music_toast(batch, false);
+            self.draw_every_toast(batch, false);
             return;
         }
         // A link confirmation asked from Options over the title (the Mods
@@ -249,10 +281,7 @@ impl Game<'_> {
                 self.draw_confirm_link(batch);
             }
             self.draw_screen_with_post_hook(batch);
-            self.draw_toasts(batch, false);
-            self.draw_tutorial_toasts(batch, false);
-            self.draw_pack_toasts(batch, false);
-            self.draw_music_toast(batch, false);
+            self.draw_every_toast(batch, false);
             return;
         }
         if self.title.is_some() {
@@ -287,10 +316,7 @@ impl Game<'_> {
             // over them here (a pack browser over Create New World, say), and the
             // toasts still come after, as over any screen.
             self.draw_title_screen_with_post_hook(batch);
-            self.draw_toasts(batch, false);
-            self.draw_tutorial_toasts(batch, false);
-            self.draw_pack_toasts(batch, false);
-            self.draw_music_toast(batch, false);
+            self.draw_every_toast(batch, false);
             return;
         }
         let atlas_ptr: *const HudAtlas = &self.gui.atlas;
@@ -302,6 +328,9 @@ impl Game<'_> {
             self.draw_music_toast(batch, false);
             return;
         }
+        // The level HUD (including chat) precedes the menu, even while paused.
+        let menu_scale =
+            horizon_client::hud::PLAIN_TEXT.swap(0, std::sync::atomic::Ordering::Relaxed);
         // Hud.extractRenderState: F1 (keyToggleGui) hides camera overlays, the
         // crosshair, hotbar, effects, bars, sidebar, action bar, titles and chat;
         // the sleep overlay, debug screen and open screens still draw.
@@ -355,22 +384,13 @@ impl Game<'_> {
                 self.gui_layer("minecraft:crosshair", batch, |g, batch| {
                     // The custom crosshair takes the sprite's place (the first draw); the
                     // attack indicator stays.
-                    if g.custom_crosshair() {
-                        g.draw_custom_crosshair(batch, wi, hi);
-                        hud_layout::paint_with_scratch(
-                            batch,
-                            &g.gui.atlas,
-                            &draws[1..],
-                            &mut glyph_scratch,
-                        );
-                    } else {
-                        hud_layout::paint_with_scratch(
-                            batch,
-                            &g.gui.atlas,
-                            &draws,
-                            &mut glyph_scratch,
-                        );
-                    }
+                    let replaced = g.draw_custom_crosshair(batch, wi, hi, &mut draws[0]);
+                    hud_layout::paint_with_scratch(
+                        batch,
+                        &g.gui.atlas,
+                        &draws[usize::from(replaced)..],
+                        &mut glyph_scratch,
+                    );
                 });
             }
             self.gui_layer("minecraft:hotbar", batch, |g, batch| {
@@ -678,6 +698,7 @@ impl Game<'_> {
         if !focused_chat {
             self.end_hud_layers(batch);
         }
+        horizon_client::hud::PLAIN_TEXT.store(menu_scale, std::sync::atomic::Ordering::Relaxed);
         // Screen.extractBlurredBackground blurs the world and HUD, while the
         // screen's background, widgets, toasts and debug overlay stay sharp.
         batch.blur_at = batch.vertices.len() as u32;

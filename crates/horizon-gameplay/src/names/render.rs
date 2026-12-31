@@ -275,6 +275,21 @@ pub fn styled_name_tag_quads_into<H: NamesHost + ?Sized>(
                 if background { BACKGROUND } else { 0 },
             ),
         };
+        if marks.badge && n == last {
+            use horizon_client::tab_list::{BADGE_HEIGHT, BADGE_WIDTH, PLAYER_BADGE};
+            if let Some(rect) = atlas.inline_sprite("gui", PLAYER_BADGE) {
+                let gap = if marks.mark.is_some() { 12.0 } else { 2.0 };
+                let x = -atlas.font.width_text(text) / 2.0 - gap - BADGE_WIDTH as f32;
+                batch.rect_uv(
+                    x,
+                    y0,
+                    BADGE_WIDTH as f32,
+                    BADGE_HEIGHT as f32,
+                    rect,
+                    text_alpha << 24 | 0xFF_FFFF,
+                );
+            }
+        }
         if let Some(mark) = marks.mark.filter(|_| n == last) {
             let x = -atlas.font.width_text(text) / 2.0 - 10.0;
             for &(mx, my, w, h_px, argb) in mark {

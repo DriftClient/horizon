@@ -8,9 +8,13 @@ pub(crate) fn backdrop(batch: &mut HudBatch, atlas: &HudAtlas, in_world: bool) {
 /// The mark and the screen's name over the search field.
 pub(crate) fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title: &str) {
     let (x, y) = (cols.side_x, cols.side_y);
+    let area = [x, y + 3.0, cols.side_w, 20.0];
+    if style::skinned(batch, ui::Look::Heading, area, [title, ""], (false, true)) {
+        return;
+    }
     style::fill(batch, atlas, [x, y + 2.0, 6.0, 6.0], style::accent());
-    let horizon = Text::literal("Horizon");
-    batch.text_styled(atlas, &horizon, x + 10.0, y, style::WHITE, true);
+    let product = Text::literal(horizon_client_input::window::window_title());
+    batch.text_styled(atlas, &product, x + 10.0, y, style::WHITE, true);
     let title = Text::literal(title);
     batch.text_styled(atlas, &title, x, y + 10.0, style::muted(), true);
 }
@@ -63,6 +67,12 @@ pub(crate) fn page_tab(
     if open && draw_open_bg {
         style::open_page(batch, atlas, rect);
     }
+    if open {
+        ui::skinned(batch, "widget/page_current", rect, u32::MAX);
+    }
+    if hover && has && !open {
+        ui::skinned(batch, "widget/page_hover", rect, u32::MAX);
+    }
     let color = match (open || hover, has) {
         (true, _) => style::WHITE,
         (false, true) => style::soft(),
@@ -97,11 +107,15 @@ pub(crate) fn search_field(
     focused: bool,
 ) {
     let rect = cols.search();
-    style::well(batch, atlas, rect);
+    let custom = ui::skinned(batch, "widget/search", rect, u32::MAX);
+    if !custom {
+        style::well(batch, atlas, rect);
+    }
     search.focused = focused;
     let [x, y, w, h] = rect;
     let clear = cols.clear();
-    (search.x, search.y) = (x + 5.0, y + ((h - 8.0) / 2.0).floor());
+    let inset = if custom { 20.0 } else { style::inset(5.0) };
+    (search.x, search.y) = (x + inset, y + ((h - 8.0) / 2.0).floor());
     search.width = clear[0] - search.x;
     search.text_color = style::WHITE;
     // The whole field, but for the clear button while it shows: a click there must not press it.
@@ -119,8 +133,8 @@ pub(crate) fn search_field(
     let hovered = search.hovered_at(cursor);
     search.draw_hovered(batch, atlas, None, hovered);
     if search.value.is_empty() && !focused {
-        let hint = Text::literal(search.message.clone());
-        batch.text_styled(atlas, &hint, x + 5.0, search.y, style::muted(), true);
+        let hint = Text::literal(style::fit(atlas, &search.message, w - inset - 4.0));
+        batch.text_styled(atlas, &hint, search.x, search.y, style::muted(), true);
     }
     if !search.value.is_empty() {
         let hover = ui::hovered(cursor, clear[0], clear[1], clear[2], clear[3]);
@@ -138,15 +152,21 @@ pub(crate) fn search_field(
         );
     }
     if focused {
-        style::ring(batch, atlas, frame, style::WHITE);
+        let outline = if custom { rect } else { frame };
+        style::ring(batch, atlas, outline, style::WHITE);
     }
 }
 
 /// The open page's name (or the search's) and rule, over its already-painted plate.
 pub(crate) fn plate(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, heading: &str) {
     let [px, py, pw, _] = cols.plate;
+    let area = [cols.list_x + 2.0, py + 3.0, cols.list_w - 4.0, 20.0];
+    if style::skinned(batch, ui::Look::Heading, area, [heading, ""], (false, true)) {
+        return;
+    }
     let heading = Text::literal(style::fit(atlas, heading, pw - 24.0));
-    batch.text_styled(atlas, &heading, px + 12.0, py + 10.0, style::WHITE, true);
+    let x = dock_left(px);
+    batch.text_styled(atlas, &heading, x, py + 10.0, style::WHITE, true);
     style::heading_rule(batch, atlas, [px + 8.0, py + 24.0, pw - 16.0, 1.0]);
 }
 
@@ -185,16 +205,25 @@ pub(crate) fn list<P: Copy, S: Copy>(
         let Some(setting) = line.setting else {
             let (name, color, dy) = match line.group {
                 Some((name, _)) => (lang::get(name), style::muted(), 3.0),
+                None if ui::sizes().is_some() => (page_name(line.page), style::WHITE, 4.0),
                 None => (page_name(line.page), style::accent(), 4.0),
             };
             let name = Text::literal(name);
-            batch.text_styled(atlas, &name, cols.list_x + 2.0, y + dy, color, true);
+            batch.text_styled(
+                atlas,
+                &name,
+                cols.list_x + style::inset(2.0),
+                y + dy,
+                color,
+                true,
+            );
             continue;
         };
         if !after_name && !line.beside {
             let rule = [cols.list_x + 8.0, y - 1.0, cols.list_w - 16.0, 1.0];
             style::rule(batch, atlas, rule);
         }
+        style::card(batch, cols.row(y));
         row(batch, setting, y);
     }
     if lines.is_empty() {
@@ -244,6 +273,8 @@ pub(crate) struct RowView<'a> {
     pub(crate) value: Option<&'a str>,
     pub(crate) switch: Option<bool>,
     pub(crate) slider: Option<f32>,
+    /// Whether the row has an editable numeric field beside its slider.
+    pub(crate) has_field: bool,
     /// Can be used now.
     pub(crate) live: bool,
     pub(crate) inactive: bool,
@@ -280,6 +311,7 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
         value,
         switch,
         slider,
+        has_field,
         live,
         inactive,
         hover,
@@ -300,9 +332,9 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
     let right = tx + tw;
     let control = [
         tx,
-        y + (style::ROW - style::CONTROL_H) / 2.0,
+        y + (style::row_h() - style::control_h()) / 2.0,
         tw,
-        style::CONTROL_H,
+        style::control_h(),
     ];
     let active = live && (hover || focused || held);
     if active {
@@ -318,7 +350,7 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
     let kind = match slider {
         Some(value) => crate::widgets::Kind::Slider {
             value,
-            track: [sx + style::SLIDER_END, sw - 2.0 * style::SLIDER_END],
+            track: slider_groove(cols, has_field),
         },
         None => crate::widgets::Kind::Button,
     };
@@ -345,19 +377,19 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
     } else {
         style::muted()
     };
-    let ty = y + ((style::ROW - 8.0) / 2.0).floor();
+    let ty = y + ((style::row_h() - 8.0) / 2.0).floor();
     let lit = live && (hover || held);
     let left = rect[0] + style::INSET + indent;
     // An action (Calibrate...) is a button across the row, as vanilla's lists have them.
     if switch.is_none() && slider.is_none() && value.is_none() {
-        let wide = [left, control[1], right - left, style::CONTROL_H];
+        let wide = [left, control[1], right - left, style::control_h()];
         style::button(batch, atlas, wide, &Text::literal(name), (lit, live, false));
     } else {
         let value = value.unwrap_or_default();
         // A warning tag takes its room from the name, before the control.
         // Where the control starts, and the value's text for a slider at rest.
         let start = match (switch, slider) {
-            (Some(_), _) => right - style::CONTROL_H,
+            (Some(_), _) => right - style::control_h(),
             (None, Some(_)) => sx,
             (None, None) => match segments {
                 Some((_, rects)) => rects.first().map_or(right, |r| r[0]),
@@ -372,9 +404,22 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
         let tag_w = tag.map_or(0.0, |tag| atlas.font.width(tag) + 6.0);
         match (switch, slider) {
             (Some(on), _) => style::checkbox(batch, atlas, right, y, on, (lit, live)),
+            (None, Some(position)) if has_field => {
+                if active || style::vanilla_surfaces() {
+                    let srect = slider_rect_for(cols, y, true);
+                    style::slider(
+                        batch,
+                        atlas,
+                        srect,
+                        &Text::literal(""),
+                        position,
+                        (lit, live),
+                    );
+                }
+            }
             (None, Some(position)) => {
                 let value = Text::literal(value);
-                let whole = [sx, control[1], right - sx, style::CONTROL_H];
+                let whole = [sx, control[1], right - sx, style::control_h()];
                 match ramp {
                     Some(ramp) => {
                         style::ramp_slider(batch, atlas, whole, &value, position, ramp, lit)
@@ -396,6 +441,11 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
                     _ => value,
                 };
                 let chip = style::value_rect(start, right, y);
+                let look = ui::Look::Key(key == Some(true));
+                let words = ["", &*value.plain()];
+                if style::skinned(batch, look, chip, words, (lit, live)) {
+                    return;
+                }
                 style::button(batch, atlas, chip, &value, (lit, live, false));
             }
             (None, None) => {
@@ -426,19 +476,153 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
         batch.text_styled(atlas, &shown, left, ty, color, true);
     }
     if focused {
-        style::ring(
-            batch,
-            atlas,
-            [rect[0] + 1.0, y, rect[2] - 2.0, style::ROW],
-            style::WHITE,
-        );
+        style::ring(batch, atlas, row_ring(rect), style::WHITE);
     }
+}
+
+/// The light on the row over `rect`, and the ring round it: a skin's cover its card exactly.
+fn row_light(rect: [f32; 4]) -> [f32; 4] {
+    let [x, y, w, h] = rect;
+    ui::sizes().map_or([x + 2.0, y + 1.0, w - 4.0, h - 2.0], |_| {
+        style::card_rect(rect)
+    })
+}
+fn row_ring(rect: [f32; 4]) -> [f32; 4] {
+    let [x, y, w, h] = rect;
+    ui::sizes().map_or([x + 1.0, y, w - 2.0, h], |_| style::card_rect(rect))
 }
 
 /// A binding's reset button, at the end of its row at `y`.
 fn reset_rect(cols: &Columns, y: f32) -> [f32; 4] {
     let right = cols.list_x + cols.list_w - RESET_INSET;
-    [right - RESET_W, y + RESET_INSET, RESET_W, style::CONTROL_H]
+    [
+        right - RESET_W,
+        y + RESET_INSET,
+        RESET_W,
+        style::control_h(),
+    ]
+}
+
+/// Width of an editable numeric field beside a slider, gap before it (unskinned),
+/// and horizontal shift applied to the skinned slider so its handle clears the field.
+const FIELD_W: f32 = 46.0;
+const FIELD_GAP: f32 = 4.0;
+const FIELD_SHIFT: f32 = 16.0;
+
+/// An editable numeric field at the right edge of a row's control column.
+fn numeric_rect(cols: &Columns, y: f32) -> [f32; 4] {
+    let (tx, tw) = cols.track();
+    let fh = if ui::sizes().is_some() {
+        14.0
+    } else {
+        style::control_h()
+    };
+    [
+        tx + tw - FIELD_W,
+        y + (style::row_h() - fh) / 2.0,
+        FIELD_W,
+        fh,
+    ]
+}
+
+/// The slider rectangle for a row, shortened (unskinned) or shifted left (skinned)
+/// so its track and handle clear the inline numeric field.
+fn slider_rect_for(cols: &Columns, y: f32, has_field: bool) -> [f32; 4] {
+    let (tx, tw) = cols.track();
+    let ch = style::control_h();
+    let (x, w) = if has_field && ui::sizes().is_none() {
+        (tx, tw - FIELD_W - FIELD_GAP)
+    } else if has_field {
+        (tx - FIELD_SHIFT, tw)
+    } else {
+        (tx, tw)
+    };
+    [x, y + (style::row_h() - ch) / 2.0, w, ch]
+}
+
+/// The slider track groove for a row, matching `slider_rect_for`.
+fn slider_groove(cols: &Columns, has_field: bool) -> [f32; 2] {
+    if has_field && ui::sizes().is_none() {
+        let (x, w) = cols.track();
+        [x + 5.0, w - FIELD_W - FIELD_GAP - 10.0]
+    } else if has_field {
+        let (x, w) = cols.track();
+        [x - FIELD_SHIFT + 4.0, w - 50.0]
+    } else {
+        let (x, w) = cols.slider();
+        [x + style::SLIDER_END, w - 2.0 * style::SLIDER_END]
+    }
+}
+
+/// A slider's value for pointer `x`, respecting an inline numeric field.
+fn slider_at_for(cols: &Columns, x: f32, has_field: bool) -> f32 {
+    let [from, wide] = slider_groove(cols, has_field);
+    ((x - from) / wide).clamp(0.0, 1.0)
+}
+
+/// Draw the numeric input field beside a slider (active `EditBox` or resting value text).
+#[allow(clippy::too_many_arguments)]
+fn draw_field(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    rect: [f32; 4],
+    raw: &str,
+    editing: Option<&mut ui::EditBox>,
+    live: bool,
+    hover: bool,
+    focused: bool,
+) {
+    let custom = ui::skinned(batch, "widget/text_field", rect, u32::MAX);
+    if !custom {
+        style::well(batch, atlas, rect);
+    }
+    if live && (editing.is_some() || hover) {
+        crate::widgets::widget_cursor(hover, live);
+    }
+    let [x, y, w, h] = rect;
+    if let Some(edit) = editing {
+        edit.focused = true;
+        let inset = 4.0;
+        (edit.x, edit.y) = (x + inset, y + ((h - 8.0) / 2.0).floor());
+        edit.width = w - 2.0 * inset;
+        edit.text_color = style::WHITE;
+        edit.frame = Some(rect);
+        edit.draw_hovered(batch, atlas, None, hover);
+        if !custom {
+            style::ring(batch, atlas, rect, style::accent());
+        }
+    } else {
+        let shown = if raw == "0" {
+            lang::get_or("options.framerateLimit.max", "Unlimited")
+        } else {
+            raw.to_owned()
+        };
+        let color = if !live || raw == "0" {
+            style::muted()
+        } else if hover || focused {
+            style::WHITE
+        } else {
+            style::soft()
+        };
+        let ty = y + ((h - 8.0) / 2.0).floor();
+        let text = Text::literal(style::fit(atlas, &shown, w - 6.0));
+        ui::centered_text(batch, atlas, &text, x, ty, w, color);
+        if !custom && live && hover {
+            style::ring(batch, atlas, rect, style::WHITE);
+        }
+    }
+}
+
+fn new_numeric_box(raw: &str) -> ui::EditBox {
+    let mut edit = ui::EditBox::new(0.0, 0.0, FIELD_W, style::control_h());
+    edit.bordered = false;
+    edit.focused = true;
+    edit.set_value(if raw == "0" { "" } else { raw });
+    if !edit.value.is_empty() {
+        crate::clipboard::Editable::select_all(&mut edit);
+    }
+    edit.reset_blink();
+    edit
 }
 
 /// Where `row`'s reset is, for a row that has one.
@@ -475,9 +659,9 @@ fn segment_rects<R>(
     if x < name_end + style::INSET {
         return None;
     }
-    let top = y + (style::ROW - style::CONTROL_H) / 2.0;
+    let top = y + (style::row_h() - style::control_h()) / 2.0;
     let place = |w: f32| {
-        let rect = [x, top, w, style::CONTROL_H];
+        let rect = [x, top, w, style::control_h()];
         x += w;
         rect
     };
@@ -500,7 +684,7 @@ fn slot_rect<R>(row: &Row<R>, cols: &Columns, y: f32, slot: (usize, usize)) -> [
     }
     let [x, _, w, _] = field_rect(cols, y);
     let each = w / slot.1.max(1) as f32;
-    [x + slot.0 as f32 * each, y, each, style::ROW]
+    [x + slot.0 as f32 * each, y, each, style::row_h()]
 }
 /// Where a [`Value::Field`]'s colours are in its row at `y`.
 fn field_rect(cols: &Columns, y: f32) -> [f32; 4] {
@@ -524,7 +708,11 @@ fn short_of_reset(cols: &Columns, y: f32, resets: bool) -> [f32; 4] {
 /// A row's lit background while it is pointed at or focused.
 /// It keeps a pixel clear on every side, of its group's panel and of the rules.
 fn lit(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, _]: [f32; 4]) {
-    style::lit(batch, atlas, [x + 1.0, y + 1.0, w - 2.0, style::ROW - 2.0]);
+    style::lit(
+        batch,
+        atlas,
+        [x + 1.0, y + 1.0, w - 2.0, style::row_h() - 2.0],
+    );
 }
 
 /// A value to read ([`Value::Read`]) at `y`: its name, and the value at the right, cut short to
@@ -549,7 +737,7 @@ fn read_row(
     if hover || focused {
         lit(batch, atlas, rect);
     }
-    let ty = y + ((style::ROW - 8.0) / 2.0).floor();
+    let ty = y + ((style::row_h() - 8.0) / 2.0).floor();
     let left = rect[0] + style::INSET;
     let name_w = atlas.font.width(name);
     let shown = Text::literal(name.to_owned());
@@ -569,7 +757,7 @@ fn read_row(
         style::ring(
             batch,
             atlas,
-            [rect[0] + 1.0, y, rect[2] - 2.0, style::ROW],
+            [rect[0] + 1.0, y, rect[2] - 2.0, style::row_h()],
             style::WHITE,
         );
     }
@@ -704,9 +892,9 @@ fn pad_row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32, view:
     let chip_w = (inner + mark_w + PAD_CHIP_PAD).max(PAD_CHIP_W);
     let chip = [
         rect[0] + rect[2] - chip_w - 2.0,
-        y + (style::ROW - style::CONTROL_H) / 2.0,
+        y + (style::row_h() - style::control_h()) / 2.0,
         chip_w,
-        style::CONTROL_H,
+        style::control_h(),
     ];
     // Text in the chip only where there is no art, yellow with its marks.
     let face = match (art, marks) {
@@ -715,7 +903,7 @@ fn pad_row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32, view:
         (None, None) => Text::literal(text),
     };
     style::button(batch, atlas, chip, &face, (live && hover, live, false));
-    let ty = y + ((style::ROW - 8.0) / 2.0).floor();
+    let ty = y + ((style::row_h() - 8.0) / 2.0).floor();
     let middle = chip[0] + chip[2] / 2.0;
     if let Some(g) = art {
         pad_glyph::draw(batch, atlas, g, (middle - inner / 2.0 + 1.0).floor(), ty);
@@ -878,6 +1066,8 @@ pub(crate) fn scroller(
         scroll,
         content - height,
     );
+    let area = [cols.list_x, cols.top, x - cols.list_x, height];
+    ui::soften_list(batch, area, content, scroll);
     let track = [x, cols.top, style::SCROLLER_W, height];
     style::scroller(batch, atlas, track, [x, y, style::SCROLLER_W, bar]);
 }
@@ -897,29 +1087,30 @@ pub(crate) fn dock_note(
     color: u32,
 ) {
     let [x, y, w, _] = cols.dock;
+    let left = dock_left(x);
     // A warning is its own first line, in the warning colour, so a long description cannot
     // push it out of the strip.
     let used = warning.is_some() as usize;
     if let Some(warning) = warning {
-        let warning = style::fit(atlas, warning, w - 24.0);
+        let warning = style::fit(atlas, warning, w - 2.0 * (left - x));
         batch.text_styled(
             atlas,
             &Text::literal(warning),
-            x + 12.0,
+            left,
             y + 20.0,
             style::warn(),
             true,
         );
     }
     let room = cols.note_lines.saturating_sub(used);
-    let lines = atlas.font.split(&Text::literal(text), w - 24.0);
+    let lines = atlas.font.split(&Text::literal(text), w - 2.0 * (left - x));
     let cut = lines.len() > room;
     for (i, line) in lines.iter().take(room).enumerate() {
         let marked = (cut && i + 1 == room).then(|| Text::literal(cut_off(&line.plain())));
         batch.text_styled(
             atlas,
             marked.as_ref().unwrap_or(line),
-            x + 12.0,
+            left,
             y + 20.0 + (used + i) as f32 * NOTE_LINE_H,
             color,
             true,
@@ -962,7 +1153,7 @@ pub(crate) fn reach<T>(
     cols: &Columns,
     near: bool,
 ) -> std::ops::Range<usize> {
-    let in_view = |y: f32| y + style::ROW > cols.top && y < cols.bottom;
+    let in_view = |y: f32| y + style::row_h() > cols.top && y < cols.bottom;
     match rows.iter().position(|r| in_view(r.1)) {
         Some(first) if near => {
             let last = rows.iter().rposition(|r| in_view(r.1)).unwrap_or(first);
@@ -1014,7 +1205,7 @@ pub(crate) fn arrow_step<T: Copy>(
         None => {
             let mut rows = controls.iter().enumerate().filter(|(_, (t, _))| is_row(*t));
             let pick = if key == K::ArrowUp {
-                rows.rfind(|(_, (_, [_, y, ..]))| *y + style::ROW <= cols.bottom)
+                rows.rfind(|(_, (_, [_, y, ..]))| *y + style::row_h() <= cols.bottom)
             } else {
                 rows.find(|(_, (_, [_, y, ..]))| *y >= cols.top)
             };

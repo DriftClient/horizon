@@ -49,7 +49,12 @@ pub(super) fn row(ui: &mut Ui, s: &Settings, item: Item) -> [f32; 4] {
     ui.show(items().into_iter().find(|(_, i)| *i == item).unwrap().0);
     let (_, y) = ui.point_at(s, SIZE, item);
     let cols = Columns::of(SIZE.0, SIZE.1);
-    [cols.list_x, y - style::ROW / 2.0, cols.list_w, style::ROW]
+    [
+        cols.list_x,
+        y - style::row_h() / 2.0,
+        cols.list_w,
+        style::row_h(),
+    ]
 }
 pub(super) fn press(ui: &mut Ui, s: &mut Settings, at: (f32, f32)) -> Vec<Output> {
     ui.click(s, at, SIZE, false, false, false)
@@ -270,6 +275,41 @@ fn graphics_cycle_button_cycles_forward_and_shift_click_cycles_backward_with_wra
 
     assert_eq!(press_shift(&mut ui, &mut s, at, true), [CLICK, CHANGED]);
     assert_eq!(s.horizon.entity_culling, EntityCullingMode::Off);
+}
+
+#[test]
+fn max_fps_field_accepts_exact_values_above_the_slider_cap() {
+    let mut s = Settings::default();
+    let mut ui = Ui::default();
+    let item = Item::Vanilla(Opt::MaxFps);
+    let (_, y) = ui.point_at(&s, SIZE, item);
+    let cols = Columns::of(SIZE.0, SIZE.1);
+    let field_at = (cols.track().0 + cols.track().1 - 10.0, y);
+
+    assert!(!ui.typing());
+    press(&mut ui, &mut s, field_at);
+    assert!(ui.typing());
+    ui.type_text("14a40");
+    assert_eq!(ui.key(&mut s, K::Enter, None, false, SIZE), [CHANGED]);
+    assert!(!ui.typing());
+    assert_eq!(s.max_fps, 1440);
+    // Above the 1000 slider stop, handle stays at 1000 (not Unlimited at 1.0).
+    let pos = item.slider(&s).unwrap();
+    assert!(pos < 1.0 && pos > 0.9, "got {pos}");
+
+    // Escape cancels without changing max_fps.
+    press(&mut ui, &mut s, field_at);
+    ui.type_text("999");
+    assert_eq!(ui.key(&mut s, K::Escape, None, false, SIZE), []);
+    assert!(!ui.typing());
+    assert_eq!(s.max_fps, 1440);
+
+    // Clearing the field sets Unlimited (0), slider at far right (1.0).
+    press(&mut ui, &mut s, field_at);
+    assert_eq!(ui.key(&mut s, K::Backspace, None, false, SIZE), []);
+    assert_eq!(ui.key(&mut s, K::Enter, None, false, SIZE), [CHANGED]);
+    assert_eq!(s.max_fps, 0);
+    assert_eq!(item.slider(&s), Some(1.0));
 }
 
 #[test]

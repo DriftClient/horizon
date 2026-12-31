@@ -79,6 +79,7 @@ impl Game<'_> {
             // snapshot right away so same-frame PlayerInfoRemove (NPCs)
             // does not drop its skin before rendering.
             if kind == "minecraft:player" {
+                r.skin_cache.invalidate();
                 match r.skin_textures.get(&p.uuid) {
                     Some(textures) => {
                         r.level_player_textures.insert(p.id, textures.clone());
@@ -99,7 +100,9 @@ impl Game<'_> {
                     None => r.level_player_names.remove(&p.id),
                 };
             } else {
-                r.level_players.remove(&p.id);
+                if r.level_players.remove(&p.id).is_some() {
+                    r.skin_cache.invalidate();
+                }
                 r.level_player_names.remove(&p.id);
                 r.level_player_textures.remove(&p.id);
             }

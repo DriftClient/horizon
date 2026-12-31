@@ -155,6 +155,7 @@ impl Game<'_> {
     /// front of) it, pulled in where visual shapes are in the way. Returns the
     /// position, yaw and pitch to render from.
     pub(super) fn camera_view(&mut self, partial: f32) -> Option<(glam::DVec3, f32, f32)> {
+        self.sync_freelook();
         // Minecraft.cameraEntity: a server's spectator camera on a mob or
         // another player.
         let (entity, descending, entity_kind) = match self.spectated_camera_snapshot() {
@@ -331,6 +332,10 @@ impl Game<'_> {
                 },
                 |b| b.delta_rotation,
             );
+        let (y_rot, x_rot, y_rot_o) = match self.extras.freelook {
+            Some(f) => (f.yaw, f.pitch, f.yaw),
+            None => (self.yaw, self.pitch, self.yaw - ride_turn),
+        };
         let entity = CameraEntity {
             position: [p.position.x, p.position.y, p.position.z],
             previous: [
@@ -340,10 +345,10 @@ impl Game<'_> {
             ],
             // Entity.turn moves the old rotation with the new: the mouse
             // turns the view every frame without interpolation.
-            x_rot: self.pitch,
-            y_rot: self.yaw,
-            x_rot_o: self.pitch,
-            y_rot_o: self.yaw - ride_turn,
+            x_rot,
+            y_rot,
+            x_rot_o: x_rot,
+            y_rot_o,
             eye_height: p.dimensions.eye_height,
             living: Some(LivingCamera {
                 scale,
@@ -414,11 +419,12 @@ impl Game<'_> {
             .map_or(DEFAULT_CROSSBOW_CHARGE_TICKS, |stack| {
                 self.crossbow_charge_preview(stack, &p.random)
             });
-        let attack = (self.swing.old_animation, self.swing.animation);
-        let swinging = self.swing.swinging();
+        let swing = *self.shown_swing();
+        let attack = (swing.old_animation, swing.animation);
+        let swinging = swing.swinging();
         // currentSwing.hand().asArm(mainArm).
         let swing_right_arm = swinging.then(|| {
-            (self.swing.attack_hand() == mod_api::client::first_person::Hand::Main)
+            (swing.attack_hand() == mod_api::client::first_person::Hand::Main)
                 != self.settings.main_hand_left
         });
         // LivingEntity.isVisuallySwimming and Entity.isInWater.
@@ -622,6 +628,13 @@ impl Game<'_> {
             self.native_player_turn(&mut xo, &mut yo, &mut cancel);
         }
         if cancel {
+            return;
+        }
+        self.sync_freelook();
+        if let Some(state) = self.extras.freelook.as_mut() {
+            let rotation = turn_rotation(state.yaw, state.pitch, None, xo, yo);
+            state.yaw = rotation.y_rot;
+            state.pitch = rotation.x_rot;
             return;
         }
         let pitch_o = self.player_model.as_ref().map(|m| m.previous_head_pitch);

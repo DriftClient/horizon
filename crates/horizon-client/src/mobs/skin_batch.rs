@@ -83,7 +83,7 @@ pub fn pose(
     bodies: &[Body<'_>],
     alpha: f32,
     camera: glam::DVec3,
-    sprites: &std::collections::HashMap<String, crate::hud::Rect>,
+    sprites: &crate::hud::SpriteMap,
     data: &MobData,
     packs: &RenderPacks<'_>,
     items: Option<&HandItems<'_>>,
@@ -260,7 +260,7 @@ mod tests {
                 m
             })
             .collect();
-        let sprites: std::collections::HashMap<String, crate::hud::Rect> = mobs
+        let sprites: crate::hud::SpriteMap = mobs
             .iter()
             .flat_map(|m| render::layers(m, 0.0, &Default::default()))
             .map(|l| l.texture.to_string())

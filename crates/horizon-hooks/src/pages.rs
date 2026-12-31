@@ -52,10 +52,24 @@ pub trait Page: Sync {
     }
 }
 
+/// Existing options a standalone settings page can display without storing duplicate values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameOption {
+    ToggleSprint,
+    ToggleCrouch,
+    GuiScale,
+    DisableViewBobbing,
+}
+
 /// A row of a page. Labels are translation keys.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
+    /// Engine-owned control for standalone pages. The engine handles presses and persistence.
+    GameOption {
+        label: &'static str,
+        option: GameOption,
+    },
     /// A section's heading.
     Heading(&'static str),
     /// A line of grey text: a value such as a path, shown as it is.

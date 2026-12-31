@@ -291,6 +291,16 @@ impl Renderer {
     pub fn set_section_sides(&mut self, on: bool) {
         self.sides_on = on;
     }
+    /// Whether frames are submitted on a thread of their own.
+    pub fn submit_apart(&self) -> bool {
+        self.submit_apart && self.queue.threaded()
+    }
+
+    /// Submit frames in place from now on, or on the submit thread where there is one.
+    pub fn set_submit_apart(&mut self, apart: bool) {
+        self.submit_apart = apart;
+    }
+
     /// Whether solid sections are occlusion culled (`cull`).
     pub fn section_cull(&self) -> bool {
         self.cull_on

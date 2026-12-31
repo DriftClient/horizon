@@ -388,6 +388,14 @@ impl From<String> for Text {
     }
 }
 impl Text {
+    /// Equal in what is not visible as well: where each part came from.
+    pub(crate) fn identical(&self, other: &Self) -> bool {
+        let origins = |text: &Self| text.spans.iter().map(Span::origin).collect::<Vec<_>>();
+        self == other
+            && self.origins == other.origins
+            && self.source == other.source
+            && origins(self) == origins(other)
+    }
     pub fn empty() -> Self {
         Self::default()
     }

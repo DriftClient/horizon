@@ -368,7 +368,12 @@ impl Renderer {
         // outlines follow terrain, so its blending cannot wash them out.
         if outline_edges > 0 && frame.outline_after_terrain && !pack_draws_outline {
             pass.stage(own_timing.as_deref_mut(), "block outline");
-            self.draw_outline(pass, outline_edges as u32, frame.outline_high_contrast);
+            self.draw_outline(
+                pass,
+                outline_edges as u32,
+                frame.outline_high_contrast,
+                frame.look.outline.is_some(),
+            );
         }
         // Cracks multiply the existing light; scalar OIT coverage cannot carry that factor.
         if translucent_crumbling_quads > 0 && (!oit_on || hdr_gain) {

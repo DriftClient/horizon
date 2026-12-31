@@ -229,6 +229,30 @@ impl Game<'_> {
             horizon_core::LevelKey::parse(dim.id()).unwrap_or(horizon_core::LevelKey::OVERWORLD),
         )
     }
+    /// Tells the executable how things stand, before its HUD is drawn. Without a camera there is
+    /// no world to see.
+    pub(super) fn publish_facts(&self, camera: Option<horizon_hooks::shaders::Camera>, day: f32) {
+        use horizon_hooks::shaders::{Facts, engine};
+        let player = self.player.as_ref().zip(camera);
+        engine::set_facts(player.map(|(player, camera)| Facts {
+            position: [player.position.x, player.position.y, player.position.z],
+            velocity: [player.velocity.x, player.velocity.y, player.velocity.z],
+            on_ground: player.ground.on_ground,
+            day,
+            camera,
+            hides_position: self.reduced_debug_info(),
+        }));
+        let world = match &self.integrated {
+            Some(own) => Some((true, own.save_folder.as_str())),
+            None => self.last_server.address().map(|address| (false, address)),
+        };
+        let level = self.level_key().to_string();
+        engine::set_place(
+            world
+                .filter(|_| player.is_some())
+                .map(|(own, world)| (own, world, level.as_str())),
+        );
+    }
     pub(super) fn eye_position(&self) -> Option<[f64; 3]> {
         let p = self.player.as_ref()?;
         Some([
@@ -523,7 +547,14 @@ impl Game<'_> {
             Some((yaw, pitch)) => {
                 camera_rotation(horizon_client::camera::CameraType::FirstPerson, yaw, pitch)
             }
-            None => camera_rotation(self.camera_type, self.yaw, self.pitch),
+            None => match self.extras.freelook {
+                Some(f) => camera_rotation(
+                    horizon_client::camera::CameraType::FirstPerson,
+                    f.yaw,
+                    f.pitch,
+                ),
+                None => camera_rotation(self.camera_type, self.yaw, self.pitch),
+            },
         };
         rolled_camera(rotation, self.posed_roll)
     }

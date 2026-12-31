@@ -62,6 +62,10 @@ impl ModelNormals {
         // Assuming an exactly unit quaternion changes a packed normal by one byte.
         let sin_cos = |angle: f32| {
             let angle = angle * 0.5;
+            // Most bones turn about one axis only; this is what the rest comes to.
+            if angle == 0.0 {
+                return (angle, 1.0);
+            }
             let sin = f64::from(angle).sin() as f32;
             let cos = (1.0 - sin * sin).sqrt();
             let a = angle + std::f32::consts::FRAC_PI_2;

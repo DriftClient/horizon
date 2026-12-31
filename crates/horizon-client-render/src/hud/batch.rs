@@ -156,6 +156,8 @@ impl HudBatch {
         Self {
             placement: None,
             pictures: Vec::new(),
+            pane_layer: 0,
+            pane_blur: 0.5,
             vertices: Vec::new(),
             scale: gui.scale as f32,
             width: gui.size[0] as f32,
@@ -415,8 +417,9 @@ impl HudBatch {
         )
     }
     pub fn quad(&mut self, p: [[f32; 2]; 4], uv: [[f32; 2]; 4], color: u32) {
-        for i in [0, 1, 2, 0, 2, 3] {
-            self.vertices.push(HudVertex {
+        // All at once: asking for room at each corner took longer than writing them.
+        self.vertices
+            .extend_from_slice(&[0, 1, 2, 0, 2, 3].map(|i| HudVertex {
                 pos: p[i],
                 uv: uv[i],
                 color,
@@ -424,8 +427,7 @@ impl HudBatch {
                 glint_uv: [0.0, 0.0],
                 cit_tint: u32::MAX,
                 text: 0,
-            });
-        }
+            }));
     }
     /// A quad whose texture is the `GLINT_TEXTURING` sample at `glint_uv`;
     /// `uv` is the item's atlas UV, which the shader masks by.
@@ -436,8 +438,9 @@ impl HudBatch {
         glint_uv: [[f32; 2]; 4],
         color: u32,
     ) {
-        for i in [0, 1, 2, 0, 2, 3] {
-            self.vertices.push(HudVertex {
+        // All at once: asking for room at each corner took longer than writing them.
+        self.vertices
+            .extend_from_slice(&[0, 1, 2, 0, 2, 3].map(|i| HudVertex {
                 pos: p[i],
                 uv: uv[i],
                 color,
@@ -445,12 +448,12 @@ impl HudBatch {
                 glint_uv: glint_uv[i],
                 cit_tint: u32::MAX,
                 text: 0,
-            });
-        }
+            }));
     }
     pub fn quad_3d(&mut self, p: [[f32; 3]; 4], uv: [[f32; 2]; 4], color: u32) {
-        for i in [0, 1, 2, 0, 2, 3] {
-            self.vertices.push(HudVertex {
+        // All at once: asking for room at each corner took longer than writing them.
+        self.vertices
+            .extend_from_slice(&[0, 1, 2, 0, 2, 3].map(|i| HudVertex {
                 pos: [p[i][0], p[i][1]],
                 uv: uv[i],
                 color,
@@ -458,8 +461,7 @@ impl HudBatch {
                 glint_uv: [0.0, 0.0],
                 cit_tint: u32::MAX,
                 text: 0,
-            });
-        }
+            }));
     }
     /// A face of `GuiItemAtlas.drawToSlot`. A non-glint model uses the spare
     /// glint attribute for its three signed, quantized normal components.
@@ -682,6 +684,10 @@ impl HudBatch {
     }
     pub fn sprite(&mut self, atlas: &HudAtlas, name: &str, x: f32, y: f32) {
         if let Some(r) = atlas.sprites.get(name).copied() {
+            let area = [x, y, r.w as f32, r.h as f32];
+            if self.toned(atlas, name, area, [0.0, 0.0, 1.0, 1.0], u32::MAX) {
+                return;
+            }
             self.rect_uv(x, y, r.w as f32, r.h as f32, r, u32::MAX);
         }
     }
@@ -697,6 +703,30 @@ impl HudBatch {
     ) {
         if let Some(r) = atlas.sprites.get(name).copied() {
             self.rect_uv(x, y, w, h, r, color);
+        }
+    }
+    /// Text drawn since `start` at `at` in the skin's colours, on a menu it draws.
+    pub(super) fn menu_ink(&mut self, start: usize, at: [f32; 2]) {
+        if PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0 || !crate::ui::menu_inked() {
+            for vertex in &mut self.vertices[start..] {
+                if let Some(color) = pictures::panel_words(vertex.color) {
+                    vertex.color = color;
+                }
+            }
+            return;
+        }
+        let Some(skin) = horizon_hooks::widgets::engine::skin() else {
+            return;
+        };
+        let mut last = None;
+        for vertex in &mut self.vertices[start..] {
+            let from = vertex.color;
+            let to = match last {
+                Some((known, to)) if known == from => to,
+                _ => swapped(skin.ink(swapped(from), at)),
+            };
+            last = Some((from, to));
+            vertex.color = to;
         }
     }
     /// Draw part of a sprite, `fraction` of its width from the left.
@@ -759,9 +789,6 @@ impl HudBatch {
             }
         }
     }
-    /// Clip the quads drawn since `start` to `[x0, x1) x [y0, y1)` (the
-    /// GUI scissor): axis-aligned quads are cut with their UVs, others (item
-    /// triangles) are clipped as polygons.
     /// Scale the vertices pushed since `start` about `(cx, cy)` (a GUI pose
     /// matrix of translate, scale, translate back).
     pub fn scale_since(&mut self, start: usize, cx: f32, cy: f32, sx: f32, sy: f32) {
@@ -770,19 +797,32 @@ impl HudBatch {
             v.pos[1] = cy + (v.pos[1] - cy) * sy;
         }
     }
-    pub fn clip_since(&mut self, start: usize, x0: f32, y0: f32, x1: f32, y1: f32) {
-        let start_vertex = start as u32;
-        let first = self
-            .blends
-            .partition_point(|(range, _)| range.end <= start_vertex);
-        // A scissor can start in a run coalesced with the fill immediately before it.
+    /// Scale the vertices pushed since `start` and move what is at `from` to `to`. Only for flat
+    /// quads: scissors stay behind.
+    pub fn move_since(&mut self, start: usize, from: [f32; 2], to: [f32; 2], scale: f32) {
+        for v in self.vertices.get_mut(start..).unwrap_or_default() {
+            v.pos = std::array::from_fn(|i| to[i] + (v.pos[i] - from[i]) * scale);
+        }
+    }
+    /// Let a run of blending begin at `start`, and say which is the first from there.
+    pub(super) fn split_run(&mut self, start: u32) -> usize {
+        let first = self.blends.partition_point(|(range, _)| range.end <= start);
         if let Some((range, blend)) = self.blends.get_mut(first)
-            && range.start < start_vertex
+            && range.start < start
         {
-            let tail = (start_vertex..range.end, *blend);
-            range.end = start_vertex;
+            let tail = (start..range.end, *blend);
+            range.end = start;
             self.blends.insert(first + 1, tail);
         }
+        first
+    }
+    /// Clip the quads drawn since `start` to `[x0, x1) x [y0, y1)` (the
+    /// GUI scissor): axis-aligned quads are cut with their UVs, others (item
+    /// triangles) are clipped as polygons.
+    pub fn clip_since(&mut self, start: usize, x0: f32, y0: f32, x1: f32, y1: f32) {
+        let start_vertex = start as u32;
+        // A scissor can start in a run coalesced with the fill immediately before it.
+        let first = self.split_run(start_vertex);
         let bounds = [x0, y0, x1, y1];
         for (range, blend) in &mut self.blends[first..] {
             if range.start >= start_vertex {
@@ -877,6 +917,15 @@ impl HudBatch {
         th: f32,
     ) {
         if let Some(mut r) = atlas.sprites.get(name).copied() {
+            if self.toned(
+                atlas,
+                name,
+                [x, y, w, h],
+                [0.0, 0.0, w / tw, h / th],
+                u32::MAX,
+            ) {
+                return;
+            }
             r.u1 = r.u0 + (r.u1 - r.u0) * w / tw;
             r.v1 = r.v0 + (r.v1 - r.v0) * h / th;
             self.rect_uv(x, y, w, h, r, u32::MAX);
@@ -890,6 +939,17 @@ impl HudBatch {
         color: u32,
         mode: GuiFill,
     ) {
+        let menu = PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) != 0
+            && matches!(mode, GuiFill::Alpha)
+            && crate::ui::menu_inked();
+        let color = if menu {
+            swapped(crate::ui::menu_fill(self, swapped(color), [x, y, w, h]))
+        } else {
+            color
+        };
+        if menu && color >> 24 == 0 {
+            return;
+        }
         let start = self.vertices.len();
         let r = atlas.white;
         if atlas.gui_shader.is_some() {

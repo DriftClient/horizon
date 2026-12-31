@@ -318,7 +318,7 @@ impl ItemRenderState {
     pub fn submit(
         &self,
         renderer: &ItemRenderer,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         host: &dyn SpecialHost,
         pose: Mat4,
         sink: &mut dyn ItemSink,
@@ -356,7 +356,7 @@ impl ItemRenderState {
     pub fn submit_skinned(
         &self,
         renderer: &ItemRenderer,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         pose: Mat4,
         sink: (u32, Option<(Vec3, Vec3)>, u8),
         skin: &mut crate::mobs::skin::Skin,
@@ -370,7 +370,7 @@ impl ItemRenderState {
     pub fn submit_skinned_poses(
         &self,
         renderer: &ItemRenderer,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         poses: &[Mat4],
         sink: (u32, Option<(Vec3, Vec3)>, u8),
         skin: &mut crate::mobs::skin::Skin,
@@ -388,7 +388,7 @@ impl ItemRenderState {
     pub fn skin_plan(
         &self,
         renderer: &ItemRenderer,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         skin: &mut crate::mobs::skin::Skin,
     ) -> Option<SkinPlan> {
         let mut plan = SkinPlan {
@@ -661,7 +661,7 @@ pub struct ItemRenderer {
 #[derive(Default)]
 struct GlintAtlas {
     laid_out: Option<(u32, u32)>,
-    sprites: HashMap<String, Rect>,
+    sprites: crate::hud::SpriteMap,
 }
 
 /// Every `items/**/*.json` client item definition, by identifier. Through
@@ -723,7 +723,7 @@ impl ItemRenderer {
     pub fn prepare_core_gui(
         &self,
         hud: &crate::hud::HudAtlas,
-        build: impl FnOnce([&HashMap<String, Rect>; 2]) -> crate::hud::ItemSprites,
+        build: impl FnOnce([&crate::hud::SpriteMap; 2]) -> crate::hud::ItemSprites,
     ) -> crate::hud::ItemSprites {
         let atlas = self
             .glint_atlas
@@ -733,7 +733,7 @@ impl ItemRenderer {
             Some((maximum, padding)) if hud.has_item_shader() => {
                 glint_atlas::blocks(&self.sprites.root, hud, padding, maximum)
             }
-            _ => HashMap::new(),
+            _ => crate::hud::SpriteMap::default(),
         };
         build([&atlas.sprites, &blocks])
     }

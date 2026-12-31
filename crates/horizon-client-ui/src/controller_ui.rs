@@ -962,7 +962,7 @@ mod tests {
         let mut s = Settings::default();
         let mut ui = ui(Page::Bindings);
         let (_, y) = ui.point_at(&s, SIZE, Item::Bind(JUMP));
-        let row = Columns::of(SIZE.0, SIZE.1).row(y - crate::graphics_style::ROW / 2.0);
+        let row = Columns::of(SIZE.0, SIZE.1).row(y - crate::graphics_style::row_h() / 2.0);
         s.controller.glyphs = GlyphStyle::Xbox;
         ui.screen.context.glyphs = Glyphs::of(&s.controller, GlyphStyle::Auto);
         let batch = draw(&mut ui, &s, None);

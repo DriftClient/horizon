@@ -160,14 +160,15 @@ fn with_studio_commands(base: &Dispatcher) -> Dispatcher {
 impl Game<'_> {
     /// Resolve the mod policy once for the local chat, not on receipt, layout or submit.
     pub(super) fn configure_chat_history(&mut self) {
+        let base = self
+            .chat_look()
+            .history
+            .max(horizon_client::chat::DEFAULT_HISTORY_CAPACITY);
         let mut capacity = None;
-        self.native_chat_history_capacity(
-            horizon_client::chat::DEFAULT_HISTORY_CAPACITY,
-            &mut capacity,
-        );
-        if let Some(capacity) = capacity {
-            self.ui.chat.configure_history_capacity(capacity);
-        }
+        self.native_chat_history_capacity(base, &mut capacity);
+        self.ui
+            .chat
+            .configure_history_capacity(capacity.unwrap_or(base));
     }
 
     /// The tree the chat box colours, completes and parses with for the
@@ -829,11 +830,12 @@ impl Game<'_> {
         // while a screen is open.
         let ctrl = self.has_control_down_with_quirk();
         let shift = self.has_shift_down();
-        // PvP & HUD's chat search: Ctrl+F starts and stops it, Enter stops it (sends nothing).
+        // PvP & HUD's chat search: Ctrl+F starts and stops it, Enter and Escape stop it (and
+        // send nothing).
         if self.pvp_chat().search
             && match key {
                 KeyCode::KeyF => ctrl,
-                KeyCode::Enter | KeyCode::NumpadEnter => self.pvp.chat_search,
+                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape => self.pvp.chat_search,
                 _ => false,
             }
         {

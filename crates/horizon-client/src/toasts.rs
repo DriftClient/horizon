@@ -178,7 +178,7 @@ impl SystemToast {
         crate::ui::blit_sprite(
             batch,
             atlas,
-            "gui/sprites/toast/system",
+            &crate::ui::toast(atlas, "gui/sprites/toast/system"),
             x,
             y,
             width,
@@ -366,13 +366,16 @@ fn draw_now_playing_text(
 ) {
     let [x, width] = placement;
     // `toast/now_playing`: a nine slice of 160 by 32 with a border of 4, here 30 high.
-    if let Some(rect) = atlas.sprites.get("gui/sprites/toast/now_playing").copied() {
+    let picture = crate::ui::toast(atlas, "gui/sprites/toast/now_playing");
+    if let Some(rect) = atlas.sprites.get(&picture).copied() {
         let (du, dv) = (
             (rect.u1 - rect.u0) / rect.w as f32,
             (rect.v1 - rect.v0) / rect.h as f32,
         );
-        let source_x = [0.0, 4.0, rect.w as f32 - 4.0, rect.w as f32];
-        let source_y = [0.0, 4.0, rect.h as f32 - 4.0, rect.h as f32];
+        // A sharper picture of the same toast has a border as much wider.
+        let border = 4.0 * rect.w as f32 / 160.0;
+        let source_x = [0.0, border, rect.w as f32 - border, rect.w as f32];
+        let source_y = [0.0, border, rect.h as f32 - border, rect.h as f32];
         let target_x = [x, x + 4.0, x + width - 4.0, x + width];
         let target_y = [0.0, 4.0, 26.0, 30.0];
         for row in 0..3 {

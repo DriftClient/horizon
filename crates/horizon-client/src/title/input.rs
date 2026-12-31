@@ -66,9 +66,14 @@ impl Title {
     /// The world list's top, bottom, rows' left edge and content height.
     pub(super) fn world_list_layout(count: usize, (w, h): (f32, f32)) -> (f32, f32, f32, f32) {
         let (w, h) = (w.ceil(), h.ceil());
-        let content = count as f32 * ROW_HEIGHT + 4.0;
-        let left = (w / 2.0).floor() - ROW_WIDTH / 2.0;
-        (LIST_TOP, h - LIST_BOTTOM, left, content)
+        let shape = list_shape((w, h));
+        let content = count as f32 * shape.row + 4.0;
+        (
+            shape.top,
+            shape.bottom,
+            (w / 2.0).floor() - shape.width / 2.0,
+            content,
+        )
     }
     /// The visible row under the pointer and the pointer relative to its
     /// content (`AbstractSelectionList.getEntryAtPosition`).
@@ -79,23 +84,25 @@ impl Title {
         size: (f32, f32),
     ) -> Option<(usize, (f32, f32))> {
         let count = self.visible_worlds(worlds).count();
-        self.world_row_in(count, cursor, Self::world_list_layout(count, size))
+        self.world_row_in(count, cursor, Self::world_list_layout(count, size), size)
     }
     pub(super) fn world_row_in(
         &self,
         count: usize,
         (x, y): (f32, f32),
         (top, bottom, left, _): (f32, f32, f32, f32),
+        size: (f32, f32),
     ) -> Option<(usize, (f32, f32))> {
-        if y < top || y >= bottom || x < left || x >= left + ROW_WIDTH {
+        let shape = list_shape((size.0.ceil(), size.1.ceil()));
+        if y < top || y >= bottom || x < left || x >= left + shape.width {
             return None;
         }
         let offset = self.scroll.get().amount.trunc();
-        let row = ((y - top - 2.0 + offset) / ROW_HEIGHT).floor();
+        let row = ((y - top - 2.0 + offset) / shape.row).floor();
         if row < 0.0 || row as usize >= count {
             return None;
         }
-        let content_y = top + 4.0 + row * ROW_HEIGHT - offset;
+        let content_y = top + 4.0 + row * shape.row + (shape.row - ROW_HEIGHT) / 2.0 - offset;
         Some((row as usize, (x - left - 2.0, y - content_y)))
     }
     /// The pointer moved with the button held (`mouseDragged`).
@@ -225,7 +232,7 @@ impl Title {
             return false;
         }
         let mut scroll = self.scroll.get();
-        scroll.wheel(delta, ROW_HEIGHT / 2.0, top, bottom, content);
+        scroll.wheel(delta, list_shape(size).row / 2.0, top, bottom, content);
         self.scroll.set(scroll);
         false
     }
@@ -306,7 +313,7 @@ impl Title {
     pub(super) fn focused_rect(&self, (w, h): (f32, f32)) -> Option<[f32; 4]> {
         let x = (w / 2.0).floor() - 100.0;
         match &self.mode {
-            Mode::Select { .. } if self.search_focused => Some([x, 21.0, 200.0, 20.0]),
+            Mode::Select { .. } if self.search_focused => Some(search_rect((w, h))),
             Mode::Edit { focused: true, .. } => Some([x, edit_top(h) + 39.0, 200.0, 20.0]),
             Mode::Create { focus, options, .. } => create_world::field_rect(w, h, options.tab)
                 .filter(|(id, _)| id == focus)
@@ -332,13 +339,22 @@ impl Title {
         if self.rules.get_mut().is_some() {
             return;
         }
-        let Some(rect @ [fx, fy, fw, fh]) = self.focused_rect((w, h)) else {
+        let Some([fx, fy, fw, fh]) = self.focused_rect((w, h)) else {
             return;
         };
         if !crate::ui::hovered((x, y), fx, fy, fw, fh) {
             return;
         }
+        // A front's boxes may have text of another size (`Caret::draw_framed`).
+        let size = match self.mode {
+            Mode::Multiplayer(_) => fh / 20.0,
+            _ => 1.0,
+        };
         if let Some(field) = caret_field(&mut self.mode, self.search_focused, &mut self.search) {
+            self.field_text = (fx, size);
+            let _sized = horizon_hooks::letters::engine::smooth(size);
+            let rect = [fx, fy, fw / size, fh / size];
+            let x = fx + (x - fx) / size;
             self.caret.get_mut().press(atlas, field, rect, x, shift);
         }
     }
@@ -348,6 +364,9 @@ impl Title {
             return;
         }
         if let Some(field) = caret_field(&mut self.mode, self.search_focused, &mut self.search) {
+            let (left, size) = self.field_text;
+            let _sized = horizon_hooks::letters::engine::smooth(size);
+            let x = left + (x - left) / size;
             self.caret.get_mut().drag(atlas, field, x);
         }
     }

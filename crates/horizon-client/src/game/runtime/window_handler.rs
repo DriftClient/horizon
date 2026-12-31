@@ -101,9 +101,11 @@ impl Game<'_> {
     /// sequence, a `HORIZON_TICK_SCRIPT` scenario or a `record-replay`. While one runs, the keyboard,
     /// mouse and pad at this computer don't reach the game (`locks_out`, `poll_pads`), the window's
     /// focus stays as the run found it (`held_focus`) and its pointer grab stays inside the game
-    /// (`internal_grab`).
+    /// (`internal_grab`). A benchmark that is done and shows its result is one no more.
     pub(super) fn scripted_run(&self) -> bool {
-        self.options.benchmark.is_some() || self.has_scripted_frames()
+        let measures =
+            self.options.benchmark.is_some() && !horizon_hooks::benchmark::engine::shows_result();
+        measures || self.has_scripted_frames()
     }
 
     /// These runs ask for their own frames. Benchmarks use the normal redraw loop.
@@ -553,6 +555,7 @@ impl Game<'_> {
         if self.error.is_none() && self.safe_start_proof.exit() {
             horizon_client::gfx::safe_start::clear(&Self::options_path());
         }
+        self.flush_attached_options();
         self.cancel_export_on_quit();
         self.end_screenshot_sequence(Err("cancelled: the game is closing".into()));
         self.pad_close_output();
@@ -818,7 +821,15 @@ impl Game<'_> {
             input_trace::InputOrigin::User,
             input_trace::TraceKind::Motion { x, y },
         );
+        let sample = (self.pending_bench.is_some() && (x != 0.0 || y != 0.0))
+            .then(|| (Instant::now(), self.mouse.accumulated()));
         self.mouse.on_move(0.0, 0.0, x, y, true, true);
+        // The first event after grabbing the pointer may be ignored.
+        if let Some((at, before)) = sample
+            && self.mouse.accumulated() != before
+        {
+            self.frame_stats.mouse_event(at);
+        }
         self.last_input = Instant::now();
     }
 

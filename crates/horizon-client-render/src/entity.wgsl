@@ -74,7 +74,7 @@ struct Out {
     // Overlays 9 and 10: projection_from_position(gl_Position), the End portal's texProj0.
     // Held cutout items use xy for the UV relative to the quad's origin, in texels.
     @location(4) proj: vec4<f32>,
-    // .x: overlay (0..16) | (cull << 16) | (tier << 17)
+    // .x: overlay (0..16) | (cull << 16) | (tier << 17) | (smooth text << 25)
     // .y: wrap packed as two 16-bit unorms
     // .z: weather_rect.xy packed as two 16-bit unorms
     // .w: weather_rect.zw packed as two 16-bit unorms
@@ -173,6 +173,7 @@ fn world_vertex(bent: bool, position: vec3<f32>, uv: vec2<f32>,
     // keeps the baked colour but culls back faces (entitySolid models such as the decorated pot).
     // -126/127 shades like -127 and also culls (entityCutoutCull models such as the bat, and the
     // entitySolid decorated pot).
+    let smooth_text = normal.w > 0.012 && normal.w < 0.02;
     let cull = select(0u, 1u, (normal.w > 0.0 && normal.w < 0.5) || (normal.w < 0.0 && normal.w > -0.996));
     if abs(normal.w) >= 0.5 {
         c = vec4(c.rgb * entity_light(normal.xyz, globals.time.y != 0.0), c.a);
@@ -186,7 +187,7 @@ fn world_vertex(bent: bool, position: vec3<f32>, uv: vec2<f32>,
     if overlay == 4u { fog_x = length(position); }
     out.back_fog_x = vec4(back.rgb, fog_x);
     out.light_fog_y = vec4(light_rgb, fog_y);
-    out.flat_data = vec4((overlay & 0xffffu) | (cull << 16u), pack_unorms(wrap), 0u, 0u);
+    out.flat_data = vec4((overlay & 0xffffu) | select(cull << 16u, 1u << 25u, smooth_text), pack_unorms(wrap), 0u, 0u);
     return out;
 }
 @vertex fn vs_entity(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>,
@@ -398,7 +399,19 @@ fn entity_atlas_uv(in: Out) -> vec2<f32> {
     let origin = vec2<f32>(in.flat_data.zw - vec2(1u));
     return (origin + floor(in.proj.xy) + 0.5) / vec2<f32>(textureDimensions(atlas));
 }
+// The average over a pixel, whose sides in the atlas are `dx` and `dy`.
+fn smooth_texel(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+    var sum = vec4(0.0);
+    for (var i = 0; i < 16; i++) {
+        let at = (vec2(f32(i % 4), f32(i / 4)) - 1.5) / 4.0;
+        let texel = textureSampleLevel(atlas, atlas_sampler, uv + at.x * dx + at.y * dy, 0.0);
+        sum += vec4(texel.rgb * texel.a, texel.a);
+    }
+    return vec4(sum.rgb / max(sum.a, 0.001), sum.a / 16.0);
+}
 fn entity_color(in: Out, front: bool) -> vec4<f32> {
+    let dx = dpdx(in.uv_glint.xy);
+    let dy = dpdy(in.uv_glint.xy);
     let overlay = out_overlay(in);
     let wrap = out_wrap(in);
     var uv = entity_atlas_uv(in);
@@ -408,7 +421,8 @@ fn entity_color(in: Out, front: bool) -> vec4<f32> {
         // Each crack's stage sprite: its origin in the light bytes, its size in glint_uv (breaking::sprite).
         uv = crumbling_uv(uv, wrap, glint_uv, textureDimensions(atlas));
     }
-    let texel = textureSample(atlas, atlas_sampler, uv);
+    var texel = textureSample(atlas, atlas_sampler, uv);
+    if (in.flat_data.x & (1u << 25u)) != 0u { texel = smooth_texel(uv, dx, dy); }
     var tint = select(vec4(in.back_fog_x.xyz, in.color.a), in.color, front);
     if overlay == 38u {
         // RenderPipelines.ENTITY_CUTOUT_DISSOLVE (entity.fsh's DISSOLVE): gone where the vertex

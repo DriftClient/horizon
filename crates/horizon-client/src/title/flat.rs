@@ -605,6 +605,7 @@ fn list_area(state: &State, size: (f32, f32)) -> (f32, f32, f32, f32) {
 
 pub(super) fn buttons(w: f32, h: f32, state: &State) -> Vec<Button> {
     let b = |x: f32, y: f32, w: f32, key: &str, fallback: &str, enabled: bool, id: u8| Button {
+        h: 20.0,
         x,
         y,
         w,

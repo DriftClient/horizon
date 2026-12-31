@@ -77,7 +77,9 @@ impl LastServer {
         self.address = Some(address.to_owned());
         self.lan = lan;
         self.last_disconnect = None;
-        engine::connecting(&Server::new(address, name, lan));
+        let mut server = Server::new(address, name, lan);
+        server.realm = self.realm;
+        engine::connecting(&server);
     }
     /// The server let the player in.
     pub fn joined(&self) {

@@ -197,7 +197,7 @@ impl Game<'_> {
         if let Some(sprite) = shadow_sprite {
             let ambient = self.dimension_type().ambient_light;
             let darken = self.sky_darken();
-            let casters = self.entity_shadow_casters(alpha);
+            let casters = self.entity_shadow_casters(alpha, Some(camera));
             // Packs may move vertices or draw from another view.
             let shadow_view = self
                 .view_frustum

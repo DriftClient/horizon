@@ -377,6 +377,37 @@ fn the_debug_default_skin_override_forces_the_default_skin() {
     );
 }
 
+/// A verdict is worked out once, for exactly this value, signature and set of keys.
+#[test]
+fn a_signature_is_checked_once_until_the_keys_change() {
+    use base64::Engine;
+    use horizon_protocol::rsa::{RsaPrivateKey, SignatureHash};
+    let key = RsaPrivateKey::generate(1024).unwrap();
+    let sign = |payload: &str| {
+        base64::engine::general_purpose::STANDARD
+            .encode(key.sign(SignatureHash::Sha1, payload.as_bytes()).unwrap())
+    };
+    let (keys, valid) = ([key.public.clone()], sign("once"));
+    let checks = || super::CHECKS.get();
+    let ask = |value: &str, signature: &str, keys: &[_]| {
+        super::verify_property(value, Some(signature), keys)
+    };
+    // Without keys nothing is signed, and that is not remembered once they are there.
+    assert_eq!(ask("once", &valid, &[]), super::Signature::Invalid);
+    let before = checks();
+    for _ in 0..5 {
+        assert_eq!(ask("once", &valid, &keys), super::Signature::Signed);
+        assert_eq!(ask("twice", &valid, &keys), super::Signature::Invalid);
+        assert_eq!(ask("once", "bad", &keys), super::Signature::Invalid);
+    }
+    assert_eq!(checks() - before, 3);
+    for i in 0..5000 {
+        ask("once", &i.to_string(), &keys);
+    }
+    super::VERIFIED.with_borrow(|(_, known)| assert!(known.values.len() <= 4096));
+    assert_eq!(ask("once", &valid, &keys), super::Signature::Signed);
+}
+
 /// Authlib's property check with a test RSA key: its own signature over
 /// the value verifies (`SHA1withRSA`), a signature over anything else
 /// or unreadable base64 is invalid, no signature is unsigned, and no

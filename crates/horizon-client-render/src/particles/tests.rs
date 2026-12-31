@@ -8,7 +8,7 @@ use empty_particle_level::with_empty_particle_level;
 fn empty_engine() -> ParticleEngine {
     ParticleEngine::new(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &crate::hud::SpriteMap::default(),
         &HashSet::new(),
     )
 }
@@ -531,7 +531,7 @@ fn resolved_particle_definitions_load_and_reload_without_directories() {
             Resource::bytes(b"invalid".to_vec()),
         ),
     ]));
-    let mut engine = ParticleEngine::new(&source, &HashMap::new(), &HashSet::new());
+    let mut engine = ParticleEngine::new(&source, &Default::default(), &HashSet::new());
     let smoke = engine.sets[&ParticleType::Smoke];
     assert_eq!(
         engine.names[engine.set_sprites[smoke as usize][0] as usize],
@@ -542,7 +542,7 @@ fn resolved_particle_definitions_load_and_reload_without_directories() {
     assert!(!engine.mod_sets.contains_key("example:broken"));
     engine.reload(
         &ResourceSource::indexed(Default::default()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     assert!(engine.sets.is_empty());
@@ -721,7 +721,7 @@ fn a_mod_particles_json_becomes_its_sprite_set() {
     assert!(particles.join("spark.json").exists());
     let mut engine = ParticleEngine::new(
         &ResourceSource::directory(dir.clone()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     let set = engine
@@ -761,7 +761,7 @@ fn a_mod_particles_json_becomes_its_sprite_set() {
     .unwrap();
     engine.reload(
         &ResourceSource::directory(dir.clone()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     let custom = engine
@@ -786,7 +786,7 @@ fn a_mod_particles_json_becomes_its_sprite_set() {
         .unwrap();
         engine.reload(
             &ResourceSource::directory(dir.clone()),
-            &HashMap::new(),
+            &Default::default(),
             &HashSet::new(),
         );
         let fallback = engine
@@ -1953,4 +1953,47 @@ fn a_registered_provider_moves_its_particle_from_the_packed_atlas() {
         uv[0] >= b.u0 && uv[0] <= b.u1 && uv[1] >= b.v0 && uv[1] <= b.v1,
         "uv {uv:?} outside the provider-chosen spark_b frame {b:?}"
     );
+}
+
+#[test]
+fn particle_phases_nest_under_engine_time() {
+    with_empty_particle_level(|level| {
+        let mut engine = ParticleEngine::new(
+            &ResourceSource::indexed(Default::default()),
+            &Default::default(),
+            &HashSet::new(),
+        );
+        engine.parallel_min = 0;
+        engine.parallel_threads = 2;
+        let flame = ParticleOptions::simple(ParticleType::from_name("flame").unwrap());
+        for _ in 0..4 {
+            engine.add(&flame, [0.0; 3], [0.0; 3]);
+        }
+        engine.tick(level);
+        engine.add(&flame, [0.0; 3], [0.0; 3]);
+        crate::spans::take_raw();
+        crate::spans::record_here(true);
+        let mut laps = crate::spans::laps();
+        engine.tick(level);
+        laps.lap("tp_engine");
+        crate::spans::record_here(false);
+        let spans = crate::spans::take_raw();
+        let phases: Vec<_> = spans
+            .iter()
+            .filter(|s| s.name.starts_with("tp_"))
+            .map(|s| (s.name, s.depth))
+            .collect();
+        assert_eq!(
+            phases,
+            [
+                ("tp_emitters", 1),
+                ("tp_parallel", 2),
+                ("tp_finish", 2),
+                ("tp_live", 1),
+                ("tp_children", 1),
+                ("tp_admit", 1),
+                ("tp_engine", 0),
+            ]
+        );
+    });
 }

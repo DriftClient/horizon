@@ -707,7 +707,7 @@ mod block_tint_color_tests {
 /// A skin and cape by their atlas names, as [`PlayerSkin`]: none when the skin is not in the atlas
 /// (its slot taken since it was set), and no cape when the cape's is not.
 fn skin_regions(
-    sprites: &std::collections::HashMap<String, horizon_client::hud::Rect>,
+    sprites: &horizon_client::hud::SpriteMap,
     skin: &str,
     slim: bool,
     cape: Option<&str>,
@@ -737,7 +737,7 @@ mod player_skin_tests {
 
     #[test]
     fn a_skin_reads_its_and_its_capes_atlas_regions() {
-        let sprites = std::collections::HashMap::from([
+        let sprites = horizon_client::hud::SpriteMap::from_iter([
             ("skins/abc".to_owned(), rect(0.5, 0.0)),
             ("capes/def".to_owned(), rect(0.0, 0.5)),
         ]);

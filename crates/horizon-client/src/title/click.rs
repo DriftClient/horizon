@@ -117,7 +117,7 @@ impl Title {
         let hit = self
             .buttons(w, h)
             .into_iter()
-            .find(|b| b.enabled && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + 20.0)
+            .find(|b| b.enabled && x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)
             .map(|b| b.id);
         // Buttons retain focus; clicking a multiplayer text field drops it.
         if hit.is_some() || matches!(&self.mode, Mode::Multiplayer(screen) if screen.has_fields()) {
@@ -294,6 +294,7 @@ impl Title {
                     .filter(|button| button.shown(&state))
                     .map_or(Action::None, |button| match button.opens() {
                         horizon_hooks::title::Opens::Mods => Action::Mods,
+                        horizon_hooks::title::Opens::Screen(id) => Action::Overlay(id),
                         _ => Action::None,
                     })
             }
@@ -452,17 +453,19 @@ impl Title {
                 self.press_missing_mods((x, y), (w, h))
             }
             (Mode::Select { .. }, None) => {
-                self.search_focused =
-                    (21.0..41.0).contains(&y) && (x - (w / 2.0).floor()).abs() < 100.0;
+                let [sx, sy, sw, sh] = search_rect((w, h));
+                self.search_focused = (sy..sy + sh).contains(&y) && (sx..sx + sw).contains(&x);
                 let Mode::Select { worlds, .. } = &self.mode else {
                     unreachable!()
                 };
                 let (top, bottom, left, content) = self.world_list(worlds, (w, h));
-                if self
-                    .scroll
-                    .get_mut()
-                    .press((x, y), left + ROW_WIDTH + 8.0, top, bottom, content)
-                {
+                if self.scroll.get_mut().press(
+                    (x, y),
+                    left + list_shape((w, h)).width + 8.0,
+                    top,
+                    bottom,
+                    content,
+                ) {
                     return Action::None;
                 }
                 let Mode::Select { worlds, selected } = &self.mode else {
@@ -476,7 +479,10 @@ impl Title {
                     });
                 if let Some((index, world, (rx, ry))) = chosen {
                     // WorldListEntry.mouseClicked: the icon joins at once.
-                    let on_icon = (0.0..32.0).contains(&rx) && (0.0..32.0).contains(&ry);
+                    // A front shows no arrow on it, so there the picture is part of the row.
+                    let on_icon = horizon_hooks::title::engine::front("worlds").is_none()
+                        && (0.0..32.0).contains(&rx)
+                        && (0.0..32.0).contains(&ry);
                     // WorldListEntry.canInteract: only a world that can be played joins.
                     if (on_icon || *selected == Some(index)) && world.can_play() {
                         return self.play(world);

@@ -79,6 +79,8 @@ impl Game<'_> {
             let title_text = control::title_owns_text(&self.screen, self.title.is_some());
             if self.screen_hooks_open()
                 && self.screen != Screen::Options
+                // An overlay screen reads its characters from the event (`overlay_event`).
+                && !matches!(self.screen, Screen::Overlay(_))
                 && (!title_text || self.title.as_mut().is_some_and(|t| t.has_caret_field()))
             {
                 typed = key_event.text.take().map(|text| text.to_string());
@@ -812,6 +814,10 @@ impl Game<'_> {
         if !self.world.immediate_sections.is_empty() {
             self.flush_immediate_meshes(None);
         }
+        if self.pending_bench.is_some() {
+            self.frame_stats
+                .mouse_frame_return(Instant::now(), rendered && !exporting);
+        }
         if !exporting || rendered {
             self.native_frame_end()?;
         }
@@ -844,12 +850,14 @@ impl Game<'_> {
             );
         }
         // The frame's spans, taken every frame they are recorded so they never
-        // pile up: the slow-frame line's.
-        let frame_spans = if horizon_client::spans::recording_here() {
-            horizon_client::spans::take_raw()
-        } else {
-            Vec::new()
-        };
+        // pile up: the slow-frame line's. While a pack swap holds the picture they
+        // stay for the next drawn frame, whose time covers the swap.
+        let frame_spans =
+            if self.reload_terrain.is_none() && horizon_client::spans::recording_here() {
+                horizon_client::spans::take_raw()
+            } else {
+                Vec::new()
+            };
         // The profiler's pie chart (F3+1) collects the frame from the same spans.
         self.debug_charts
             .profiler

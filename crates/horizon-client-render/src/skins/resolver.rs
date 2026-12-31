@@ -10,6 +10,11 @@ pub struct ResolvedProfile {
     pub properties: Vec<(String, String, Option<String>)>,
 }
 impl ResolvedProfile {
+    /// The `textures` property's value, for a caller that does not need it signed.
+    pub fn packed_textures(&self) -> Option<&str> {
+        let textures = self.properties.iter().find(|(n, _, _)| n == "textures");
+        textures.map(|(_, value, _)| value.as_str())
+    }
     /// `SessionService.getPackedTextures`: the `textures` property, its
     /// signature verified against the profile-property `keys`
     /// ([`verify_property`]): a signature string alone never counts.

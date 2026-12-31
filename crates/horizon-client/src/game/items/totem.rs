@@ -176,6 +176,11 @@ impl Game<'_> {
     /// 30-tick emitter) and its sound, heard here only (`playLocalSound`),
     /// and the player's own rumble.
     pub(super) fn totem_event(&mut self, target: TrackingTarget, body: Body) {
+        let feet = body.bounds.feet;
+        horizon_hooks::shaders::engine::happened(
+            horizon_hooks::shaders::Event::Totem,
+            [feet[0], feet[1] + 1.0, feet[2]],
+        );
         self.particles.tracking_emitter_for(
             ParticleOptions::simple(ParticleType::TotemOfUndying),
             target,

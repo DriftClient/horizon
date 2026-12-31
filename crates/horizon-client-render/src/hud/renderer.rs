@@ -349,6 +349,8 @@ impl HudRenderer {
             depth_pipeline,
             depth_picture_pipeline,
             depth_overlay_pipeline,
+            panes: None,
+            panes_seen: false,
             through_walls_overlay_pipeline,
             depth_glint_pipeline,
             vignette_pipeline,
@@ -486,6 +488,11 @@ impl HudRenderer {
                 None,
             )
         });
+    }
+    pub(crate) fn make_panes(&mut self, device: &wgpu::Device) -> &mut crate::pane::PanePass {
+        self.panes.get_or_insert_with(|| {
+            crate::pane::PanePass::new(device, self.format, &self.uniform, self.coverage)
+        })
     }
     /// The pictures are made and uploaded again on the next `prepare`: a frame given up
     /// (#13624) dropped their uploads.
@@ -747,6 +754,18 @@ impl HudRenderer {
                     Blend::Region(_) => continue,
                     Blend::Picture(id) => {
                         self.draw_picture(&mut pass, *id, range.clone(), coverage.is_some());
+                        continue;
+                    }
+                    Blend::Pane(_) => {
+                        if let Some(panes) = &self.panes {
+                            panes.draw(
+                                &mut pass,
+                                range.clone(),
+                                self.panes_seen,
+                                coverage.is_some(),
+                            );
+                            pass.set_bind_group(0, &self.group, &[]);
+                        }
                         continue;
                     }
                     Blend::DynamicTexture(handle) => {

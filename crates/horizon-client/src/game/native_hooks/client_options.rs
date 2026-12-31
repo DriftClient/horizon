@@ -120,7 +120,9 @@ impl Game<'_> {
     /// (`extras.fullbright`), unless this window's server holds it off (`fullbright_held`, a
     /// connection to another's server; #3823, #14335).
     pub(in crate::game) fn fullbright(&self) -> bool {
-        self.settings.extras.fullbright && !self.settings.fullbright_held
+        self.settings.extras.fullbright
+            && !self.settings.fullbright_held
+            && !horizon_hooks::policy::held(horizon_hooks::seat(), "fullbright")
     }
     /// Turns fullbright on or off and saves it, as the Video settings' switch does; `false`,
     /// changing nothing, where the server holds it off.

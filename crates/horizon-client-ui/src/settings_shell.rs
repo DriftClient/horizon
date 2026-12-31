@@ -28,6 +28,8 @@ use std::{borrow::Cow, sync::Arc};
 /// the list's view.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Columns {
+    side_w: f32,
+    pad: f32,
     pub(crate) side_x: f32,
     pub(crate) side_y: f32,
     pub(crate) plate: [f32; 4],
@@ -48,6 +50,12 @@ const NOTE_LINE_H: f32 = 10.0;
 /// The strip's text from its left edge, and its first line (the name) from its top.
 const DOCK_INSET: f32 = 12.0;
 const DOCK_NAME_Y: f32 = 8.0;
+/// Left edge of the description, with the same inset as its right edge.
+fn dock_left(x: f32) -> f32 {
+    x + ui::sizes().map_or(DOCK_INSET, |_| LIST_INSET + style::INSET)
+}
+/// The list from its plate's left edge.
+const LIST_INSET: f32 = 8.0;
 /// A cost's square before the name: its side, how far down it sits, and the name after it.
 const COST_SQUARE: f32 = 4.0;
 const COST_SQUARE_Y: f32 = 10.0;
@@ -56,30 +64,49 @@ const COST_NAME_X: f32 = 8.0;
 const COST_LINE_SLACK: f32 = 32.0;
 /// A taller strip leaves the list at least this high.
 const MIN_LIST_H: f32 = 60.0;
-/// From one place in the page list to the next.
-const PAGE_STEP: f32 = 18.0;
 /// Between the foot's buttons, over and beside one another, and over them.
 const FOOT_GAP: f32 = 4.0;
 impl Columns {
     pub(crate) fn of(w: f32, h: f32) -> Self {
-        let side_w = style::CONTROL_W;
-        let gap = if w >= 560.0 { 16.0 } else { 8.0 };
-        let pw = (w - 16.0 - side_w - gap).min(432.0).floor();
-        let side_x = ((w - side_w - gap - pw) / 2.0).floor();
-        let px = side_x + side_w + gap;
-        // A short screen (a 720p window at scale 3) gives the margin to the list.
-        let side_y = if h >= style::TITLED { 24.0 } else { 8.0 };
-        let dock = [px, h - 8.0 - style::DOCK_H, pw, style::DOCK_H];
-        let plate = [px, side_y, pw, dock[1] - 4.0 - side_y];
-        let list_x = px + 8.0;
+        // A skinned sidebar includes its own padding. Keep the control column on
+        // the right independent of the width available to navigation.
+        let skinned = ui::sizes().is_some();
+        let pad = if skinned { LIST_INSET } else { 0.0 };
+        let side_w = if skinned && w < 400.0 {
+            96.0
+        } else {
+            style::CONTROL_W
+        };
+        let gap = if !skinned && w >= 560.0 { 16.0 } else { 8.0 };
+        let margin = if skinned && h >= style::TITLED {
+            16.0
+        } else {
+            8.0
+        };
+        let across = side_w + 2.0 * pad + gap;
+        let pw = (w - 2.0 * margin - across).min(432.0).floor();
+        let origin = ((w - across - pw) / 2.0).floor();
+        let side_x = origin + pad;
+        let px = origin + across;
+        let side_y = if !skinned && h >= style::TITLED {
+            24.0
+        } else {
+            margin
+        };
+        let dock = [px, h - margin - style::DOCK_H, pw, style::DOCK_H];
+        let gutter = if skinned { gap } else { 4.0 };
+        let plate = [px, side_y, pw, dock[1] - gutter - side_y];
+        let list_x = px + LIST_INSET;
         Self {
+            side_w,
+            pad,
             side_x,
             side_y,
             plate,
             dock,
             list_x,
             list_w: pw - 16.0 - style::SCROLLER_W - 2.0,
-            top: side_y + 30.0,
+            top: side_y + if skinned { 26.0 } else { 30.0 },
             bottom: plate[1] + plate[3] - 6.0,
             note_lines: NOTE_LINES,
         }
@@ -102,8 +129,8 @@ impl Columns {
         [
             self.side_x,
             self.side_y + 26.0,
-            style::CONTROL_W,
-            style::SEARCH_H,
+            self.side_w,
+            style::search_h(),
         ]
     }
     /// The search field's clear button, at its right end.
@@ -118,31 +145,46 @@ impl Columns {
     pub(crate) fn bar_x(&self) -> f32 {
         self.plate[0] + self.plate[2] - 8.0 - style::SCROLLER_W
     }
+    fn page_step(&self) -> f32 {
+        if self.pad == 0.0 {
+            return style::page_h()[1];
+        }
+        let available = self.button(1)[1] - FOOT_GAP - self.page_top();
+        (available / 6.0).floor().clamp(16.0, 23.0)
+    }
+    fn page_top(&self) -> f32 {
+        let [_, y, _, h] = self.search();
+        y + h + if self.pad > 0.0 { 6.0 } else { 14.0 }
+    }
     /// The `i`th place in the page list, under the search field: a page, or a line naming the
     /// pages under it.
     pub(crate) fn page(&self, i: usize) -> [f32; 4] {
         [
             self.side_x,
-            self.side_y + 56.0 + i as f32 * PAGE_STEP,
-            style::CONTROL_W,
-            16.0,
+            self.page_top() + i as f32 * self.page_step(),
+            self.side_w,
+            if self.pad > 0.0 {
+                self.page_step() - 1.0
+            } else {
+                style::page_h()[0]
+            },
         ]
     }
     /// How many places the page list has room for, from its first down to above Done,
     /// or above Undo where the foot has it (`over`).
     pub(crate) fn page_room(&self, over: bool) -> usize {
         let room = self.button(usize::from(over))[1] - FOOT_GAP - self.page(0)[1];
-        (room / PAGE_STEP).floor().max(0.0) as usize
+        (room / self.page_step()).floor().max(0.0) as usize
     }
     /// Done (`0`), and Undo over it (`1`): under the page list, level with the strip.
     pub(crate) fn button(&self, i: usize) -> [f32; 4] {
-        let foot = self.dock[1] + self.dock[3] - style::BUTTON_H;
+        let foot = self.dock[1] + self.dock[3] - self.pad - style::button_h();
         let y = if i == 0 {
             foot
         } else {
-            foot - FOOT_GAP - style::BUTTON_H
+            foot - FOOT_GAP - style::button_h()
         };
-        [self.side_x, y, style::CONTROL_W, style::BUTTON_H]
+        [self.side_x, y, self.side_w, style::button_h()]
     }
     /// A row's control column: its button, tick box or slider.
     pub(crate) fn track(&self) -> (f32, f32) {
@@ -177,7 +219,7 @@ impl Columns {
     }
     /// A row's whole width at `y`.
     pub(crate) fn row(&self, y: f32) -> [f32; 4] {
-        [self.list_x, y, self.list_w, style::ROW]
+        [self.list_x, y, self.list_w, style::row_h()]
     }
     /// The `index`th of `count` rows side by side on the line at `y`.
     pub(crate) fn slot(&self, y: f32, (index, count): (usize, usize)) -> [f32; 4] {
@@ -187,7 +229,7 @@ impl Columns {
             self.list_x + index as f32 * (width + SLOT_GAP),
             y,
             width,
-            style::ROW,
+            style::row_h(),
         ]
     }
 }

@@ -126,7 +126,7 @@ fn with_scene(f: impl FnOnce(&ParticleLevel)) {
 fn engine(parallel_min: usize, threads: usize) -> ParticleEngine {
     let mut engine = ParticleEngine::new(
         &ResourceSource::directory(std::path::PathBuf::new()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     engine.camera = [0.5, 298.0, 0.5];

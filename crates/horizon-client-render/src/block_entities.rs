@@ -353,6 +353,8 @@ pub enum Listed {
     /// Suspicious sand and gravel that may show an item: maps use them as terrain by the ten
     /// thousand, so those no one has brushed stay out. One lent out to be changed is listed
     /// whatever it holds, until [`BlockEntities::settle_brushables`].
+    /// Suspicious sand and gravel that was brushed (`hit_direction`, set by [`BlockEntities::brush`]).
+    /// A world can hold thousands that nobody has touched.
     Brushable,
     Shelf,
     /// A client ticks spawners, trial spawners and vaults near the player, and potent sulfur
@@ -1126,6 +1128,24 @@ impl BlockEntities {
     pub fn listed(&self, kind: Listed) -> impl Iterator<Item = (&Pos, &BlockEntity)> {
         self.listed[kind as usize]
             .iter()
+            .filter_map(|pos| Some((pos, self.map.get(pos)?)))
+    }
+    /// Those of [`Self::listed`] less than `radius` from `from`, by the corner of their block. Far
+    /// ones are never looked up: a world can hold thousands of one kind.
+    pub fn listed_near(
+        &self,
+        kind: Listed,
+        from: [f64; 3],
+        radius: f64,
+    ) -> impl Iterator<Item = (&Pos, &BlockEntity)> {
+        let near = move |pos: &&Pos| {
+            let [x, y, z] = [pos.0, pos.1, pos.2].map(f64::from);
+            let [dx, dy, dz] = [x - from[0], y - from[1], z - from[2]];
+            dx * dx + dy * dy + dz * dz < radius * radius
+        };
+        self.listed[kind as usize]
+            .iter()
+            .filter(near)
             .filter_map(|pos| Some((pos, self.map.get(pos)?)))
     }
     /// Takes the brushable blocks lent out since the last call off their list again, but for
@@ -3033,6 +3053,14 @@ mod tests {
         b.insert(q, campfire());
         b.get_or_insert_with(r, campfire);
         assert_eq!(listed(&b, Listed::Campfire), [q, r]);
+        let near = |from: [f64; 3]| {
+            let near = b.listed_near(Listed::Campfire, from, 64.0);
+            near.filter(|(pos, _)| **pos == q).count()
+        };
+        let [x, y, z] = [q.0, q.1, q.2].map(f64::from);
+        assert_eq!(near([x + 63.9, y, z]), 1);
+        assert_eq!(near([x + 64.0, y, z]), 0);
+        assert_eq!(near([x + 40.0, y + 40.0, z - 40.0]), 0);
         let (lease, taken) = b.take(&q).unwrap();
         assert_eq!(listed(&b, Listed::Campfire), [r]);
         b.put(lease, taken);

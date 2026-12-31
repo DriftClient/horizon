@@ -197,6 +197,7 @@ fn sidebar(c: &Value, w: i32, h: i32, atlas: &HudAtlas) -> Vec<GuiDraw> {
         &atlas.font,
         hud_layout::background_color(chat_only, opacity, 0.3),
         hud_layout::background_color(chat_only, opacity, 0.4),
+        true,
     )
 }
 

@@ -18,7 +18,7 @@ pub fn player_preview_quads(
     verts: Vec<horizon_client_render::render_geometry::Vertex>,
     gui: glam::Mat4,
     fire: Option<(f32, f32)>,
-    sprites: &std::collections::HashMap<String, horizon_client::hud::Rect>,
+    sprites: &horizon_client::hud::SpriteMap,
 ) -> Vec<PreviewQuad> {
     player_preview_quads_no_cull(verts, gui, fire, sprites, &[])
 }
@@ -30,7 +30,7 @@ pub fn player_preview_quads_no_cull(
     mut verts: Vec<horizon_client_render::render_geometry::Vertex>,
     gui: glam::Mat4,
     fire: Option<(f32, f32)>,
-    sprites: &std::collections::HashMap<String, horizon_client::hud::Rect>,
+    sprites: &horizon_client::hud::SpriteMap,
     no_cull: &[std::ops::Range<usize>],
 ) -> Vec<PreviewQuad> {
     let flame_start = verts.len();

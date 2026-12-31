@@ -139,6 +139,22 @@ pub fn hash_draws(draws: &[Draw]) -> u64 {
                 hash_i32(&mut h, *x1);
                 hash_i32(&mut h, *y1);
             }
+            Draw::Button {
+                label,
+                area,
+                active,
+                highlighted,
+                parts,
+            } => {
+                hash_u64(&mut h, 9);
+                hash_text(&mut h, label);
+                for i in area {
+                    hash_i32(&mut h, *i);
+                }
+                for v in [*active as u64, *highlighted as u64, *parts as u64] {
+                    hash_u64(&mut h, v);
+                }
+            }
             Draw::NoScissor => hash_u64(&mut h, 7),
             Draw::Tooltip { lines, x, y } => {
                 hash_u64(&mut h, 8);

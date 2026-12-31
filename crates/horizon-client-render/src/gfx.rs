@@ -742,6 +742,7 @@ pub use output::{DisplayReading, EffectiveOutput, FrameConfiguration, FrameReque
 
 pub mod block_grid;
 pub mod block_light;
+mod brought;
 mod custom_sky;
 mod displace;
 mod frame_policy;
@@ -876,6 +877,12 @@ pub use world_warp::WorldWarp;
 /// `apply_fog` mixes, and what a shader pack that fogs its stages itself reads
 /// (`Frame.fog_environment`, `fog_render`).
 pub(crate) fn fog_uniform(frame: &Frame) -> ([f32; 4], [f32; 4]) {
+    let fog = plain_fog_uniform(frame);
+    let open = sky_visible(frame) && !frame.end_sky && !frame.underwater;
+    if open { brought::fogged(fog) } else { fog }
+}
+
+fn plain_fog_uniform(frame: &Frame) -> ([f32; 4], [f32; 4]) {
     if let Some(f) = frame.fog {
         (
             f.color,
@@ -1157,6 +1164,8 @@ struct Overlay {
     msaa_depth: bool,
     /// The real frame, not frame generation's made one: the world icon grabs it.
     real: bool,
+    /// The part of the time since the last real frame that it shows.
+    share: f32,
     /// The game drew the first-person hand, in its own pass or at the end of the world's
     /// (`hand_in_world`), not a shader pack.
     hand_drawn: bool,
@@ -1289,6 +1298,8 @@ pub struct Renderer {
     /// The last frame went to the submit thread; whether the swapchain doesn't pace it
     /// ([`Self::unpaced`]). The next frame takes it in ([`Self::land_frame`]).
     deferred: Option<bool>,
+    /// Frames may go to the submit thread, if there is one.
+    submit_apart: bool,
     /// Set by the device's lost callback. wgpu reports nothing else when an
     /// operation fails on a lost device (no error scope sees it).
     device_lost: Arc<std::sync::atomic::AtomicBool>,
@@ -1371,6 +1382,9 @@ pub struct Renderer {
     depth_reset: wgpu::RenderPipeline,
     lines: wgpu::RenderPipeline,
     lines_secondary: wgpu::RenderPipeline,
+    /// The outline's depth alone, before its colour: of edges that cross only the nearest is
+    /// drawn, so a translucent outline is even.
+    lines_depth: wgpu::RenderPipeline,
     /// A resource pack's `core/rendertype_lines`, which draws the block outline in their place.
     core_lines: Option<core_lines::CoreLines>,
     core_text: Option<core_text::CoreText>,
@@ -1473,6 +1487,8 @@ pub struct Renderer {
     stars: stars::Stars,
     /// Custom sky layers (`crate::custom_sky`), and the frame's from the game.
     custom_sky: custom_sky::CustomSky,
+    /// The executable's passes.
+    brought: brought::Brought,
     custom_sky_draws: Vec<crate::custom_sky::Draw>,
     /// The glowing entities' outline (`LevelRenderer.entityOutlineTarget`).
     entity_outline: entity_outline::EntityOutline,
@@ -1837,6 +1853,9 @@ pub struct Renderer {
     /// Vanilla's menu background blur, made on first use.
     menu_blur: Option<crate::menu_blur::MenuBlur>,
     region_blur: Option<crate::menu_blur::MenuBlur>,
+    /// Sharpness, colours and motion blur of the world, made on first use.
+    picture: Option<crate::picture::PicturePass>,
+    motion_blur: Option<crate::motion_blur::MotionBlur>,
     /// `post_effect` chains, made on first use.
     post_effects: Option<crate::post_chain::PostEffects>,
     /// Where a screenshot's frame is drawn when the swapchain cannot be read back.
@@ -2391,6 +2410,7 @@ impl Renderer {
         let submit_thread = submit::wanted_for(info.backend);
         let latency_probe = crate::low_latency::Probe::from_env(&device);
         on_error.0 = None;
+        let brought = brought::Brought::new(&device, (frame_format, linear_light));
         Ok(Self {
             world_warp: None,
             msaa,
@@ -2431,6 +2451,7 @@ impl Renderer {
             reuse,
             queue: submit::Queue::new(queue, submit_thread),
             deferred: None,
+            submit_apart: true,
             device_lost,
             config,
             solid,
@@ -2473,6 +2494,7 @@ impl Renderer {
             dark_disc_after_solid: scene.dark_disc_after_solid,
             depth_reset: scene.depth_reset,
             lines: scene.lines,
+            lines_depth: scene.lines_depth,
             lines_secondary: scene.lines_secondary,
             core_lines: None,
             core_text: None,
@@ -2538,6 +2560,7 @@ impl Renderer {
             end_sky: end_sky::EndSky::default(),
             stars: scene.stars,
             custom_sky: scene.custom_sky,
+            brought,
             custom_sky_draws: Vec::new(),
             entity_outline: entities.entity_outline,
             hand_pipelines: Default::default(),
@@ -2740,6 +2763,8 @@ impl Renderer {
             hud: entities.hud,
             menu_blur: None,
             region_blur: None,
+            picture: None,
+            motion_blur: None,
             post_effects: None,
             readback: readback::Readback::default(),
             info,
@@ -2781,7 +2806,13 @@ impl Renderer {
     /// LevelRenderer.submitBlockOutline: the buffer holds `edges` per stroke, the black
     /// secondary stroke first when high contrast is on.
     #[horizon_mod_api_macros::replaceable]
-    fn draw_outline(&self, pass: &mut wgpu::RenderPass<'_>, edges: u32, high_contrast: bool) {
+    fn draw_outline(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        edges: u32,
+        high_contrast: bool,
+        joined: bool,
+    ) {
         pass.set_vertex_buffer(0, self.outline.slice(..));
         // Both strokes are LINES: a pack's rendertype_lines draws them.
         if let Some(lines) = &self.core_lines {
@@ -2796,6 +2827,12 @@ impl Renderer {
         if high_contrast {
             pass.set_pipeline(&self.lines_secondary);
             pass.draw(0..4, 0..edges);
+        } else if joined {
+            pass.set_pipeline(&self.lines_depth);
+            pass.draw(0..4, 0..edges);
+            pass.set_pipeline(&self.lines_secondary);
+            pass.draw(0..4, 0..edges);
+            return;
         }
         pass.set_pipeline(&self.lines);
         let first = if high_contrast { edges } else { 0 };

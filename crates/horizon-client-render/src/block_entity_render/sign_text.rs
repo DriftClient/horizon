@@ -49,6 +49,7 @@ pub(super) fn sign_text_calls(
     packed: u8,
     near: bool,
 ) -> Vec<TextCall> {
+    let _letters = horizon_hooks::letters::engine::in_world(SIGN_LETTERS);
     let line_height = data.line_height();
     let midpoint = (4.0 * line_height / 2.0).floor();
     let dark = 0xFF00_0000 | text.dark_color();
@@ -74,7 +75,11 @@ pub(super) fn sign_text_calls(
             Some(font) => font.glyph_styled(c, style),
             None => (scene.glyph)(c),
         };
-        g.advance + if style.is_bold() { g.offset } else { 0.0 }
+        let doubled = match scene.font {
+            Some(font) => font.doubles(c, style),
+            None => style.is_bold(),
+        };
+        g.advance + if doubled { g.offset } else { 0.0 }
     };
     let mut calls: Vec<TextCall> = Vec::with_capacity(text.lines.len());
     for i in 0..text.lines.len() {
@@ -155,8 +160,12 @@ pub const TEXT_OVER_OUTLINE: f32 = 0.05;
 /// geometry, but a shader pack needs the fill's depth mode within the block span.
 pub(crate) const SIGN_OFFSET: u32 = 1 << 30;
 
+/// The size letters on signs are made for, whatever the distance: signs keep their quads.
+const SIGN_LETTERS: f32 = 8.0;
+
 /// `TextFeatureRenderer.renderText`: NORMAL outline, POLYGON_OFFSET fill.
 pub(super) fn draw_text(scene: &Scene, call: &TextCall, out: &mut Vec<Vertex>) {
+    let _letters = horizon_hooks::letters::engine::in_world(SIGN_LETTERS);
     let paged = scene.font.is_some_and(Font::world_text_pages);
     let glyph = |c| {
         let Some(font) = scene.font else {
@@ -188,7 +197,16 @@ pub(super) fn draw_text(scene: &Scene, call: &TextCall, out: &mut Vec<Vertex>) {
     let white = scene
         .font
         .map(|font| (font.white(), if paged { font.page_white() } else { None }));
-    emit_text(&glyph, white, &call.run(), true, out);
+    let mut run = call.run();
+    let plain = Style {
+        bold: None,
+        ..call.style.clone()
+    };
+    let doubled = |font: &Font| call.text.chars().any(|c| font.doubles(c, &call.style));
+    if !scene.font.is_none_or(doubled) {
+        run.style = &plain;
+    }
+    emit_text(&glyph, white, &run, true, out);
 }
 
 /// A native mod's block entity draws its text in the shared atlas (`native_draw_text`).

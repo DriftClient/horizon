@@ -1411,7 +1411,13 @@ impl Renderer {
         };
         self.prepare_hand_pipelines(&mut encoder, &frame.world_primitives.pipelines);
         self.write_core_text(&pack, frame.hud, views.primary(), pose, jitter, fog_color);
-        let outline_edges = frame.outline.len().min(MAX_OUTLINE_EDGES as usize);
+        // A custom outline without edges (`Look::outline`'s clear colour) shows only its fill.
+        let edgeless = frame.look.outline.is_some_and(|(argb, _)| argb >> 24 == 0);
+        let outline_edges = if edgeless {
+            0
+        } else {
+            frame.outline.len().min(MAX_OUTLINE_EDGES as usize)
+        };
         if outline_edges > 0 {
             // The same per-line colour and pixel width layout as the gizmo lines. A high
             // contrast outline is two strokes: the black one first, the bright one after it.
@@ -1439,7 +1445,9 @@ impl Renderer {
                 stroke(0xff00_0000, 7.0 * scale, lines);
                 stroke(custom.unwrap_or(0xff57_ffe1), width * scale, lines);
             } else {
-                stroke(custom.unwrap_or(0x6600_0000), width * scale, lines);
+                // A width below zero asks the shader for round, joined ends.
+                let width = width * scale * if custom.is_some() { -1.0 } else { 1.0 };
+                stroke(custom.unwrap_or(0x6600_0000), width, lines);
             }
             self.uploads
                 .buffer(&mut encoder, &self.outline, 0, bytemuck::cast_slice(lines));
@@ -2152,6 +2160,20 @@ impl Renderer {
             (outline_base, outlined / 4),
             [self.config.width, self.config.height],
         );
+        self.brought.prepare(
+            &self.device,
+            &self.queue,
+            &brought::Now {
+                clip_from_place: jittered,
+                view: views.primary().posed_view(pose),
+                camera: frame.camera,
+                sun: Vec3::new(globals.sun[0], globals.sun[1], globals.sun[2]),
+                day: frame.sky.sky_light_factor,
+                size: [self.config.width, self.config.height],
+            },
+            !frame.title && frame.skybox && !frame.end_sky,
+            !frame.title && !frame.gui_only,
+        );
         self.custom_sky.prepare(
             &mut self.uploads,
             &mut encoder,
@@ -2761,6 +2783,7 @@ impl Renderer {
             || (taa && self.world_post.taa)
             || oit_on
             || native_render::needs().world_depth
+            || self.smears(frame)
             || fg;
         // The pack's program reads the vertices this frame's draws bind.
         let matching_layout = flat_frame == self.pack_terrain_flat;
@@ -2801,6 +2824,15 @@ impl Renderer {
         {
             cull.bind_depth(&self.device, world_depth);
         }
+        if self.blurs_motion(frame) {
+            let depth = keep_depth.then(|| world_depth.clone());
+            let format = self.output.frame.overlay_format;
+            self.motion_blur
+                .get_or_insert_with(|| crate::motion_blur::MotionBlur::new(&self.device, format))
+                .step(view_proj, frame.camera, depth);
+        } else {
+            self.motion_blur = None;
+        }
         // The hand draws right after the world, into its targets and over a reset depth, when
         // nothing runs between them (a scaled world's post pass, HDR's world copy, a native
         // mod's `world_drawn`, a pack's outline chain). `HAND_DEPTH_CLEARS_IN_A_PASS` says how the
@@ -2812,6 +2844,8 @@ impl Renderer {
             // Frame generation draws the hand over the real and the made frame after the world.
             && fg_frames.is_none()
             && !pack_outline
+            // Motion blur goes between them.
+            && !self.blurs_motion(frame)
             && !native_render::world_drawn_hooked();
         if oit_on && let Some(oit) = &mut self.oit {
             oit.prepare(
@@ -3087,6 +3121,7 @@ impl Renderer {
                 world_depth: false,
                 msaa_depth: false,
                 real: false,
+                share: 0.5,
                 hand_drawn: !pack_draws_hand,
                 hand_view_proj,
             };
@@ -3137,6 +3172,7 @@ impl Renderer {
             world_depth: scaled.is_none(),
             msaa_depth,
             real: true,
+            share: 1.0 / (1 + fg_made) as f32,
             hand_drawn: !pack_draws_hand,
             hand_view_proj,
         };

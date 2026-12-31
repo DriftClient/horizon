@@ -141,7 +141,14 @@ impl NamesHost for Game<'_> {
         super::entity_culling::at(pos)
     }
     fn hooks_name_marks(&self, m: &Mob, own: bool) -> Marks {
-        self.hooks_name_marks(m, own)
+        let mut marks = self.hooks_name_marks(m, own);
+        let id = if own {
+            self.remote.as_ref().map(|r| r.profile)
+        } else {
+            self.remote_player_uuid(m.id)
+        };
+        marks.badge = id.is_some_and(horizon_hooks::badges::is_drift_player);
+        marks
     }
     fn native_render_name_tag(
         &self,
@@ -250,3 +257,11 @@ impl Game<'_> {
 #[cfg(test)]
 #[path = "tests/name_tag_tests.rs"]
 mod name_tag_tests;
+
+impl Game<'_> {
+    pub(super) fn sight_scale(&self, camera: glam::DVec3, partial: f32) -> f32 {
+        let height = self.renderer.as_ref().map_or(720, |r| r.config.height);
+        let fov = self.fov_degrees(partial, camera.to_array()).to_radians();
+        height as f32 / 2.0 / (fov / 2.0).tan()
+    }
+}

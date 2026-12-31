@@ -2263,7 +2263,7 @@ mod tests {
         let run = |level: u8, camera: [f64; 3]| {
             let mut engine = ParticleEngine::new(
                 &crate::resource_source::ResourceSource::indexed(Default::default()),
-                &HashMap::new(),
+                &Default::default(),
                 &HashSet::new(),
             );
             engine.seed_randoms(5, 9, 0);
@@ -2402,7 +2402,7 @@ mod tests {
             let ctx = test_context(&world, &facts, &collision, &biomes, registry, &power);
             let mut engine = ParticleEngine::new(
                 &crate::resource_source::ResourceSource::directory(Path::new("").to_path_buf()),
-                &HashMap::new(),
+                &Default::default(),
                 &HashSet::new(),
             );
             engine.seed_randoms(5, 9, 0);
@@ -2508,7 +2508,7 @@ mod tests {
         let run = |record: bool| {
             let mut engine = ParticleEngine::new(
                 &crate::resource_source::ResourceSource::directory(Path::new("").to_path_buf()),
-                &HashMap::new(),
+                &Default::default(),
                 &HashSet::new(),
             );
             engine.seed_randoms(5, 9, 0);

@@ -25,11 +25,9 @@ impl<'a> SavedServerRow<'a> {
 
 /// The list's top and bottom and its rows' left edge (`getRowLeft`).
 pub(super) fn list_area(w: f32, h: f32) -> (f32, f32, f32) {
-    (
-        HEADER,
-        h - FOOTER,
-        (w / 2.0).floor() - (ROW_WIDTH / 2.0).floor(),
-    )
+    let shape = list_shape(w, h);
+    let left = (w / 2.0).floor() - (shape.width / 2.0).floor();
+    (shape.top, shape.bottom, left)
 }
 pub(super) fn lan_status() -> String {
     if crate::desktop::agent_session() {
@@ -60,8 +58,8 @@ pub(super) fn rows(servers: usize, lan: usize) -> impl Iterator<Item = Row> {
         .chain((0..lan).map(Row::Lan))
 }
 /// `contentHeight`: the rows and 4 pixels of padding.
-pub(super) fn content_height(servers: usize, lan: usize) -> f32 {
-    (servers + 1 + lan) as f32 * ROW_HEIGHT + 4.0
+pub(super) fn content_height(servers: usize, lan: usize, row: f32) -> f32 {
+    (servers + 1 + lan) as f32 * row + 4.0
 }
 /// The row under `(x, y)` (`getEntryAtPosition`), scrolled by `scroll`.
 pub(super) fn row_at(
@@ -72,10 +70,11 @@ pub(super) fn row_at(
     scroll: f32,
 ) -> Option<Row> {
     let (top, bottom, left) = list_area(size.0, size.1);
-    if y < top || y >= bottom || x < left || x >= left + ROW_WIDTH {
+    let shape = list_shape(size.0, size.1);
+    if y < top || y >= bottom || x < left || x >= left + shape.width {
         return None;
     }
-    let index = ((y - top - 2.0 + scroll.trunc()) / ROW_HEIGHT).floor();
+    let index = ((y - top - 2.0 + scroll.trunc()) / shape.row).floor();
     if index < 0.0 {
         return None;
     }
@@ -128,12 +127,17 @@ pub(super) fn ping_tooltip(
     scroll: f32,
     cursor: (f32, f32),
 ) -> Option<Text> {
+    // Their places are where vanilla draws them.
+    if horizon_hooks::title::engine::front("servers").is_some() {
+        return None;
+    }
     let Row::Server(i) = row_at(servers.len(), 0, cursor, size, scroll)? else {
         return None;
     };
     let (top, _, left) = list_area(size.0, size.1);
-    let x = left + 2.0 + ROW_WIDTH - 4.0 - 15.0;
-    let y = top + 4.0 - scroll.trunc() + i as f32 * ROW_HEIGHT;
+    let shape = list_shape(size.0, size.1);
+    let x = left + 2.0 + shape.width - 4.0 - 15.0;
+    let y = top + 4.0 + row_inset(shape.row) - scroll.trunc() + i as f32 * shape.row;
     if cursor.0 < x || cursor.0 >= x + 10.0 || cursor.1 < y || cursor.1 >= y + 8.0 {
         return None;
     }
@@ -166,6 +170,10 @@ pub(super) fn player_list_tooltip(
     cursor: (f32, f32),
     width: impl Fn(&Text) -> f32,
 ) -> Option<Vec<Text>> {
+    // Their places are where vanilla draws them.
+    if horizon_hooks::title::engine::front("servers").is_some() {
+        return None;
+    }
     let Row::Server(i) = row_at(servers.len(), 0, cursor, size, scroll)? else {
         return None;
     };
@@ -183,8 +191,9 @@ pub(super) fn player_list_tooltip(
         _ => return None,
     };
     let (top, _, left) = list_area(size.0, size.1);
-    let icon_x = left + 2.0 + ROW_WIDTH - 4.0 - 15.0;
-    let y = top + 4.0 - scroll.trunc() + i as f32 * ROW_HEIGHT;
+    let shape = list_shape(size.0, size.1);
+    let icon_x = left + 2.0 + shape.width - 4.0 - 15.0;
+    let y = top + 4.0 + row_inset(shape.row) - scroll.trunc() + i as f32 * shape.row;
     let w = width(&status).ceil();
     let x = icon_x - w - 5.0;
     if cursor.0 < x || cursor.0 >= x + w || cursor.1 < y || cursor.1 >= y + 8.0 {
@@ -235,6 +244,18 @@ pub(super) fn disconnected_layout(
     }
 }
 
+/// When the next attempt to join is, and which one it is.
+pub(super) fn retry_text(retry: &horizon_hooks::Reconnect) -> String {
+    crate::lang::tr(
+        horizon_hooks::Reconnect::TEXT_KEY,
+        &[
+            &retry.seconds_left(Instant::now()),
+            &retry.attempt,
+            &retry.attempts,
+        ],
+    )
+}
+
 /// `Component.getString` of a disconnect reason, in the language active now.
 ///
 /// A `Text` caches the spans of the language it was built under, so resolving it once — when the
@@ -245,7 +266,6 @@ pub(super) fn disconnected_layout(
 pub fn reason_plain(reason: &Text) -> String {
     reason_text(reason).plain()
 }
-
 /// [`reason_plain`] with the component's styles.
 pub(super) fn reason_text(reason: &Text) -> Text {
     match reason.source_component() {
@@ -324,11 +344,16 @@ impl Screen {
         };
         let size = (batch.width.ceil(), batch.height.ceil());
         let (top, bottom, _) = list_area(size.0, size.1);
+        let row = list_shape(size.0, size.1).row;
         let mut scroll = *scroll;
         scroll.clamp(
             top,
             bottom,
-            content_height(servers.len(), lan.games().len()),
+            content_height(
+                servers.len(),
+                lan.games().len(),
+                list_shape(size.0, size.1).row,
+            ),
         );
         let pings = pings.lock().unwrap();
         let mut lines = match ping_tooltip(servers, &pings, size, scroll.amount, cursor) {
@@ -400,7 +425,11 @@ impl Screen {
         let (w, h) = (batch.width, batch.height);
         let max = self.max_length();
         crate::widgets::begin_screen(|| self.narration());
-        crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
+        if !matches!(self, Self::List { .. })
+            || horizon_hooks::title::engine::front("servers").is_none()
+        {
+            crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
+        }
         phases(crate::screen_draw::RenderPhase::Background, batch);
         // GuiGraphicsExtractor.centeredText at width / 2: x - width(text) / 2.
         let centered = |batch: &mut HudBatch, text: &str, y: f32, color: u32| {
@@ -419,30 +448,41 @@ impl Screen {
                 ..
             } => {
                 let (w, h) = (w.ceil(), h.ceil());
+                // A front has drawn the heading and the rows' cards already.
+                let front = horizon_hooks::title::engine::front("servers").is_some();
+                let horizon_hooks::title::List {
+                    width: row_w,
+                    row: row_h,
+                    ..
+                } = list_shape(w, h);
                 let title = crate::lang::get_or("multiplayer.title", "Play Multiplayer");
                 // The header's StringWidget, centred in its 33 pixels.
                 let tw = HudBatch::text_width(atlas, &title);
                 let tx = ((w - tw.ceil()) / 2.0).floor();
-                batch.text(
-                    atlas,
-                    &title,
-                    tx,
-                    ((HEADER - 9.0) / 2.0).floor(),
-                    u32::MAX,
-                    true,
-                );
+                if !front {
+                    batch.text(
+                        atlas,
+                        &title,
+                        tx,
+                        ((HEADER - 9.0) / 2.0).floor(),
+                        u32::MAX,
+                        true,
+                    );
+                }
                 if *save_error {
                     // In the header, under the title: the list starts right below it.
                     centered(batch, &save_failure_message(), 22.0, rgba(255, 85, 85, 255));
                 }
                 let games = lan.games();
                 let (top, bottom, left) = list_area(w, h);
-                let content = content_height(servers.len(), games.len());
+                let content = content_height(servers.len(), games.len(), row_h);
                 let mut scroll = *scroll;
                 scroll.clamp(top, bottom, content);
                 // AbstractSelectionList.extractWidgetRenderState: background,
                 // the rows clipped to the list, separators, scrollbar.
-                crate::ui::list_background(batch, atlas, top, bottom, false);
+                if !front {
+                    crate::ui::list_background(batch, atlas, top, bottom, false);
+                }
                 let first = batch.vertices.len();
                 let pings = pings.lock().unwrap();
                 let icons = icons.lock().unwrap();
@@ -494,8 +534,8 @@ impl Screen {
                     rows(servers.len(), games.len())
                         .enumerate()
                         .map(move |(i, row)| {
-                            let y = start + i as f32 * ROW_HEIGHT;
-                            (i, row, [left, y, ROW_WIDTH, ROW_HEIGHT])
+                            let y = start + i as f32 * row_h;
+                            (i, row, [left, y, row_w, row_h])
                         })
                         .skip_while(move |&(_, _, [_, y, _, h])| y + h < top)
                         .take_while(move |&(_, _, [_, y, _, _])| y <= bottom)
@@ -507,10 +547,7 @@ impl Screen {
                         Row::Lan(k) => Some(servers.len() + k),
                         Row::LanHeader => None,
                     };
-                    if index.is_some()
-                        && y + ROW_HEIGHT / 2.0 > top
-                        && y + ROW_HEIGHT / 2.0 < bottom
-                    {
+                    if index.is_some() && y + row_h / 2.0 > top && y + row_h / 2.0 < bottom {
                         // The control socket's widget tree names the row.
                         let name = match row {
                             Row::Server(k) => servers[k].name.as_str(),
@@ -522,19 +559,19 @@ impl Screen {
                     }
                     // extractSelection: a white outline round black (the list
                     // has focus once a row is clicked).
-                    if index.is_some() && *selected == index {
-                        batch.fill(atlas, left, y, ROW_WIDTH, ROW_HEIGHT, u32::MAX);
+                    if !front && index.is_some() && *selected == index {
+                        batch.fill(atlas, left, y, row_w, row_h, u32::MAX);
                         batch.fill(
                             atlas,
                             left + 1.0,
                             y + 1.0,
-                            ROW_WIDTH - 2.0,
-                            ROW_HEIGHT - 2.0,
+                            row_w - 2.0,
+                            row_h - 2.0,
                             rgba(0, 0, 0, 255),
                         );
                     }
                     // Entry content: 2 pixels in from the row.
-                    let (cx, cy) = (left + 2.0, y + 2.0);
+                    let (cx, cy) = (left + 2.0, y + 2.0 + row_inset(row_h));
                     match row {
                         Row::Server(k) => {
                             let server = &servers[k];
@@ -585,7 +622,7 @@ impl Screen {
                             };
                             for (n, line) in atlas
                                 .font
-                                .split(&motd, ROW_WIDTH - 4.0 - 32.0 - 2.0)
+                                .split(&motd, row_w - 4.0 - 32.0 - 2.0)
                                 .iter()
                                 .take(2)
                                 .enumerate()
@@ -599,7 +636,7 @@ impl Screen {
                                     true,
                                 );
                             }
-                            let icon_x = cx + ROW_WIDTH - 4.0 - 15.0;
+                            let icon_x = cx + row_w - 4.0 - 15.0;
                             batch.sprite_scaled(atlas, &sprite, icon_x, cy, 10.0, 8.0, u32::MAX);
                             let sw = atlas.font.width_text(&status).ceil();
                             batch.text_styled(
@@ -640,7 +677,7 @@ impl Screen {
                             // LANHeader's LoadingDotsWidget: the label, then
                             // the dots on its last line, both centred.
                             let label = lan_status();
-                            let middle = cx + ((ROW_WIDTH - 4.0) / 2.0).floor();
+                            let middle = cx + ((row_w - 4.0) / 2.0).floor();
                             let lw = HudBatch::text_width(atlas, &label).ceil();
                             let lx = middle - (lw / 2.0).floor();
                             let centre = lx + (lw / 2.0).floor();
@@ -695,11 +732,13 @@ impl Screen {
                         }
                     }
                 }
-                crate::ui::separators(batch, atlas, top, bottom, false);
+                if !front {
+                    crate::ui::separators(batch, atlas, top, bottom, false);
+                }
                 crate::ui::scrollbar(
                     batch,
                     atlas,
-                    left + ROW_WIDTH + 8.0,
+                    left + row_w + 8.0,
                     top,
                     bottom,
                     content,
@@ -871,12 +910,7 @@ impl Screen {
                     batch.text_styled(atlas, line, x, y, u32::MAX, true);
                 }
                 if let Some(r) = retry {
-                    let now = std::time::Instant::now();
-                    let text = crate::lang::tr(
-                        horizon_hooks::Reconnect::TEXT_KEY,
-                        &[&r.seconds_left(now), &r.attempt, &r.attempts],
-                    );
-                    centered(batch, &text, l.retry, rgba(170, 170, 170, 255));
+                    centered(batch, &retry_text(r), l.retry, rgba(170, 170, 170, 255));
                 }
             }
             Self::ConfirmLink { url, buttons, .. } => {

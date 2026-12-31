@@ -504,10 +504,12 @@ impl Settings {
             .parent()
             .map(|dir| crate::mod_list::ModList::load(&crate::logging::shared_dir(dir)))
             .unwrap_or_default();
+        let mut chosen = false;
         let mut settings = match fs::read(path) {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes);
                 extras.read_old_options(&extras_text, &text);
+                chosen = text.lines().any(|line| line.starts_with("lang:"));
                 let parsed = Self::parse(&text);
                 if horizon.api == crate::graphics::GraphicsApi::Auto {
                     horizon.api = parsed.horizon.api;
@@ -528,12 +530,18 @@ impl Settings {
                 ..Self::default()
             },
         };
+        if !chosen && let Some(language) = horizon_hooks::options::engine::default_language() {
+            settings.language = language;
+        }
         settings.better_grass = settings.extras.better_grass;
         // Horizon's own key bindings live in horizon-extras.txt, not in options.txt.
         let emote = settings.extras.emote_key.clone();
         settings.keys.set("key.emote", &emote);
         let fullbright = settings.extras.fullbright_key.clone();
         settings.keys.set("key.fullbright", &fullbright);
+        for (name, key) in settings.extras.registered_keys.clone() {
+            settings.keys.set(&name, &key);
+        }
         // The loaded set is the active one: `keybind` text components show its keys.
         settings.keys.sync_action_bindings();
         // `Options.load`: `sharePresence` decides what the friends service posts.
@@ -562,7 +570,7 @@ impl Settings {
                 self.simulation_distance,
                 self.graphics_preset,
                 self.fov,
-                if self.max_fps >= 260 {
+                if self.max_fps == 0 {
                     "unlimited".to_owned()
                 } else {
                     self.max_fps.to_string()
@@ -885,6 +893,12 @@ impl Settings {
             extras.better_grass = self.better_grass;
             extras.emote_key = self.keys.get("key.emote").to_owned();
             extras.fullbright_key = self.keys.get("key.fullbright").to_owned();
+            let registered = crate::keybinds::crate_mappings().iter();
+            extras.registered_keys = registered
+                .flat_map(|of| of.iter())
+                .filter(|of| !self.keys.is_default(of.0))
+                .map(|of| (of.0.to_owned(), self.keys.get(of.0).to_owned()))
+                .collect();
             if let Err(e) = extras.save(dir) {
                 log::warn!("Horizon: {} is not saved: {e}", crate::extras::FILE);
                 // A setting that moved there from options.txt has only its old line left.

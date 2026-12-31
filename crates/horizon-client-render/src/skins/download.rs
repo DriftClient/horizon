@@ -28,6 +28,7 @@ pub struct Downloader {
     failed: std::collections::HashMap<(Kind, String), std::time::Instant>,
     /// How long a failed texture download waits before it is tried again.
     retry_after: std::time::Duration,
+    ready_evictions: u64,
     /// The `states` keys, oldest first, so the oldest settled one can go ([`Bounds::states`]).
     state_order: std::collections::VecDeque<(Kind, String)>,
     /// The `resources` keys, oldest first ([`Bounds::resources`]).
@@ -95,6 +96,17 @@ impl Downloader {
     pub fn image(&self, location: &str) -> Option<&[u8]> {
         self.images.get(location).map(Vec::as_slice)
     }
+    /// The image of a skin the packs hold (`entity/player/wide/steve`), as [`Self::image`] gives
+    /// a downloaded one.
+    pub fn packed(&self, location: &str) -> Option<Vec<u8>> {
+        if !location.starts_with("entity/player/") {
+            return None;
+        }
+        let file = format!("assets/minecraft/textures/{location}.png");
+        let bytes = self.resource_root.read(&file).ok()?;
+        let (w, h, rgba) = crate::hud::decode_bytes(&bytes).ok()?;
+        resample_64(w, h, &rgba)
+    }
     /// Keeps a decoded image under `location` for the images read back later
     /// (a launcher's offline skin, which skips `queue`).
     pub fn remember_image(&mut self, location: &str, rgba: &[u8]) {
@@ -119,6 +131,7 @@ impl Downloader {
             resources: Default::default(),
             failed: Default::default(),
             retry_after: std::time::Duration::from_secs(60),
+            ready_evictions: 0,
             state_order: Default::default(),
             resource_order: Default::default(),
             in_flight: 0,
@@ -198,7 +211,9 @@ impl Downloader {
                 break;
             };
             if let Some(old) = self.state_order.remove(at) {
-                self.states.remove(&old);
+                if self.states.remove(&old) == Some(Download::Ready) {
+                    self.ready_evictions = self.ready_evictions.wrapping_add(1);
+                }
                 self.failed.remove(&old);
             }
         }
@@ -392,7 +407,12 @@ impl Downloader {
             && let Some(key) = self.state_order.remove(i)
         {
             self.states.remove(&key);
+            self.ready_evictions = self.ready_evictions.wrapping_add(1);
         }
+    }
+    /// Changes when a previously ready texture needs another lookup.
+    pub fn ready_evictions(&self) -> u64 {
+        self.ready_evictions
     }
     /// Skins that finished since the last call: texture id and 64x64 RGBA.
     pub fn take_ready(&mut self) -> Vec<(String, Vec<u8>)> {

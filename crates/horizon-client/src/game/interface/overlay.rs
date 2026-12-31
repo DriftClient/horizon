@@ -1,13 +1,15 @@
 //! Registered overlay screens (`horizon_hooks::screens`): drawn over the
-//! world, not pausing. The engine opens, closes and draws whichever screen
-//! is registered under the current `Screen::Overlay` id and forwards its
+//! world, not pausing, or over the title when one of its buttons opens it. The
+//! engine opens, closes and draws whichever screen is registered under the
+//! current `Screen::Overlay` id and forwards its
 //! trigger key, digits, Escape, clicks and trigger release to it; what the
 //! screen offers and does is the registering crate's.
 
 use super::*;
 
-use horizon_client::hud::{HudAtlas, HudBatch};
-use horizon_hooks::screens::{Canvas, Entry, Host, Key, OverlayScreen};
+use horizon_client::clipboard::EditShortcut;
+use horizon_client::hud::{HudAtlas, HudBatch, pictures::Picture, rgba};
+use horizon_hooks::screens::{Canvas, Edit, Entry, Host, Key, OverlayScreen, Pointer};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::PhysicalKey;
 
@@ -56,20 +58,22 @@ impl Game<'_> {
         if let Some(screen) = horizon_hooks::screens::engine::find(id) {
             screen.closed();
         }
+        self.overlay_image = None;
         self.audio.resume();
-        self.capture(true);
+        // Over the title the pointer stays free.
+        self.capture(self.title.is_none());
     }
 
-    fn trigger_key(screen: &'static dyn OverlayScreen) -> Option<KeyCode> {
-        screen.trigger().and_then(|m| {
-            horizon_client::keybinds::key_code(horizon_client::keybinds::KeyBinds::default_of(m))
-        })
+    fn trigger_key(&self, screen: &'static dyn OverlayScreen) -> Option<KeyCode> {
+        screen
+            .trigger()
+            .and_then(|m| horizon_client::keybinds::key_code(self.settings.keys.get(m)))
     }
 
     pub(in crate::game) fn overlay_key(&mut self, key: KeyCode) -> bool {
         if self.screen == Screen::Playing {
             for screen in horizon_hooks::screens::engine::all().iter().copied() {
-                if screen.enabled() && Self::trigger_key(screen) == Some(key) {
+                if screen.enabled() && self.trigger_key(screen) == Some(key) {
                     self.open_overlay_screen(screen);
                     return true;
                 }
@@ -79,7 +83,7 @@ impl Game<'_> {
         let Some(screen) = self.overlay_screen() else {
             return false;
         };
-        if Self::trigger_key(screen) == Some(key) {
+        if !screen.typing() && self.trigger_key(screen) == Some(key) {
             screen.key(Key::Trigger, self);
             return true;
         }
@@ -111,19 +115,71 @@ impl Game<'_> {
         match event {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
                 if let PhysicalKey::Code(k) = event.physical_key
-                    && self.settings.keys.translate(k) == Self::trigger_key(screen).map(Ok)
+                    && self.settings.keys.translate(k) == self.trigger_key(screen).map(Ok)
                 {
                     screen.trigger_released(self);
                     return true;
                 }
                 false
             }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } => {
-                screen.click(self);
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let Some(shortcut) = self.edit_shortcut(event) {
+                    let edit = match shortcut {
+                        EditShortcut::SelectAll => Edit::SelectAll,
+                        EditShortcut::Copy => Edit::Copy,
+                        EditShortcut::Cut => Edit::Cut,
+                        EditShortcut::Paste => Edit::Paste,
+                    };
+                    if let Some(text) = screen.edit(edit) {
+                        if edit == Edit::Paste {
+                            let text = self.clipboard.text();
+                            screen.typed(&text, self);
+                        } else {
+                            self.clipboard.set_text(&text);
+                        }
+                        return true;
+                    }
+                }
+                if let PhysicalKey::Code(key) = event.physical_key
+                    && let Some(name) = horizon_client::keybinds::key_name(key)
+                    && screen.pressed(name)
+                {
+                    return true;
+                }
+                if event.physical_key == PhysicalKey::Code(KeyCode::Backspace) {
+                    screen.key(Key::Backspace, self);
+                    return true;
+                }
+                if matches!(
+                    event.physical_key,
+                    PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter)
+                ) {
+                    screen.key(Key::Enter, self);
+                    return true;
+                }
+                match event.text.as_deref() {
+                    Some(text) if !text.is_empty() && !text.contains(char::is_control) => {
+                        screen.typed(text, self)
+                    }
+                    _ => false,
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let pointer = match (button, state) {
+                    (MouseButton::Left, ElementState::Pressed) => Pointer::LeftDown,
+                    (MouseButton::Left, ElementState::Released) => Pointer::LeftUp,
+                    (MouseButton::Right, ElementState::Pressed) => Pointer::RightDown,
+                    _ => return false,
+                };
+                screen.pointer(pointer, self.cursor.input(), self);
+                pointer == Pointer::LeftDown
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let notches = match delta {
+                    winit::event::MouseScrollDelta::LineDelta(_, y) => *y,
+                    winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+                };
+                screen.pointer(Pointer::Wheel(notches), self.cursor.input(), self);
                 true
             }
             _ => false,
@@ -148,15 +204,16 @@ impl Game<'_> {
             refresh_requested: false,
         };
         let cursor = self.cursor.input();
-        {
-            let mut canvas = OverlayCanvas {
-                game: self,
-                batch,
-                atlas: &self.gui.atlas,
-                cursor,
-            };
-            screen.draw(&mut canvas, &mut host);
-        }
+        let image = self.overlay_image.take();
+        let mut canvas = OverlayCanvas {
+            game: self,
+            batch,
+            atlas: &self.gui.atlas,
+            cursor,
+            image,
+        };
+        screen.draw(&mut canvas, &mut host);
+        self.overlay_image = canvas.image;
         if host.refresh_requested && host.pending.is_none() {
             horizon_hooks::screens::Host::refresh(self);
         }
@@ -197,6 +254,13 @@ struct OverlayCanvas<'g, 'a> {
     batch: &'a mut HudBatch,
     atlas: &'a HudAtlas,
     cursor: (f32, f32),
+    image: Option<std::sync::Arc<Picture>>,
+}
+
+/// `0xAARRGGBB`, as the screens give it, in the batch's order.
+fn colour(argb: u32) -> u32 {
+    let [a, r, g, b] = argb.to_be_bytes();
+    rgba(r, g, b, a)
 }
 
 impl Canvas for OverlayCanvas<'_, '_> {
@@ -209,11 +273,12 @@ impl Canvas for OverlayCanvas<'_, '_> {
     }
 
     fn quad(&mut self, points: [[f32; 2]; 4], argb: u32) {
-        self.batch.fill_quad(self.atlas, points, argb);
+        self.batch.fill_quad(self.atlas, points, colour(argb));
     }
 
     fn text(&mut self, x: f32, y: f32, text: &str, argb: u32, shadow: bool) {
-        self.batch.text(self.atlas, text, x, y, argb, shadow);
+        self.batch
+            .text(self.atlas, text, x, y, colour(argb), shadow);
     }
 
     fn text_key(&mut self, x: f32, y: f32, key: &str, argb: u32, shadow: bool) {
@@ -222,7 +287,7 @@ impl Canvas for OverlayCanvas<'_, '_> {
             &horizon_client::text::Text::translate(key, &[]),
             x,
             y,
-            argb,
+            colour(argb),
             shadow,
         );
     }
@@ -237,6 +302,42 @@ impl Canvas for OverlayCanvas<'_, '_> {
 
     fn key_width(&self, key: &str) -> f32 {
         HudBatch::text_width(self.atlas, &self.key_text(key))
+    }
+
+    fn scale(&self) -> f32 {
+        self.batch.scale
+    }
+
+    fn set_image(&mut self, width: u32, height: u32, rgba: &[u8]) {
+        if let Some(image) = Picture::from_rgba(width, height, rgba.to_vec()) {
+            self.image = Some(image);
+        }
+    }
+    fn share_image(&mut self, sheet: &horizon_hooks::pictures::Sheet<'_>) {
+        if let Some(image) = Picture::shared(sheet) {
+            self.image = Some(image);
+        }
+    }
+
+    fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32) {
+        if let Some(image) = &self.image {
+            self.batch.picture_quad(image, points, uv, colour(argb));
+        }
+    }
+
+    fn pane(&mut self, pane: &horizon_hooks::shaders::Pane) {
+        self.batch.pane(pane);
+    }
+
+    fn item(&mut self, id: &str, x: f32, y: f32, size: f32) {
+        if self.game.items().get(id).is_none() {
+            return;
+        }
+        let start = self.batch.vertices.len();
+        let stack = horizon_client::items::ItemStack::new(id, 1);
+        self.game.draw_item_model(self.batch, &stack, x, y);
+        self.batch
+            .scale_since(start, x, y, size / 16.0, size / 16.0);
     }
 
     fn background(&mut self) {

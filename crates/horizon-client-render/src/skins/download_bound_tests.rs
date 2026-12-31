@@ -151,6 +151,17 @@ fn the_states_keep_to_their_bound_and_drop_the_oldest() {
     assert_eq!(d.in_flight, 1);
 }
 
+#[test]
+fn only_dropping_a_ready_texture_invalidates_resolved_profiles() {
+    let mut d = super::Downloader::new(std::env::temp_dir());
+    d.bounds.states = 1;
+    d.set_state((Kind::Skin, "one".into()), Download::Failed);
+    d.set_state((Kind::Skin, "two".into()), Download::Ready);
+    assert_eq!(d.ready_evictions(), 0);
+    d.set_state((Kind::Skin, "three".into()), Download::Pending);
+    assert_eq!(d.ready_evictions(), 1);
+}
+
 /// A fetch that panics, as a decoder can on a body a server chose.
 fn panicking(_: &str) -> Option<Vec<u8>> {
     panic!("a fetch that panics, on purpose");

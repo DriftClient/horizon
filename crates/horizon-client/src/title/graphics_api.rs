@@ -140,6 +140,7 @@ impl Title {
             confirm_top(h, self.message_lines.get()) + 41.0 + self.message_lines.get() as f32 * 9.0;
         let cx = (w / 2.0).floor();
         let button = |x: f32, label: String, id: u8| Button {
+            h: 20.0,
             x,
             y,
             w: 150.0,

@@ -550,6 +550,7 @@ pub(super) fn buttons(
     editors_ready: bool,
 ) -> Vec<Button> {
     let b = |x: f32, y: f32, w: f32, label: String, enabled: bool, id: u8| Button {
+        h: 20.0,
         x,
         y,
         w,

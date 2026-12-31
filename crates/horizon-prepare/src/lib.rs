@@ -24,9 +24,11 @@ mod sounds;
 mod survival;
 mod worker;
 
-pub use check::{after_prepare, before_prepare, check, missing_extras, PREPARING, STAMP};
+pub use check::{
+    PREPARING, STAMP, after_prepare, before_prepare, check, check_version, missing_extras,
+};
 pub use files::{clone_link_or_copy, clone_or_copy};
-pub use sounds::{add_assets, fonts, languages, packs, panorama, sounds, BUILT_IN_PACKS};
+pub use sounds::{BUILT_IN_PACKS, add_assets, fonts, languages, packs, panorama, sounds};
 
 use pyjson::Value;
 use sha2::Digest;
@@ -1459,7 +1461,7 @@ fn extract_member(client: &mut Jar, name: &str, target: &Path) -> Result<(), Str
     // (`clone_link_or_copy`).
     match fs::remove_file(target) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!("{}: {e}", target.display()))
+            return Err(format!("{}: {e}", target.display()));
         }
         _ => {}
     }
@@ -1868,10 +1870,12 @@ mod tests {
                 read(&reports.join(name)).unwrap()
             );
         }
-        assert!(read_json(&root.join("items.json"))
-            .unwrap()
-            .get("minecraft:stone")
-            .is_some());
+        assert!(
+            read_json(&root.join("items.json"))
+                .unwrap()
+                .get("minecraft:stone")
+                .is_some()
+        );
         assert!(root.join("biome-parameters/overworld.json").is_file());
         // An extra file that can't be read is no reason to run the generator again.
         write(&root.join("biome-parameters/backup.json"), b"").unwrap();

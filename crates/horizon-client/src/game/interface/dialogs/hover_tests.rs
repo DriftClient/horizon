@@ -45,7 +45,7 @@ fn a_dialog_keeps_hover_tooltip_and_hand_cursor_under_overlaid_plain_text() {
             &mut game.gui.atlas.font,
             Font::load(
                 &horizon_assets::resource_source::ResourceSource::directory(root.clone()),
-                &std::collections::HashMap::new(),
+                &horizon_client::hud::SpriteMap::default(),
                 &[],
                 (4096, 1024),
                 (512, 512),

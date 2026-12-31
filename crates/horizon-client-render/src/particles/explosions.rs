@@ -179,14 +179,14 @@ impl ParticleEngine {
 mod tests {
     use super::*;
     use horizon_assets::resource_source::ResourceSource;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
 
     /// The debris one tick throws in air for a blast of 100 blocks at the
     /// camera whose block particles are smoke with these weights.
     fn debris(weights: &[u32]) -> usize {
         let mut engine = ParticleEngine::new(
             &ResourceSource::indexed(Default::default()),
-            &HashMap::new(),
+            &Default::default(),
             &HashSet::new(),
         );
         let particles: Vec<_> = weights

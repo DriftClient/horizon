@@ -18,7 +18,7 @@ pub struct ItemDisplayCache {
 /// renderer's static cache while submitting displays.
 pub struct ItemDisplayFrame<'a> {
     renderer: &'a ItemRenderer,
-    sprites: &'a HashMap<String, Rect>,
+    sprites: &'a crate::hud::SpriteMap,
     copies: FxHashMap<CopyKey, CopySource>,
 }
 
@@ -53,7 +53,7 @@ struct Inputs {
 impl<'a> ItemDisplayFrame<'a> {
     pub fn new(
         renderer: &'a ItemRenderer,
-        sprites: &'a HashMap<String, Rect>,
+        sprites: &'a crate::hud::SpriteMap,
         previous: ItemDisplayCache,
     ) -> Self {
         let copies = if previous.generation == renderer.generation() {

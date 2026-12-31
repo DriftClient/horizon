@@ -329,11 +329,10 @@ impl GraphicsApi {
 /// What the frame limiter does in the last half millisecond before a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Pacing {
-    /// Sleep the whole wait: no CPU spent spinning, a little less precise; frames
-    /// keep to a fixed grid of slots, so late wake-ups don't lower the frame rate.
+    /// Sleep the whole wait at ordinary caps; use a spin tail above 240 FPS.
     #[default]
     Efficient,
-    /// Vanilla's `FramerateLimiter`: sleep, then spin until the deadline.
+    /// Sleep, then spin until the frame deadline.
     Precise,
 }
 
@@ -1127,6 +1126,8 @@ pub struct Graphics {
     /// not `shaderPack`, which versions before the clean-room rewrite saved and which stays
     /// ignored.
     pub shader_pack: String,
+    /// [`Graphics::save_work`] had its turn (`workSaved`), so the player's choice stands.
+    pub work_saved: bool,
 }
 impl Default for Graphics {
     fn default() -> Self {
@@ -1189,6 +1190,7 @@ impl Default for Graphics {
             watchdog_driver: None,
             lost_drivers: Vec::new(),
             shader_pack: String::new(),
+            work_saved: false,
         }
     }
 }
@@ -1200,6 +1202,9 @@ impl Graphics {
         let mut g: Self = fs::read_to_string(dir.join(FILE))
             .map(|t| Self::parse(&t))
             .unwrap_or_default();
+        if horizon_hooks::options::engine::attached() {
+            g.save_work();
+        }
         let marker = dir.join(HDR_MARKER);
         if let Ok(text) = fs::read_to_string(&marker)
             && fs::remove_file(&marker).is_ok()
@@ -1213,6 +1218,20 @@ impl Graphics {
         }
         crate::lod::bake::set_client_limit(lod_disk_cache_limit_bytes(g.lod_disk_cache_mib));
         g
+    }
+    /// Turns on, once, what saves work and leaves the picture as it is, for an executable that
+    /// shows the options itself: a new player's, and one's whose file has none of it changed.
+    fn save_work(&mut self) {
+        if std::mem::replace(&mut self.work_saved, true) {
+            return;
+        }
+        let first = Self::default();
+        let parts = |g: &Self| (g.entity_culling, g.particle_culling);
+        if parts(self) != parts(&first) {
+            return;
+        }
+        self.entity_culling = EntityCullingMode::Asynchronous;
+        self.particle_culling = ParticleCullingMode::Asynchronous;
     }
     /// Whether HDR output is held back on a window whose graphics driver is `driver`
     /// (`gfx::output::window_driver`): the last start on it ended before HDR output
@@ -1265,6 +1284,8 @@ impl Graphics {
             let number = |d: u32| value.parse().unwrap_or(d);
             match key.trim() {
                 "preset" => g.preset = Preset::parse(value),
+                key if key.starts_with("blockEntityCache") && flag(false) => g.work_saved = true,
+                "workSaved" => g.work_saved = flag(false),
                 "lodDistance" => {
                     g.lod_distance = number(g.lod_distance).min(crate::lod::MAX_CHUNKS)
                 }
@@ -1477,6 +1498,9 @@ impl Graphics {
         }
         if let Some(driver) = &self.watchdog_driver {
             text += &format!("watchdogDriver:{driver}\n");
+        }
+        if self.work_saved {
+            text += "workSaved:true\n";
         }
         if self.lod_disk_cache_mib == LOD_DISK_CACHE_UNLIMITED_MIB {
             text += "lodDiskCacheMiB:unlimited\n";
@@ -1776,6 +1800,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn work_is_saved_once_unless_the_player_chose() {
+        let mut new = Graphics::default();
+        new.save_work();
+        assert_eq!(new.entity_culling, EntityCullingMode::Asynchronous);
+        assert_eq!(new.particle_culling, ParticleCullingMode::Asynchronous);
+        // Off again is the player's choice, and stays.
+        new.entity_culling = EntityCullingMode::Off;
+        new.particle_culling = ParticleCullingMode::Off;
+        let mut again = Graphics::parse(&new.serialize());
+        again.save_work();
+        assert_eq!(again.entity_culling, EntityCullingMode::Off);
+        assert_eq!(again.particle_culling, ParticleCullingMode::Off);
+        // So does what was chosen before there was this.
+        let mut chosen = Graphics::parse("blockEntityCacheBells:true\n");
+        chosen.save_work();
+        assert_eq!(chosen.particle_culling, ParticleCullingMode::Off);
+    }
+
     /// Today's marker names no driver: it holds whichever driver the window starts on first,
     /// and is that driver's from then on.
     #[test]
@@ -1883,6 +1926,7 @@ mod tests {
             lost_drivers: vec!["Vulkan 10de:25a9 NVIDIA GPU".into(), "Gl gpu".into()],
             watchdog_driver: Some("Dx12 10de:25a9 NVIDIA GeForce RTX 2050; ; 32.0.16.2124".into()),
             shader_pack: "Golden Hour".into(),
+            work_saved: true,
         };
         assert_eq!(Graphics::parse(&g.serialize()), g);
         // 4x MSAA replaces FXAA, TAA and its upscaling, in a file that names them too.

@@ -257,7 +257,7 @@ impl Game<'_> {
             (false, true) => "gui/sprites/widget/checkbox_highlighted",
             (false, false) => "gui/sprites/widget/checkbox",
         };
-        batch.sprite_scaled(atlas, sprite, x, y, BOX, BOX, u32::MAX);
+        ui::blit_sprite(batch, atlas, sprite, x, y, BOX, BOX, u32::MAX);
         batch.text_styled(
             atlas,
             &layout.label,

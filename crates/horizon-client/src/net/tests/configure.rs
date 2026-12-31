@@ -395,6 +395,19 @@ fn login_reason_valid_empty_components_stay_blank() {
 }
 
 #[test]
+fn a_login_reason_keeps_its_colours() {
+    let raw = r##"{"text":"","extra":[{"text":"Banned","color":"red"},{"text":" by "},{"text":"x","color":"#5554fe"}]}"##;
+    let text = Reason::component(raw, &Language::default()).text;
+    let shown = crate::text::Text::literal(&text).resolve_legacy();
+    assert_eq!(shown.plain(), "Banned by x");
+    let of = |word: &str| {
+        let span = shown.spans.iter().find(|span| span.text.contains(word));
+        span.and_then(|span| span.style.color)
+            .map(|rgb| rgb & 0xff_ffff)
+    };
+    assert_eq!((of("Banned"), of("x")), (Some(0xff5555), Some(0x5555ff)));
+}
+#[test]
 fn login_reason_array_component_preserves_translate_key() {
     let mut lang = Language::default();
     lang.insert(

@@ -390,7 +390,7 @@ impl Renderer {
         self.cube_submitted();
         if let Some(timer) = &mut self.gpu_timer {
             timer.submitted(&self.queue);
-            timer.collect(&self.device, &mut self.gpu_times);
+            timer.collect(&mut self.gpu_times);
         }
         self.pack_timing_submitted();
         if let Some(timer) = &mut self.own_timing {
@@ -529,10 +529,16 @@ impl Renderer {
         mut timing: Option<&mut pack_timing::PassTiming>,
     ) {
         let hud = surfaces.hud;
+        let behind = crate::pane::Behind {
+            device: &self.device,
+            queue: &self.queue,
+            frame: (!surfaces.layered && self.config.usage.contains(wgpu::TextureUsages::COPY_SRC))
+                .then_some(surfaces.target_texture),
+        };
         let size = [self.config.width, self.config.height];
         let mut drawn = range.start;
         for (run, strength) in hud.blur_regions(range.clone()) {
-            self.hud.draw_range(
+            self.hud.draw_with_panes(
                 encoder,
                 surfaces.hud_target,
                 surfaces.coverage,
@@ -541,6 +547,7 @@ impl Renderer {
                 size,
                 drawn..run.start,
                 timing.as_deref_mut(),
+                &behind,
             );
             drawn = run.end;
             if !self.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
@@ -603,7 +610,7 @@ impl Renderer {
                 }
             }
         }
-        self.hud.draw_range(
+        self.hud.draw_with_panes(
             encoder,
             surfaces.hud_target,
             surfaces.coverage,
@@ -612,6 +619,7 @@ impl Renderer {
             size,
             drawn..range.end,
             timing,
+            &behind,
         );
     }
     /// The world's depth for the post chains: the window's, or 4x MSAA's resolved one where it
@@ -670,6 +678,54 @@ impl Renderer {
         self.post_effects = Some(post);
         ran
     }
+    /// Motion blur is wanted on this frame, and can be drawn: not on HDR's layers, a menu or the
+    /// title.
+    pub(super) fn blurs_motion(&self, frame: &Frame) -> bool {
+        let picture = frame.look.picture;
+        (picture.blur > 0.0 || picture.smear > 0.0)
+            && self.config.usage.contains(wgpu::TextureUsages::COPY_SRC)
+            && !self.hdr.as_ref().is_some_and(|h| h.layered())
+            && !frame.title
+            && !frame.gui_only
+            && frame.menu_blur.is_none()
+    }
+    /// It reads the world's depth.
+    pub(super) fn smears(&self, frame: &Frame) -> bool {
+        self.blurs_motion(frame) && frame.look.picture.smear > 0.0
+    }
+    /// The motion blur that goes under the hand, or over it.
+    fn blur_motion(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &Frame,
+        target: &wgpu::TextureView,
+        texture: &wgpu::Texture,
+        overlay: &Overlay,
+        over_hand: bool,
+    ) {
+        if !self.blurs_motion(frame) {
+            return;
+        }
+        let Some(blur) = &mut self.motion_blur else {
+            return;
+        };
+        let mut onto = crate::motion_blur::Onto {
+            device: &self.device,
+            queue: &self.queue,
+            encoder,
+            frame: texture,
+            target,
+            size: [self.config.width, self.config.height],
+        };
+        let picture = frame.look.picture;
+        if !over_hand {
+            blur.smear(&mut onto, picture);
+        }
+        if over_hand == picture.blur_hand {
+            blur.trail(&mut onto, picture, overlay.share);
+        }
+    }
+
     /// What draws over the world, on the real frame and frame generation's made one:
     /// the hand, entity outlines, post effects, screen effects, the debug crosshair and
     /// the HUD. Returns the world icon's readback, taken on the real frame.
@@ -709,6 +765,7 @@ impl Renderer {
                 overlay,
                 timing.as_mut(),
             );
+        self.blur_motion(encoder, frame, view_target, target_texture, overlay, false);
         if overlay.hand_quads > 0 {
             let attachments = [Some(wgpu::RenderPassColorAttachment {
                 view: view_target,
@@ -929,6 +986,32 @@ impl Renderer {
             pass.set_vertex_buffer(0, self.debug_line_buffer.slice(..));
             let first = overlay.first_crosshair;
             pass.draw(0..4, first..first + overlay.crosshair);
+        }
+        // The world as the player wants it, under the HUD. Not over HDR's layers, which are put
+        // together later, nor on a menu or the title.
+        self.blur_motion(encoder, frame, view_target, target_texture, overlay, true);
+        let plain = horizon_hooks::look::Picture::default();
+        let mut wanted = frame.look.picture;
+        (wanted.blur, wanted.blur_hand) = (plain.blur, plain.blur_hand);
+        (wanted.smear, wanted.smear_samples) = (plain.smear, plain.smear_samples);
+        let can =
+            self.config.usage.contains(wgpu::TextureUsages::COPY_SRC) && !layered && !frame.title;
+        if can && wanted != plain {
+            let format = self.output.frame.overlay_format;
+            let device = &self.device;
+            self.picture
+                .get_or_insert_with(|| crate::picture::PicturePass::new(device, format))
+                .apply(
+                    device,
+                    &self.queue,
+                    encoder,
+                    target_texture,
+                    view_target,
+                    [self.config.width, self.config.height],
+                    wanted,
+                );
+        } else {
+            self.picture = None;
         }
         let wants_blur = frame
             .menu_blur

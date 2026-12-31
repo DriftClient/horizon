@@ -901,13 +901,13 @@ impl Game<'_> {
     }
     /// The title remains the no-level sentinel while a screen of the game's own
     /// or a mod's own screen covers it: debug options, a link confirmation asked
-    /// from the options, or a mod screen. Only UI dispatch ignores it; world
+    /// from the options, a mod screen or a registered overlay. Only UI dispatch ignores it; world
     /// loading and simulation still see it.
     pub(super) fn title_input_active(&self) -> bool {
         self.title.is_some()
             && !matches!(
                 self.screen,
-                Screen::DebugOptions | Screen::ConfirmLink | Screen::Mod
+                Screen::DebugOptions | Screen::ConfirmLink | Screen::Mod | Screen::Overlay(_)
             )
     }
     /// `EditBox.keyPressed` on the title screens' caret fields: Backspace,

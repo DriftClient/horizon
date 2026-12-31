@@ -5,6 +5,22 @@ impl Game<'_> {
     pub(super) fn apply_login_packet(&mut self, p: play::Login) -> Result<()> {
         // Another login takes the level it had.
         self.tell_client_level_entities_leave();
+        let seat = horizon_hooks::seat();
+        horizon_hooks::policy::engine::reset(seat);
+        if let Some((channel, data)) = horizon_hooks::policy::engine::hello() {
+            self.send(S::CustomPayload(
+                horizon_protocol::packets::configuration::CustomPayload {
+                    channel: "minecraft:register".to_owned(),
+                    data: channel.as_bytes().to_vec(),
+                },
+            ));
+            self.send(S::CustomPayload(
+                horizon_protocol::packets::configuration::CustomPayload {
+                    channel: channel.to_owned(),
+                    data: data.to_vec(),
+                },
+            ));
+        }
         // A client's parts, from the tags it plays with.
         if let Err(e) = self.bind_parts() {
             log::warn!("Horizon: {e}");

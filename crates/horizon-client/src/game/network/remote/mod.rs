@@ -557,9 +557,18 @@ pub(super) struct StoredTextures {
     pub(super) textures: horizon_client::skins::Textures,
     /// The property's `(value, signature)` as the server sent it, when the
     /// entry came from a player-info property.
-    pub(super) property: Option<(String, Option<String>)>,
+    pub(super) property: Option<SkinProperty>,
     /// `textures.signed` was settled against the property keys.
     pub(super) verified: bool,
+}
+/// A `textures` property: its value and signature.
+type SkinProperty = (String, Option<String>);
+/// Which of them a property key vouches for.
+type SkinAnswers = HashMap<SkinProperty, bool>;
+
+fn property_signed((value, signature): &SkinProperty, keys: &[RsaPublicKey]) -> bool {
+    horizon_client::skins::verify_property(value, signature.as_deref(), keys)
+        == horizon_client::skins::Signature::Signed
 }
 /// The signed-in account's `/minecraft/profile` fetch.
 #[derive(Default)]
@@ -859,12 +868,14 @@ pub(super) struct Remote {
     /// `ClientSuggestionProvider.customCompletionSuggestions`: the extra chat
     /// completions this server sent (ClientboundCustomChatCompletionsPacket).
     custom_completions: std::collections::BTreeSet<String>,
-    players: HashMap<u128, String>,
+    pub(super) players: HashMap<u128, String>,
     /// `ClientPacketListener.playerInfoMap` as player-list entries, and which of them are listed.
     pub(in crate::game) tab_players: HashMap<u128, horizon_client::tab_list::TabPlayer>,
     /// Each listed profile's unpacked `textures` property, with its raw
     /// property for signature verification.
     skin_textures: HashMap<u128, StoredTextures>,
+    /// Signatures a worker is checking (`settle_skin_signatures`).
+    skin_checks: Option<std::sync::mpsc::Receiver<SkinAnswers>>,
     /// Active skin and cape from the services profile when the server sent none.
     own_profile: OwnProfile,
     /// The skin texture each profile's players show, once its download is ready.
@@ -875,6 +886,7 @@ pub(super) struct Remote {
     /// alongside `skins` so `listed_player_skins` reads the model the game
     /// draws, not the textures property.
     skin_slim: std::collections::HashSet<u128>,
+    pub(in crate::game) skin_cache: skins::SkinCache,
     skins_revision: u64,
     published_skins: Option<(usize, u128, u64, u64)>,
     listed: std::collections::HashSet<u128>,
@@ -2485,6 +2497,10 @@ pub(super) struct DetachedMenu {
 }
 
 impl Remote {
+    /// The name the player list has for a player.
+    pub(in crate::game) fn tab_name(&self, uuid: &u128) -> Option<String> {
+        Some(self.tab_players.get(uuid)?.name.to_string())
+    }
     pub(in crate::game) fn state_id_for(&self, container: i32) -> i32 {
         if container == 0 {
             self.inventory_state_id
@@ -2590,43 +2606,74 @@ impl Remote {
             .filter(|id| **id != self.profile)
             .count()
     }
-    /// The services' profile-property keys when they have settled, else
-    /// `None`: while pending or missing, no remote `textures` property
-    /// verifies — authlib's empty key set makes every signature invalid,
-    /// and a secure lookup then shows the default skin.
-    pub(super) fn settled_property_keys(&self) -> Option<Vec<RsaPublicKey>> {
-        match &*self.services_keys.lock().unwrap_or_else(|e| e.into_inner()) {
-            ServicesKeys::Ready(sets) => Some(sets.profile_property.clone()),
-            _ => None,
-        }
-    }
-    /// The profile-property keys to verify against now: the settled set, or
-    /// empty while pending or missing (which verifies nothing).
-    pub(super) fn property_keys(&self) -> Vec<RsaPublicKey> {
-        self.settled_property_keys().unwrap_or_default()
-    }
     /// Verifies each stored `textures` property once the services' keys
     /// have settled, so a property that arrived while they were pending
     /// counts signed only when a property key truly vouches for it.
+    ///
+    /// A signature takes long enough to check that a group of players coming
+    /// into view would hold up the frame, so a worker does it. Until it has
+    /// answered they are unsigned, as they are while the keys are pending.
     pub(super) fn settle_skin_signatures(&mut self) {
-        let Some(keys) = self.settled_property_keys() else {
-            return;
-        };
-        for stored in self
+        use std::sync::mpsc::TryRecvError;
+        let mut answers = SkinAnswers::new();
+        let mut inline = false;
+        if let Some(checking) = &self.skin_checks {
+            match checking.try_recv() {
+                Ok(checked) => answers = checked,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => inline = true,
+            }
+            self.skin_checks = None;
+        }
+        let mut stored = self
             .skin_textures
             .values_mut()
             .chain(self.level_player_textures.values_mut())
-        {
-            if stored.verified {
-                continue;
-            }
-            if let Some((value, signature)) = &stored.property {
-                stored.textures.signed =
-                    horizon_client::skins::verify_property(value, signature.as_deref(), &keys)
-                        == horizon_client::skins::Signature::Signed;
-            }
-            stored.verified = true;
+            .filter(|stored| !stored.verified)
+            .peekable();
+        if stored.peek().is_none() {
+            return;
         }
+        let keys = match &*self.services_keys.lock().unwrap_or_else(|e| e.into_inner()) {
+            ServicesKeys::Ready(sets) => sets.profile_property.clone(),
+            _ => return,
+        };
+        let mut wanted = Vec::new();
+        let mut settled = false;
+        for stored in stored {
+            stored.textures.signed = match &stored.property {
+                None => stored.textures.signed,
+                Some((_, None)) => false,
+                Some(property) => match answers.get(property) {
+                    Some(&signed) => signed,
+                    None if inline => property_signed(property, &keys),
+                    None => {
+                        wanted.push(property.clone());
+                        continue;
+                    }
+                },
+            };
+            stored.verified = true;
+            settled = true;
+        }
+        if settled {
+            self.skin_cache.invalidate();
+        }
+        if wanted.is_empty() {
+            return;
+        }
+        let (send, checking) = std::sync::mpsc::channel();
+        // Without a worker the sender is gone, and the next call checks them itself.
+        let _ = std::thread::Builder::new()
+            .name("Skin signatures".into())
+            .spawn(move || {
+                let check = |property: SkinProperty| {
+                    let signed = property_signed(&property, &keys);
+                    (property, signed)
+                };
+                let _ = send.send(wanted.into_iter().map(check).collect());
+            });
+        self.skin_checks = Some(checking);
     }
     /// `ClientPacketListener.enforcesSecureChat()`: `canValidateProfileKeys() &&
     /// serverEnforcesSecureChat`. None while the server enforces it and the services' keys are

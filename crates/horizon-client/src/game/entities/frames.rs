@@ -201,7 +201,7 @@ impl PreparedFrameCache {
         variant: usize,
         facing: usize,
         model: &FrameModel,
-        sprites: &std::collections::HashMap<String, horizon_client::hud::Rect>,
+        sprites: &horizon_client::hud::SpriteMap,
     ) -> &[PreparedFrameQuad] {
         self.variants[variant][facing].get_or_insert_with(|| {
             prepare_frame_quads(model, facing, frame_facing_rotations()[facing], sprites)
@@ -289,7 +289,7 @@ fn prepare_frame_quads(
     model: &FrameModel,
     facing: usize,
     rot: glam::DMat4,
-    sprites: &std::collections::HashMap<String, horizon_client::hud::Rect>,
+    sprites: &horizon_client::hud::SpriteMap,
 ) -> Vec<PreparedFrameQuad> {
     let step = frame_facing_step(facing);
     let mut out = Vec::with_capacity(model.len());

@@ -8,6 +8,7 @@ use loading_screen::{
     App, Loading, leave_fullscreen_after, missing_resources, run_event_loop, unclean_start_recovery,
 };
 use motion_ids::{motion_at, motion_block_entity};
+pub use packs::enable_background_pack_reloads;
 #[cfg(any(test, feature = "commands-bench", feature = "mob-tick-bench"))]
 use resource_load::load_resources;
 use resource_load::{
@@ -976,7 +977,7 @@ pub struct PackResources {
     block_registries: Arc<horizon_client::command::args::Registries>,
     render: Arc<RenderAssets>,
     context: Arc<WorkerContext>,
-    layer_names: Arc<HashMap<u32, String>>,
+    layer_names: Arc<horizon_client::fast_hash::FxHashMap<u32, String>>,
     /// Item definitions, baked item models and special renderers.
     item_renderer: Arc<horizon_client::item_render::ItemRenderer>,
     names: Arc<Names>,
@@ -1222,6 +1223,8 @@ impl FallingVertexCache {
     }
 }
 
+/// Where from, which way and how far a mob was looked for, and what [`Game::mob_hit`] says.
+
 struct Game<'a> {
     /// What ticking by regions keeps (`regions.rs`).
     regions: regions::RegionState,
@@ -1247,13 +1250,13 @@ struct Game<'a> {
     /// A pack reload staged on a worker (`LoadingOverlay`): the frame draws
     /// its progress and fades back to the screen after application.
     pack_reload: Option<packs::PackReload>,
-    /// A mod hid the reload overlay in `reload_overlay` on the last frame it
-    /// was consulted: the world or screen draws as usual and input stays
-    /// live until the reload applies. Cleared when a reload starts or applies.
+    /// Time of the last background renderer swap, until terrain returns.
+    reload_terrain: Option<Instant>,
+    /// Background mode or a mod keeps the world and input live during staging.
     reload_overlay_hidden: bool,
     /// Policy returned by `reload_overlay_v2` on the last frame it claimed.
     reload_overlay_v2_policy: Option<mod_api::ReloadOverlayReplacement>,
-    /// The hiding mod's draw for the frame being built, merged onto its HUD
+    /// The progress bar or a mod's draw for this frame, merged onto its HUD
     /// in `prepare_frame_hud`; taken there, so a frame that never reaches it
     /// drops it with the next frame's clear.
     reload_overlay_draw: Option<HudBatch>,
@@ -1613,6 +1616,8 @@ struct Game<'a> {
     hud_pass: horizon_client::gui_layers::HudPass,
     /// Where each HUD layer drew this frame and the last (`hud_layer_bounds`).
     hud_layers_drawn: horizon_client::gui_layers::LayerBounds,
+    /// How a presenter wants the layer that is being drawn.
+    hud_layer_look: Option<horizon_hooks::hud::LayerLook>,
     /// The mod block entities' view distances, asked of the parts once (`native_block_entity_draw`).
     mod_view_distances: std::cell::OnceCell<native_block_entity_draw::ViewDistances>,
     /// Per-state pre/post subscriptions for vanilla block entity renderers.
@@ -1897,6 +1902,8 @@ struct Game<'a> {
     level_up_sound: horizon_client::entities::LevelUpSound,
     /// The arm swing (`LivingEntity.SwingState`) and how many swings started.
     swing: horizon_client::first_person::SwingState,
+    /// The swing of a hit as `Look::paced_swing` shows it; nothing but pictures reads it.
+    paced_swing: horizon_client::first_person::SwingState,
     /// The first-person hand's drawing of the swing while a mod has a say in its duration
     /// (`first_person_swing_duration`): drawing only.
     drawn_swing: horizon_client::first_person::SwingState,
@@ -2133,6 +2140,12 @@ struct Game<'a> {
     dragon_model: Option<horizon_client::mobs::Part>,
     /// Map textures waiting for the next HUD batch to upload them.
     map_patches: Vec<horizon_client::font::Patch>,
+    /// The HUD presenter's picture (`horizon_hooks::hud::Stage::set_image`).
+    hud_image: Option<std::sync::Arc<horizon_client::hud::pictures::Picture>>,
+    /// The picture of the front that draws the pause menu.
+    front_image: std::cell::RefCell<Option<std::sync::Arc<horizon_client::hud::pictures::Picture>>>,
+    /// The open overlay screen's own picture (`horizon_hooks::screens::Canvas::set_image`).
+    overlay_image: Option<std::sync::Arc<horizon_client::hud::pictures::Picture>>,
     /// Client mods' dynamic textures (`native_dynamic_textures`): standalone GPU textures keyed
     /// by id, with pending commands and shared GPU store.
     dynamic_textures: horizon_client::hud::dynamic_textures::DynamicTextures,

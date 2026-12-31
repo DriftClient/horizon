@@ -122,6 +122,7 @@ pub const MOVED_KEYS: &[(&str, &[&str])] = &[
             "zoomLevel",
             "zoomSmooth",
             "zoomSensitivity",
+            "zoomScroll",
         ],
     ),
 ];
@@ -146,6 +147,14 @@ pub struct Extras {
     pub zoom_smooth: bool,
     /// Divide mouse turning by the zoom.
     pub zoom_sensitivity: bool,
+    /// Adjust active zoom magnification with the mouse wheel while holding the zoom key.
+    pub zoom_scroll: bool,
+    /// Allow holding or toggling [`Self::perspective_key`] to look around without turning the character.
+    pub perspective: bool,
+    /// A vanilla key name (`key.keyboard.left.alt`).
+    pub perspective_key: String,
+    /// `"hold"` or `"toggle"` activation for perspective freelook.
+    pub perspective_mode: String,
     /// Keep a scoped look's sideways screen speed near the poles: the yaw of a spyglass turn
     /// is scaled by `1/cos(pitch)`, capped at 8× (`spyglass_polar_look::yaw_scale`). Off by
     /// default: vanilla turns both axes at the same rate, and the maintainer decides whether
@@ -203,6 +212,8 @@ pub struct Extras {
     /// Fullbright's key (`key.fullbright`), kept here like `emote_key`: unbound by default, so
     /// the switch in the Video settings is the only way to it until a player picks a key.
     pub fullbright_key: String,
+    /// The changed keys of mappings other crates registered (`horizon_hooks::actions`).
+    pub registered_keys: Vec<(String, String)>,
     /// A new chat line slides in from the left while it fades in (`Chat::layout`).
     pub chat_animation: bool,
     /// The indicator bar at the left of a chat line (on by default, as vanilla).
@@ -268,6 +279,10 @@ impl Default for Extras {
             zoom_level: 4,
             zoom_smooth: true,
             zoom_sensitivity: true,
+            zoom_scroll: true,
+            perspective: true,
+            perspective_key: "key.keyboard.left.alt".into(),
+            perspective_mode: "hold".into(),
             spyglass_polar_look: false,
             lod_zoom_detail: true,
             fps: false,
@@ -291,6 +306,7 @@ impl Default for Extras {
             last_shader_pack: String::new(),
             emote_key: crate::keybinds::KeyBinds::default_of("key.emote").into(),
             fullbright_key: crate::keybinds::KeyBinds::default_of("key.fullbright").into(),
+            registered_keys: Vec::new(),
             chat_animation: false,
             chat_indicator: true,
             no_ai: false,
@@ -416,6 +432,14 @@ impl Extras {
                 }
                 "zoomSmooth" => e.zoom_smooth = flag(e.zoom_smooth),
                 "zoomSensitivity" => e.zoom_sensitivity = flag(e.zoom_sensitivity),
+                "zoomScroll" => e.zoom_scroll = flag(e.zoom_scroll),
+                "perspective" => e.perspective = flag(e.perspective),
+                "perspectiveKey" if value.starts_with("key.") => {
+                    e.perspective_key = value.to_owned()
+                }
+                "perspectiveMode" if value == "hold" || value == "toggle" => {
+                    e.perspective_mode = value.to_owned()
+                }
                 "spyglassPolarLook" => e.spyglass_polar_look = flag(e.spyglass_polar_look),
                 "lodZoomDetail" => e.lod_zoom_detail = flag(e.lod_zoom_detail),
                 "fps" => e.fps = flag(e.fps),
@@ -461,6 +485,10 @@ impl Extras {
                 "lastShaderPack" => e.last_shader_pack = untrimmed.to_owned(),
                 EMOTE_KEY if value.starts_with("key.") => e.emote_key = value.to_owned(),
                 FULLBRIGHT_KEY if value.starts_with("key.") => e.fullbright_key = value.to_owned(),
+                name if name.starts_with("key_") && value.starts_with("key.") => {
+                    let name = name.trim_start_matches("key_").to_owned();
+                    e.registered_keys.push((name, value.to_owned()));
+                }
                 "chatAnimation" => e.chat_animation = flag(e.chat_animation),
                 "chatIndicator" => e.chat_indicator = flag(e.chat_indicator),
                 horizon_core::no_ai::KEY => e.no_ai = flag(e.no_ai),
@@ -574,6 +602,13 @@ impl Extras {
         ));
         text.push_str(&format!("{EMOTE_KEY}:{}\n", self.emote_key));
         text.push_str(&format!("{FULLBRIGHT_KEY}:{}\n", self.fullbright_key));
+        text.push_str(&format!("zoomScroll:{}\n", bool_text(self.zoom_scroll)));
+        text.push_str(&format!("perspective:{}\n", bool_text(self.perspective)));
+        text.push_str(&format!("perspectiveKey:{}\n", self.perspective_key));
+        text.push_str(&format!("perspectiveMode:{}\n", self.perspective_mode));
+        for (name, key) in &self.registered_keys {
+            text.push_str(&format!("key_{name}:{key}\n"));
+        }
         text.push_str(&format!("shaderPackKey:{}\n", self.shader_pack_key));
         text.push_str(&format!("lastShaderPack:{}\n", self.last_shader_pack));
         self.pvp.serialize(&mut text);
@@ -1158,6 +1193,17 @@ mod tests {
             ..Extras::default()
         };
         assert!(Extras::parse(&on.serialize()).wheel_cycles_settings);
+    }
+
+    #[test]
+    fn perspective_mode_defaults_to_hold_and_round_trips() {
+        let mut e = Extras::default();
+        assert_eq!(e.perspective_mode, "hold");
+        e.perspective_mode = "toggle".into();
+        let parsed = Extras::parse(&e.serialize());
+        assert_eq!(parsed.perspective_mode, "toggle");
+        let invalid = Extras::parse("perspectiveMode:bogus\n");
+        assert_eq!(invalid.perspective_mode, "hold");
     }
 
     #[test]

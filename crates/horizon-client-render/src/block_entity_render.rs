@@ -213,7 +213,7 @@ pub struct Scene<'a> {
     /// `Level.getMaxY` (End gateway beams while spawning).
     pub max_y: i32,
     pub world: &'a World,
-    pub sprites: &'a HashMap<String, Rect>,
+    pub sprites: &'a crate::hud::SpriteMap,
     /// The packs' OptiFine emissive overlays of the sprites.
     pub emissive: &'a horizon_optifine::emissive::Emissive,
     /// Atlas sprites that contain a texel with fractional alpha. Static
@@ -386,7 +386,7 @@ struct SceneDefaults {
 
 #[cfg(test)]
 impl SceneDefaults {
-    fn scene<'a>(&'a self, world: &'a World, sprites: &'a HashMap<String, Rect>) -> Scene<'a> {
+    fn scene<'a>(&'a self, world: &'a World, sprites: &'a crate::hud::SpriteMap) -> Scene<'a> {
         Scene {
             camera: DVec3::new(2.25, 64.5, -3.75),
             spyglass_outline: false,
@@ -419,7 +419,7 @@ impl SceneDefaults {
     fn sign_scene<'a>(
         &'a self,
         world: &'a World,
-        sprites: &'a HashMap<String, Rect>,
+        sprites: &'a crate::hud::SpriteMap,
         glyph: &'a dyn Fn(char) -> Glyph,
     ) -> Scene<'a> {
         Scene {

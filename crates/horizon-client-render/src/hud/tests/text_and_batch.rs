@@ -694,6 +694,8 @@ fn container_origins_use_java_integer_division() {
             text_blocks: Vec::new(),
             item_pictures: Vec::new(),
             blur_at: 0,
+            pane_layer: 0,
+            pane_blur: 0.5,
             inline_profiles: Vec::new(),
             stock_hotbar_origin: None,
             dynamic_commands: Vec::new(),
@@ -728,6 +730,8 @@ fn reset_matches_fresh_batch_and_retains_buffer_capacity() {
     // Downstream callers can still construct `HudBatch` by struct literal using only
     // its original public fields.
     let literal = HudBatch {
+        pane_blur: 0.5,
+        pane_layer: 0,
         placement: None,
         pictures: Vec::new(),
         vertices: Vec::new(),

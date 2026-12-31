@@ -30,6 +30,7 @@ impl HudBatch {
         color: u32,
         shadow: bool,
     ) -> f32 {
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
         let mut scratch = HudGlyphScratch::new();
         self.text_with_scratch(atlas, text, x, y, color, shadow, &mut scratch)
     }
@@ -44,6 +45,7 @@ impl HudBatch {
         shadow: bool,
         scratch: &mut HudGlyphScratch,
     ) -> f32 {
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
         if !crate::lang::bidirectional() && text.is_ascii() {
             scratch.0.clear();
             let cursor = prepare_glyphs_plain_ascii(
@@ -54,7 +56,13 @@ impl HudBatch {
                 atlas.text_shaders.has_gui(),
                 &mut scratch.0,
             );
+            if crate::ui::menu_title(self, || text.to_owned(), [x, y, cursor - x, 9.0]) {
+                scratch.0.clear();
+                return cursor - x;
+            }
+            let start = self.vertices.len();
             self.emit_prepared_glyphs(atlas, &scratch.0, y, shadow, false, None);
+            self.menu_ink(start, [x, y]);
             scratch.0.clear();
             return cursor - x;
         }
@@ -76,7 +84,15 @@ impl HudBatch {
         color: u32,
         shadow: bool,
     ) -> f32 {
-        self.styled_text(
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
+        if crate::ui::menu_inked() {
+            let area = [x, y, atlas.font.width_text(text), 9.0];
+            if crate::ui::menu_title(self, || text.plain(), area) {
+                return area[2];
+            }
+        }
+        let start = self.vertices.len();
+        let width = self.styled_text(
             atlas,
             text,
             x,
@@ -86,7 +102,9 @@ impl HudBatch {
             false,
             None,
             atlas.text_shaders.has_gui(),
-        )
+        );
+        self.menu_ink(start, [x, y]);
+        width
     }
     /// [`Self::text_styled`] scaled by `scale` about `(x, y)`, as a pose scale
     /// about that point draws it: the glyphs and their shadow grow from the
@@ -103,6 +121,7 @@ impl HudBatch {
         shadow: bool,
         scale: f32,
     ) -> f32 {
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
         if !scale.is_finite() || scale <= 0.0 {
             return 0.0;
         }
@@ -124,7 +143,9 @@ impl HudBatch {
         shadow: bool,
         scratch: &mut HudGlyphScratch,
     ) -> f32 {
-        self.styled_text_into(
+        let shadow = shadow && PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) == 0;
+        let start = self.vertices.len();
+        let width = self.styled_text_into(
             atlas,
             text,
             x,
@@ -135,7 +156,9 @@ impl HudBatch {
             None,
             atlas.text_shaders.has_gui(),
             scratch,
-        )
+        );
+        self.menu_ink(start, [x, y]);
+        width
     }
     /// `text_styled` for text drawn in the world (`TextRenderable.render`
     /// with `flat` false): each quad's `depth` is its z in text units, the
@@ -297,6 +320,7 @@ impl HudBatch {
                     .iter()
                     .any(|glyph| glyph.custom_shadow.is_some_and(|color| color != 0)));
         let passes: &[bool] = if has_shadow { &[true, false] } else { &[false] };
+        self.vertices.reserve(glyphs.len() * passes.len() * 6);
         // ARGB.scaleRGB(color, 0.25): the default shadow colour.
         let shade = |c: u32| {
             let b = c.to_le_bytes();
@@ -638,6 +662,7 @@ pub(super) fn prepare_glyphs_ascii(
     let alpha = (color >> 24) as u8;
     let mut cursor = x;
     let mut previous = None;
+    glyphs.reserve(text.spans.iter().map(|span| span.text.len()).sum());
     for span in &text.spans {
         if span.text.is_empty() {
             continue;
@@ -648,7 +673,6 @@ pub(super) fn prepare_glyphs_ascii(
         let c = style.color.map_or(color, |rgb| {
             rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, alpha)
         });
-        let bold = style.is_bold();
         let italic = style.is_italic();
         let underline = style.underlined == Some(true);
         let strike = style.strikethrough == Some(true);
@@ -661,6 +685,7 @@ pub(super) fn prepare_glyphs_ascii(
         for (j, byte) in span.text.bytes().enumerate() {
             let ch = char::from(byte);
             let first = glyphs.is_empty() || (j == 0 && style_changed);
+            let bold = font.doubles(ch, style);
             let mut g = font.glyph_styled(ch, style);
             let page;
             if obfuscated && ch != ' ' {
@@ -779,7 +804,7 @@ pub(super) fn prepare_glyphs_general(
         let c = style.color.map_or(color, |rgb| {
             rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, alpha)
         });
-        let bold = object.is_none() && style.is_bold();
+        let bold = object.is_none() && font.doubles(ch, style);
         let drawn_glyph = page.map_or(g, |p| p.glyph);
         let advance = drawn_glyph.advance + if bold { drawn_glyph.offset } else { 0.0 };
         glyphs.push(PreparedGlyph {

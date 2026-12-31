@@ -76,7 +76,7 @@ pub fn only_hands(mob: &Mob) -> bool {
 /// What drawing hands away from the game reads.
 pub struct HandItems<'a> {
     pub renderer: &'a ItemRenderer,
-    pub sprites: &'a std::collections::HashMap<String, Rect>,
+    pub sprites: &'a crate::hud::SpriteMap,
     pub luminance: &'a Luminance,
     pub hdr_on: bool,
     /// The level's two diffuse lights.

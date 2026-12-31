@@ -5,7 +5,7 @@ pub(super) use horizon_client::hud_overlays::Titles;
 use horizon_client::{
     hud::HudBatch,
     hud_layout,
-    hud_overlays::HeldName,
+    hud_overlays::{self, HeldName},
     item_tooltip,
     text::{self, Text},
 };
@@ -34,7 +34,10 @@ impl Game<'_> {
         let font = &self.gui.atlas.font;
         let replaced = self.replaced_overlay_message();
         let titles = replaced.as_ref().unwrap_or(&self.titles);
-        let draws = titles.overlay_message(w, h, partial, font, background);
+        let mut draws = titles.overlay_message(w, h, partial, font, background);
+        if let Some(look) = &self.hud_layer_look {
+            hud_overlays::restyle(&mut draws, look);
+        }
         hud_layout::paint(batch, &self.gui.atlas, &draws);
     }
     /// `Hud.extractTitle`.
@@ -45,7 +48,10 @@ impl Game<'_> {
         let font = &self.gui.atlas.font;
         let replaced = self.replaced_title();
         let titles = replaced.as_ref().unwrap_or(&self.titles);
-        let draws = titles.title(w, h, partial, font, background);
+        let mut draws = titles.title(w, h, partial, font, background);
+        if let Some(look) = &self.hud_layer_look {
+            hud_overlays::restyle(&mut draws, look);
+        }
         hud_layout::paint(batch, &self.gui.atlas, &draws);
     }
     /// The action bar as `drawn_text` listeners have it drawn, while it shows and one listens.

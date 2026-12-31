@@ -66,6 +66,22 @@ const FOOTER: f32 = 60.0;
 const ROW_WIDTH: f32 = 305.0;
 
 const ROW_HEIGHT: f32 = 36.0;
+/// Where the list goes: vanilla's place unless a front has another.
+fn list_shape(w: f32, h: f32) -> horizon_hooks::title::List {
+    horizon_hooks::title::engine::front("servers").map_or(
+        horizon_hooks::title::List {
+            top: HEADER,
+            bottom: h - FOOTER,
+            width: ROW_WIDTH,
+            row: ROW_HEIGHT,
+        },
+        |front| front.list("servers", (w.ceil(), h.ceil())),
+    )
+}
+/// How far a row's content sits below its top in a row higher than vanilla's.
+fn row_inset(row: f32) -> f32 {
+    (row - ROW_HEIGHT) / 2.0
+}
 
 /// One saved server at its actual position in this frame's list.
 #[doc(hidden)]
@@ -229,8 +245,10 @@ impl DisconnectBack {
         }
     }
 }
+mod form;
 mod page;
 pub mod saved;
+pub(crate) use form::{FormField, FrontForm};
 
 /// `DisconnectedScreen`'s title: which of vanilla's listeners saw the connection end.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

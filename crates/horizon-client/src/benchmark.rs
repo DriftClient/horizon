@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::control::Request;
 
 mod autotune;
+mod full;
 mod sampler;
 pub use autotune::{WORLD_GENERATION_FILE, WORLD_PROGRESS_FILE, WORLD_SCENARIO, WorldGeneration};
 
@@ -115,6 +116,8 @@ pub enum Scenario {
     Travel,
     /// The flight with the switch's B applied, then its two values interleaved B A A B.
     Ab(&'static Switch),
+    /// Every flight, then what else a player meets: the sky, crowds, containers, particles.
+    Full,
     /// Three fixed graphics workloads for a local settings trial.
     Autotune { thorough: bool },
     /// Generates the settings trials' world out to a render distance and saves it.
@@ -126,6 +129,7 @@ impl Scenario {
         match name {
             "standard" => Ok(Scenario::Scenes(SCENES.to_vec())),
             "travel" => Ok(Scenario::Travel),
+            "full" => Ok(Scenario::Full),
             "autotune-quick" => Ok(Scenario::Autotune { thorough: false }),
             "autotune-thorough" => Ok(Scenario::Autotune { thorough: true }),
             name if name.starts_with(autotune::WORLD_SCENARIO) => name
@@ -187,6 +191,8 @@ pub struct Setup {
     pub set: Option<(String, String)>,
     /// `--profile`: record a .hzperf capture of the run and embed the report in it.
     pub profile: bool,
+    /// The render thread, for the functions it spends its time in (`--benchmark full`).
+    pub watched: Option<horizon_threads::hotspots::Watched>,
 }
 
 /// Starts the driver; the game quits when it is done, and the report's path is printed.
@@ -196,12 +202,31 @@ pub fn start(requests: Sender<Request>, setup: Setup) {
         .spawn(move || {
             let control = Control(requests);
             match run(&control, setup) {
-                Ok(path) => println!("Horizon: benchmark report {}", path.display()),
+                Ok(path) => {
+                    println!("Horizon: benchmark report {}", path.display());
+                    if let Err(e) = show(&control, &path) {
+                        eprintln!("Horizon: the benchmark's result is not shown: {e}");
+                    }
+                }
                 Err(e) => eprintln!("Horizon: benchmark failed: {e}"),
             }
             let _ = control.call("quit");
         })
         .expect("spawn the benchmark thread");
+}
+
+/// Opens the screen that shows the report, if a crate has one, and returns once it is closed.
+fn show(control: &Control, report: &Path) -> Result<(), String> {
+    let report = std::fs::read_to_string(report).map_err(|e| e.to_string())?;
+    let Some(id) = horizon_hooks::benchmark::engine::show(&report) else {
+        return Ok(());
+    };
+    control.call(&format!("overlay {id}"))?;
+    let open = control.call("status")?["screen"].clone();
+    while control.call("status")?["screen"] == open {
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
 }
 
 struct Control(Sender<Request>);
@@ -361,7 +386,7 @@ fn run(control: &Control, setup: Setup) -> Result<PathBuf, String> {
     let (repeats, warmup) = match scenario {
         Scenario::Travel => (HOLD_BLOCKS, None),
         Scenario::Ab(_) => (2 * PAIRS, Some(WARMUP_SECONDS)),
-        Scenario::Scenes(_) => (1, Some(SETTLE.as_secs_f64())),
+        Scenario::Scenes(_) | Scenario::Full => (1, Some(SETTLE.as_secs_f64())),
         Scenario::Autotune { thorough } => (autotune::repeats(thorough), None),
         Scenario::World { .. } => unreachable!("a world run returns before its report"),
     };
@@ -460,6 +485,7 @@ fn measure(
             }
         }
         Scenario::Travel => travel(control, report, steady)?,
+        Scenario::Full => full::measure(control, setup.watched.as_ref(), report, steady)?,
         Scenario::Autotune { thorough } => autotune::measure(control, *thorough, report, steady)?,
         Scenario::World { .. } => unreachable!("a world run returns before it measures"),
         Scenario::Ab(switch) => {
@@ -578,13 +604,29 @@ fn fly(
     pitch: f64,
     steady: &mut Vec<(Instant, Instant)>,
 ) -> Result<Frames, String> {
+    frames_of(
+        &flown(control, start, end, seconds, pitch, steady)?,
+        phase,
+        0,
+    )
+}
+
+/// The same with the reply as it is.
+fn flown(
+    control: &Control,
+    start: [f64; 3],
+    end: [f64; 3],
+    seconds: f64,
+    pitch: f64,
+    steady: &mut Vec<(Instant, Instant)>,
+) -> Result<Value, String> {
     let ([x, y, z], [ex, ey, ez]) = (start, end);
     let begin = Instant::now();
     let flight = control.call(&format!(
         "fly {x} {y} {z} {ex} {ey} {ez} {seconds} {pitch} raw"
     ))?;
     steady.push((begin, Instant::now()));
-    frames_of(&flight, phase, 0)
+    Ok(flight)
 }
 
 /// The frames of a `fly ... raw` or `bench ... raw` reply.
@@ -946,6 +988,7 @@ mod tests {
         ));
         assert!(Scenario::parse("autotune-world-1").is_err());
         assert!(matches!(Scenario::parse("travel"), Ok(Scenario::Travel)));
+        assert!(matches!(Scenario::parse("full"), Ok(Scenario::Full)));
         assert!(matches!(
             Scenario::parse("ab:gpu-culling"),
             Ok(Scenario::Ab(s)) if s.name == "gpu-culling"

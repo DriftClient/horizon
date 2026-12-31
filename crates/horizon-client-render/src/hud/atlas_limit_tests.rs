@@ -147,6 +147,6 @@ fn rune_letter_widths_survive_a_row_the_uv_cannot_hold() {
     // `A` (0x41) is the second cell of the fifth row of 8x8 cells.
     let (x, y) = (8 + 6, row + 4 * 8 + 7);
     pixels[((y * width + x) * 4 + 3) as usize] = 255;
-    let sprites = HashMap::from([("font/ascii_sga".to_owned(), sheet)]);
+    let sprites = crate::hud::SpriteMap::from_iter([("font/ascii_sga".to_owned(), sheet)]);
     assert_eq!(galactic_widths(&sprites, &pixels, width, height)[0x41], 7);
 }

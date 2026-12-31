@@ -1,7 +1,47 @@
 use super::*;
+
+/// The title's buttons as a front gets them.
+pub(super) fn front_buttons(
+    buttons: &[Button],
+    hover: impl Fn(&Button) -> bool,
+) -> Vec<horizon_hooks::title::FrontButton> {
+    buttons
+        .iter()
+        .map(|b| horizon_hooks::title::FrontButton {
+            id: b.agent_id.unwrap_or_default(),
+            label: b.label.clone(),
+            icon: b.icon.is_some(),
+            enabled: b.enabled,
+            hover: b.enabled && hover(b),
+            x: b.x,
+            y: b.y,
+            w: b.w,
+            h: b.h,
+        })
+        .collect()
+}
+
 impl Title {
     pub(super) fn buttons(&self, w: f32, h: f32) -> Vec<Button> {
         let mut buttons = self.raw_buttons(w, h);
+        let screen = match self.mode {
+            Mode::Main => Some("title"),
+            Mode::Select { .. } => Some("worlds"),
+            Mode::Multiplayer(crate::multiplayer::Screen::List { .. }) => Some("servers"),
+            Mode::Multiplayer(ref form) if form.front_fields((w, h)).is_some() => Some(form.id()),
+            _ => None,
+        };
+        if let Some(screen) = screen
+            && let Some(front) = self
+                .front_screen()
+                .and_then(horizon_hooks::title::engine::front)
+        {
+            let mut placed = front_buttons(&buttons, |_| false);
+            front.place(screen, &mut placed, (w.ceil(), h.ceil()));
+            for (button, at) in buttons.iter_mut().zip(placed) {
+                (button.x, button.y, button.w, button.h) = (at.x, at.y, at.w, at.h);
+            }
+        }
         if !self.removed_children.is_empty() {
             buttons.retain(|b| !self.is_child_removed(&self.child_id(b)));
         }
@@ -15,6 +55,7 @@ impl Title {
         }
         let (w, h) = (w.ceil(), h.ceil());
         let b = |x: f32, y: f32, w: f32, label: &str, enabled: bool, id: u8| Button {
+            h: 20.0,
             x,
             y,
             w,

@@ -408,6 +408,34 @@ fn an_added_button_takes_a_full_row_below_realms_only_while_it_shows() {
 }
 
 #[test]
+fn an_added_button_can_open_a_registered_screen() {
+    struct Own;
+    impl horizon_hooks::title::Button for Own {
+        fn label(&self) -> &'static str {
+            "example.own"
+        }
+        fn opens(&self) -> horizon_hooks::title::Opens {
+            horizon_hooks::title::Opens::Screen("example")
+        }
+    }
+    static BUTTON: Own = Own;
+    static REGISTERED: [&dyn horizon_hooks::title::Button; 1] = [&BUTTON];
+    let mut title = Title::new(
+        PathBuf::new(),
+        Path::new("/nonexistent/horizon-test-resources"),
+        "",
+    );
+    title.added_buttons_override = Some(&REGISTERED);
+    let (w, h) = (427.0, 240.0);
+    let buttons = title.buttons(w, h);
+    let added = buttons.iter().find(|b| b.id == ADDED_BUTTON_BASE).unwrap();
+    assert_eq!(
+        title.click(added.x + 100.0, added.y + 10.0, (w, h)),
+        (Action::Overlay("example"), true)
+    );
+}
+
+#[test]
 fn splash_selection_filters_the_forbidden_hash_and_has_no_fallback() {
     let hidden = "This message will never appear on the splash screen, isn't that weird?";
     assert_eq!(

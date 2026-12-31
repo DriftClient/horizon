@@ -101,6 +101,7 @@ pub mod mod_sprite_sources;
 pub mod model_library;
 pub mod models;
 pub mod monitor;
+mod motion_blur;
 pub mod native_emissive;
 pub mod options_file;
 pub mod options_fixes;
@@ -113,11 +114,16 @@ pub mod pack_tags;
 pub mod packs;
 pub mod pad_glyph;
 pub mod paged_maps;
+pub(crate) mod pane;
 pub mod par;
 pub mod particles;
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(target_os = "windows", target_arch = "x86_64")
+))]
 pub mod perf_capture;
 pub mod perf_gpu;
+pub mod picture;
 pub mod poi_sections;
 pub mod polytone_post;
 pub mod post_chain;

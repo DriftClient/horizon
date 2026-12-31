@@ -135,6 +135,7 @@ pub fn start_filtered(config: Config, include: impl Fn(&str) -> bool) -> io::Res
     let writer = thread::Builder::new()
         .name("horizon-profile".into())
         .spawn(move || {
+            #[cfg(target_os = "linux")]
             crate::heap_sample::ignore_this_thread();
             let cpu0 = sampler::thread_cpu_ns();
             let mut agg = Aggregate::new(slow_ns);
@@ -206,5 +207,5 @@ impl Session {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests;

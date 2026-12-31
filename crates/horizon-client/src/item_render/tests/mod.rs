@@ -829,7 +829,7 @@ fn items_posed_on_the_gpu_draw_what_the_cpu_draws() {
         })
         .collect();
     // Each sprite its own rect, so a run drawn with another's shows.
-    let mut sprites: HashMap<String, Rect> = HashMap::new();
+    let mut sprites: crate::hud::SpriteMap = Default::default();
     for (_, state) in &states {
         for layer in &state.layers {
             if let LayerGeometry::Quads(baked) = &layer.geometry {

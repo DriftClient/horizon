@@ -141,6 +141,7 @@ pub struct NameTag {
 /// Horizon) and a name tag style.
 #[derive(Clone, Copy, Default)]
 pub struct Marks {
+    pub badge: bool,
     pub mark: Option<Mark>,
     pub style: Option<TagStyle>,
     /// How high the cosmetics drawn on their body get above the neck, in model pixels: the tag

@@ -73,9 +73,9 @@ const ENTRY_GAP: f32 = 4.0;
 fn code_rect(cols: &Columns, y: f32) -> [f32; 4] {
     let (tx, tw) = cols.track();
     let sample = style::colour_sample(tx + tw, y);
-    let top = y + (style::ROW - style::CONTROL_H) / 2.0;
+    let top = y + (style::row_h() - style::control_h()) / 2.0;
     let left = sample[0] - ENTRY_GAP - ENTRY_W;
-    [left, top, ENTRY_W, style::CONTROL_H]
+    [left, top, ENTRY_W, style::control_h()]
 }
 /// An entry's text box, at the size its row draws it.
 fn entry_box(value: &str) -> ui::EditBox {
@@ -98,6 +98,7 @@ pub(crate) struct Shell<S: Screen> {
     pub(crate) touch_relative_drag: bool,
     /// How far the finger sat from the grabbed slider's position.
     touch_grab: Option<f32>,
+    editing: Option<(S::Row, ui::EditBox)>,
     focus: Option<Target<S::Page, S::Row>>,
     /// The focus came from this screen's keys, so it shows. A click only leaves it for the next
     /// key to go on from: a controller presses with a click and moves its own focus, which would
@@ -152,6 +153,7 @@ impl<S: Screen + Default> Default for Shell<S> {
             screen: S::default(),
             scroll: ui::Scroll::default(),
             dragging: None,
+            editing: None,
             touch_relative_drag: false,
             touch_grab: None,
             focus: None,
@@ -753,7 +755,10 @@ impl<S: Screen> Shell<S> {
         let cols = &view.cols;
         let mut placed = self.placed(view);
         let first = placed.find(|&(row, y)| {
-            row.live && row.value != Value::Note && y >= cols.top && y + style::ROW <= cols.bottom
+            row.live
+                && row.value != Value::Note
+                && y >= cols.top
+                && y + style::row_h() <= cols.bottom
         });
         first.map(|(row, y)| (Target::Row(row.id), cols.row(y)))
     }
@@ -813,6 +818,7 @@ impl<S: Screen> Shell<S> {
             .is_some_and(|b| self.waiting == Some(b.capture))
     }
     /// A row of the list at `y`; `pointer`: the cursor, while it is over the list.
+    #[allow(clippy::too_many_arguments)]
     fn draw_row(
         &self,
         batch: &mut HudBatch,
@@ -821,6 +827,7 @@ impl<S: Screen> Shell<S> {
         row: &Row<S::Row>,
         y: f32,
         pointer: Option<(f32, f32)>,
+        editing: Option<&mut (S::Row, ui::EditBox)>,
         segments: Option<&[[f32; 4]]>,
     ) {
         if let Some(slot) = row.slot {
@@ -835,7 +842,7 @@ impl<S: Screen> Shell<S> {
             let rect = cols.row(y);
             crate::widgets::record(&row.name, rect, false);
             crate::widgets::narratable(|| crate::widgets::Narratable::text(row.name.clone(), rect));
-            let ty = y + ((style::ROW - 8.0) / 2.0).floor();
+            let ty = y + ((style::row_h() - 8.0) / 2.0).floor();
             let name = Text::literal(style::fit(atlas, &row.name, rect[2] - 2.0 * style::INSET));
             batch.text_styled(
                 atlas,
@@ -906,6 +913,7 @@ impl<S: Screen> Shell<S> {
                 Value::Slider { position, .. } => Some(position),
                 _ => None,
             },
+            has_field: row.field.is_some(),
             live: row.live,
             inactive: row.why.is_some(),
             hover,
@@ -924,6 +932,20 @@ impl<S: Screen> Shell<S> {
             },
         };
         self::row(batch, atlas, cols, y, &view);
+        if let Some(raw) = row.field.as_deref() {
+            let frect = numeric_rect(cols, y);
+            let edit = editing.and_then(|(id, box_)| (*id == row.id).then_some(box_));
+            draw_field(
+                batch,
+                atlas,
+                frect,
+                raw,
+                edit,
+                row.live,
+                over(frect),
+                focused,
+            );
+        }
         if row.live && matches!(row.value, Value::Choice(_)) {
             crate::widgets::steps_value(target);
         }
@@ -961,6 +983,14 @@ impl<S: Screen> Shell<S> {
             style::ring(batch, atlas, well, style::accent());
         }
     }
+    fn commit_edit(&mut self, s: &mut Settings) -> Vec<Output> {
+        let Some((row_id, edit)) = self.editing.take() else {
+            return Vec::new();
+        };
+        let outputs = self.screen.set_field(s, row_id, edit.value.trim());
+        self.did(&outputs);
+        outputs
+    }
     /// The strip under the plate: the hovered or focused row's name and what it does; with none,
     /// what the open page holds.
     fn draw_dock(
@@ -974,7 +1004,7 @@ impl<S: Screen> Shell<S> {
     ) {
         let cols = &view.cols;
         let [x, y, w, _] = cols.dock;
-        let left = x + DOCK_INSET;
+        let left = dock_left(x);
         let top = y + DOCK_NAME_Y;
         let row = described.map(|i| &view.rows[i]);
         let why = row.and_then(|row| row.why.as_deref());
@@ -1015,6 +1045,14 @@ impl<S: Screen> Shell<S> {
             );
         }
         match row.and_then(|row| row.cost) {
+            // A skin writes the name as any other, and only the cost in its colour.
+            Some(cost) if ui::sizes().is_some() => {
+                let name = Text::literal(name.to_owned());
+                batch.text_styled(atlas, &name, left, top, style::WHITE, true);
+                let after = left + atlas.font.width_text(&name) + 6.0;
+                let cost = Text::literal(lang::get(cost.label())).with_color(cost.rgb());
+                batch.text_styled(atlas, &cost, after, top, style::WHITE, true);
+            }
             // Its cost in its colour, after a square of it.
             Some(cost) => {
                 let line = format!("{name} · {}", lang::get(cost.label()));

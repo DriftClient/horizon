@@ -7,7 +7,7 @@
 //! the parity fixture can compare them with the vanilla client.
 use crate::{
     font::Font,
-    hud_layout::{Blend, GuiDraw, WHITE},
+    hud_layout::{Blend, GuiDraw, PoseOp, WHITE},
     scoreboard::{Comp, NumberFormat, Objective, RenderType, Scoreboard, comp_text},
     text::Text,
 };
@@ -276,18 +276,26 @@ fn italic_root(c: &Comp) -> Comp {
     }
 }
 
+/// Full-width player mark, independent of server fonts and text components.
+pub const PLAYER_BADGE: &str = "drift/badge";
+pub const BADGE_WIDTH: i32 = 12;
+pub const BADGE_HEIGHT: i32 = 8;
+const BADGE_ADVANCE: i32 = BADGE_WIDTH + 2;
+
 /// `PlayerTabOverlay.getNameForDisplay`.
 pub fn name_for_display(p: &TabPlayer, board: &Scoreboard) -> Text {
     let spectator = p.game_mode == SPECTATOR;
-    let name = match &p.display_name {
-        Some(d) if spectator => return comp_text(&italic_root(d)),
-        Some(d) => return comp_text(d),
-        None => match board.players_team(&p.name) {
-            Some(team) => team.formatted_name(Text::literal(p.name.clone())),
-            None => Text::literal(p.name.clone()),
-        },
-    };
-    if spectator { name.italic() } else { name }
+    match &p.display_name {
+        Some(d) if spectator => comp_text(&italic_root(d)),
+        Some(d) => comp_text(d),
+        None => {
+            let base = match board.players_team(&p.name) {
+                Some(team) => team.formatted_name(Text::literal(p.name.clone())),
+                None => Text::literal(p.name.clone()),
+            };
+            if spectator { base.italic() } else { base }
+        }
+    }
 }
 
 /// `PlayerTabOverlay.extractPingIcon`'s sprite.
@@ -299,6 +307,28 @@ pub fn ping_sprite(latency: i32) -> &'static str {
         300..600 => "icon/ping_3",
         600..1000 => "icon/ping_2",
         _ => "icon/ping_1",
+    }
+}
+
+/// The latency as a number at the right of its column, in the colour of its bars.
+pub fn latency_number(latency: i32, [_, y, right, _]: [i32; 4], font: &Font) -> GuiDraw {
+    let text = if latency < 0 {
+        "?".to_owned()
+    } else {
+        latency.to_string()
+    };
+    GuiDraw::Text {
+        x: right - 1 - font.width(&text) as i32,
+        y,
+        color: match latency {
+            i32::MIN..=-1 => 0xFFAA_AAAA,
+            0..150 => 0xFF55_FF55,
+            150..300 => 0xFFFF_FF55,
+            300..600 => 0xFFFF_AA00,
+            _ => 0xFFFF_5555,
+        },
+        text: Text::literal(text),
+        shadow: true,
     }
 }
 
@@ -540,6 +570,7 @@ struct LayoutCache {
     footer: Option<Text>,
     language: Option<std::sync::Arc<crate::lang::Language>>,
     dimensions: (i32, bool, u32, u64),
+    badge_epoch: u64,
     latency: (i32, bool),
     flags: Vec<bool>,
     replaced: Option<TabTexts>,
@@ -554,6 +585,8 @@ impl std::fmt::Debug for LayoutCache {
     }
 }
 struct Entry {
+    badge: bool,
+    name_width: i32,
     name: Text,
     score: i32,
     formatted: Option<Text>,
@@ -620,6 +653,7 @@ impl TabList {
         );
         let language = crate::lang::current();
         let dimensions = (i.screen_width, i.online_mode, i.background, font.epoch());
+        let badge_epoch = horizon_hooks::badges::online_epoch();
         let flags: Vec<_> = i.players.iter().map(|p| (i.upside_down)(p.uuid)).collect();
         let valid = self.cache.as_ref().is_some_and(|c| {
             c.players == i.players
@@ -628,6 +662,7 @@ impl TabList {
                 && c.header == self.header
                 && c.footer == self.footer
                 && c.dimensions == dimensions
+                && c.badge_epoch == badge_epoch
                 && c.latency == latency
                 && c.flags == flags
                 && c.replaced.as_ref() == i.replaced
@@ -652,6 +687,7 @@ impl TabList {
                 footer: self.footer.clone(),
                 language,
                 dimensions,
+                badge_epoch,
                 latency,
                 flags,
                 replaced: i.replaced.cloned(),
@@ -747,8 +783,12 @@ impl TabList {
         let mut max_score = 0;
         let mut entries = Vec::with_capacity(players.len());
         for (p, (name, number)) in players.iter().zip(texts.rows) {
-            max_name = max_name.max(width(&name));
+            let badge = horizon_hooks::badges::is_drift_player(p.uuid);
+            let name_width = width(&name);
+            max_name = max_name.max(name_width + if badge { BADGE_ADVANCE } else { 0 });
             let mut entry = Entry {
+                badge,
+                name_width,
                 name,
                 score: 0,
                 formatted: None,
@@ -868,14 +908,36 @@ impl TabList {
                 );
                 xo += 9;
             }
+            // Keep the score and ping anchored to the row. Only a marked name
+            // advances past the sprite, even when a different row sets the width.
+            let name_x = if entry.badge {
+                out.push(sprite(PLAYER_BADGE, xo, yo, BADGE_WIDTH, BADGE_HEIGHT));
+                xo + BADGE_ADVANCE
+            } else {
+                xo
+            };
+            // The score starts after max_name. In a crowded list only the ping
+            // can be closer than that, even with a wide hearts objective.
+            let available = (slot_width - head - latency_width - BADGE_ADVANCE).max(1);
+            let fit = entry.badge && entry.name_width > available;
+            if fit {
+                let scale = available as f32 / entry.name_width as f32;
+                out.push(GuiDraw::Push(vec![
+                    PoseOp::Translate(name_x as f32, yo as f32 + 4.0 * (1.0 - scale)),
+                    PoseOp::Scale(scale, scale),
+                ]));
+            }
             let spectator = p.game_mode == SPECTATOR;
             out.push(GuiDraw::Text {
                 text: entry.name.clone(),
-                x: xo,
-                y: yo,
+                x: if fit { 0 } else { name_x },
+                y: if fit { 0 } else { yo },
                 color: if spectator { 0x90FF_FFFF } else { 0xFFFF_FFFF },
                 shadow: true,
             });
+            if fit {
+                out.push(GuiDraw::Pop);
+            }
             if let Some(objective) = i.objective.filter(|_| !spectator) {
                 let left = xo + max_name + 1;
                 let right = left + width_for_score;
@@ -1099,6 +1161,101 @@ mod tests {
         assert_eq!(row(&wide), row(&stock) + grown);
         inputs.replaced = None;
         assert_eq!(list.layout(&inputs, &font), stock);
+    }
+
+    #[test]
+    fn only_verified_rows_offset_their_rank_and_keep_the_badge_on_narrow_screens() {
+        let font = Font::metrics(&horizon_assets::resource_source::ResourceSource::directory(
+            std::path::PathBuf::from("missing-tab-test-resources"),
+        ));
+        let board = Scoreboard::default();
+        let mut players = [
+            TabPlayer::new(987654, "Alice"),
+            TabPlayer::new(987655, "Bob"),
+        ];
+        players[0].display_name =
+            Some(serde_json::json!({"text":"\u{e000} Alice","font":"server:ranks"}).into());
+        let mut inputs = TabInputs {
+            replaced: None,
+            players: &players,
+            board: &board,
+            objective: None,
+            screen_width: 400,
+            online_mode: true,
+            gui_ticks: 0,
+            background: 0,
+            upside_down: &|_| false,
+            mark: &|_| None,
+        };
+        let mut list = TabList::default();
+        let original = list.layout(&inputs, &font);
+        let names = |draws: &[GuiDraw]| {
+            draws
+                .iter()
+                .filter_map(|d| match d {
+                    GuiDraw::Text { text, x, .. } => Some((*x, text.clone())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = names(&original);
+        let narration = listed_names(&players, &board);
+        horizon_hooks::badges::configure(true, false, "");
+        horizon_hooks::badges::set_online([987654].into_iter().collect());
+        let draws = list.layout(&inputs, &font);
+        let after = names(&draws);
+        let badges = draws
+            .iter()
+            .filter_map(|d| match d {
+                GuiDraw::Sprite {
+                    sprite, x, w, h, ..
+                } if sprite == PLAYER_BADGE => Some((*x, *w, *h)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(badges, [(after[0].0 - 14, 12, 8)]);
+        assert_eq!(after[0].0, after[1].0 + 14);
+        assert_eq!(after[0].1, before[0].1);
+        assert_eq!(listed_names(&players, &board), narration);
+        inputs.screen_width = 96;
+        let narrow = list.layout(&inputs, &font);
+        let plain_x = names(&narrow)[1].0;
+        assert!(narrow.iter().any(|d| matches!(d, GuiDraw::Sprite {sprite, x, ..} if sprite == PLAYER_BADGE && *x == plain_x)));
+        assert_eq!(names(&narrow)[0].1, before[0].1);
+        assert!(narrow.iter().any(|d| matches!(d, GuiDraw::Push(ops) if matches!(ops.as_slice(), [PoseOp::Translate(x, _), PoseOp::Scale(s, _)] if *x == (plain_x + 14) as f32 && *s > 0. && *s < 1.))));
+        let mut crowded = players.to_vec();
+        crowded.extend((0..78).map(|id| TabPlayer::new(id, format!("TestPlayer{id:02}"))));
+        let mut crowded_inputs = TabInputs {
+            players: &crowded,
+            ..inputs
+        };
+        for width in [320, 480, 854] {
+            crowded_inputs.screen_width = width;
+            let crowded_draws = list.layout(&crowded_inputs, &font);
+            assert_eq!(names(&crowded_draws).len(), 80);
+            let mut row = 0;
+            let mut marked = false;
+            let mut marks = 0;
+            for draw in crowded_draws.iter() {
+                match draw {
+                    GuiDraw::Fill { x0, .. } => {
+                        row = *x0;
+                        marked = false;
+                    }
+                    GuiDraw::Sprite { sprite, x, .. } if sprite == PLAYER_BADGE => {
+                        assert_eq!(*x, row + 9);
+                        marked = true;
+                        marks += 1;
+                    }
+                    GuiDraw::Text { x, .. } if !marked => assert_eq!(*x, row + 9),
+                    _ => {}
+                }
+            }
+            assert_eq!(marks, 1);
+        }
+        horizon_hooks::badges::configure(false, false, "");
+        inputs.screen_width = 400;
+        assert_eq!(list.layout(&inputs, &font), original);
     }
 
     #[test]

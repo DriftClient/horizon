@@ -455,6 +455,7 @@ impl Game<'_> {
                     continue;
                 }
                 let start = out.len();
+                let drawn_on_gpu = None;
                 if let Some(state) = display.block {
                     // BlockModelResolver.update: model seed 42.
                     if self.block_model_vertices(state, 42, matrix, light, true, out) {
@@ -526,6 +527,10 @@ impl Game<'_> {
                     && let Some(rgb) = outline()
                 {
                     self.mark_outline(&out[start..], rgb);
+                    if let Some(first) = drawn_on_gpu {
+                        let color = horizon_client::mobs::render::abgr(rgb);
+                        self.skin_frame.borrow_mut().outline_since(first, color);
+                    }
                 }
                 self.mod_entity_post(camera, out);
             }
@@ -601,6 +606,7 @@ impl Game<'_> {
         let angles = self.display_camera_angles();
         let scale = self.view_scale();
         let background = self.settings.text_background(0.25);
+        let sight = self.sight_scale(camera, partial as f32) * text_display::UNIT;
         // Asked while the displays are still in place, for a mod that reads them.
         let replaced = mod_api::__private::listened(mod_api::HookId::DrawnText)
             .then(|| self.replaced_display_texts(camera, partial, scale));
@@ -618,6 +624,12 @@ impl Game<'_> {
                 // Out of view: its glyphs stay cached for when it comes back.
                 continue;
             }
+            let size = d
+                .scale
+                .iter()
+                .fold(0.0, |most: f32, side| most.max(side.abs()));
+            let away = position.distance(camera) as f32;
+            let _letters = horizon_hooks::letters::engine::in_world(sight * size / away);
             if let Some(text) = replaced.as_ref().and_then(|r| r.get(id)) {
                 d.text = text.clone();
                 if d.text.is_empty() {

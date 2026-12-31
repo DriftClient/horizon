@@ -222,8 +222,8 @@ fn copper_statue_renderer() -> BlockEntityRenderer {
     )
 }
 
-fn sprites(texture: &str) -> HashMap<String, Rect> {
-    HashMap::from([(
+fn sprites(texture: &str) -> crate::hud::SpriteMap {
+    crate::hud::SpriteMap::from_iter([(
         texture.to_owned(),
         Rect {
             u0: 0.125,
@@ -236,7 +236,7 @@ fn sprites(texture: &str) -> HashMap<String, Rect> {
     )])
 }
 
-fn sprite_atlas(textures: &[&str]) -> HashMap<String, Rect> {
+fn sprite_atlas(textures: &[&str]) -> crate::hud::SpriteMap {
     let count = textures.len() as f32;
     textures
         .iter()
@@ -983,7 +983,7 @@ fn closed_chest_cache_covers_all_materials_and_atlas_reloads() {
 
     // A resource reload may move the same sprite without changing block state.
     // Cached UVs must follow the new atlas rectangle.
-    let changed = HashMap::from([(
+    let changed = crate::hud::SpriteMap::from_iter([(
         "entity/chest/copper_oxidized".to_owned(),
         Rect {
             u0: 0.75,
@@ -1384,7 +1384,7 @@ fn a_scoping_first_person_camera_outlines_glowing_sign_text_from_afar() {
         ..Default::default()
     };
     let world = World::new(BlockStateId(0), 1);
-    let sprites = HashMap::new();
+    let sprites = crate::hud::SpriteMap::default();
     let glyph = |c: char| Glyph {
         rect: (c != ' ').then_some(Rect {
             u0: 0.0,
@@ -1946,7 +1946,7 @@ fn sign_text_revision_skips_recomparison_and_invalidates_on_edit_and_pack_reload
     let _ = world.block_entities.remove(&(5, 64, 0));
     assert_eq!(world.block_entities.sign_revision(), rev_initial);
 
-    let sprites = HashMap::new();
+    let sprites = crate::hud::SpriteMap::default();
     let glyph_reads = Cell::new(0u32);
     let beta_char_reads = Cell::new(0u32);
     let glyph = |c: char| {
@@ -2219,7 +2219,7 @@ fn a_kept_sign_leaves_its_buffer_out_of_view_and_follows_the_language() {
             ..Glyph::default()
         }
     };
-    let sprites = HashMap::new();
+    let sprites = crate::hud::SpriteMap::default();
     let defaults = SceneDefaults::default();
     let blocks = [([0, 64, 0], 0u32), ([10, 64, 0], 0u32)];
     let kept = |camera_x: f64, frame: u64, language: u64| {
@@ -2314,7 +2314,7 @@ fn a_sign_past_the_simple_distance_draws_no_text() {
         ..Default::default()
     };
     let world = World::new(BlockStateId(0), 1);
-    let sprites = HashMap::new();
+    let sprites = crate::hud::SpriteMap::default();
     let data = SignData {
         front: SignText {
             lines: ["far".into(), String::new(), String::new(), String::new()],

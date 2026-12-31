@@ -210,3 +210,25 @@ fn a_side_with_no_health_samples_says_so() {
         "profile-20261107-143204Z.hzperf: dedicated server, 4.0 s, Horizon 0.42.1 (1d63e0a5a3) release, Linux x86_64, 24 threads\nhealth  no health samples in this capture\n"
     );
 }
+
+#[test]
+fn a_product_build_label_is_not_prefixed_with_horizon() {
+    let start = Field::Start(Start {
+        side: CLIENT,
+        kind: Kind::Client as i32,
+        build: Some(Build {
+            version: "Example 0.2.4 (build 7, beta) · Horizon 0.1.0".into(),
+            profile: "release".into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let capture = read(vec![start, common::stop(CLIENT, 2.0)]);
+    let text = summarize(&capture, NAME, &SummaryOptions::default()).unwrap();
+    assert!(
+        text.starts_with(
+            "profile-20261107-143204Z.hzperf: client, 2.0 s, Example 0.2.4 (build 7, beta) · Horizon 0.1.0 release\n"
+        ),
+        "{text}"
+    );
+}

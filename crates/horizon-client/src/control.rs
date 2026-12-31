@@ -857,6 +857,8 @@ fn serve(stream: Stream, sender: &mpsc::Sender<Request>) {
 #[cfg(test)]
 mod tests;
 
+mod mouse_latency;
+
 /// Frame durations since the last reset, summarized like the Java recorder,
 /// with the CPU part of each frame and GPU times from timestamp queries.
 #[derive(Default)]
@@ -866,6 +868,7 @@ pub struct FrameStats {
     gpu: Vec<f32>,
     /// How old each frame's input was once drawn (`low_latency::Probe`).
     input_age: Vec<f32>,
+    mouse_latency: mouse_latency::MouseLatency,
     /// Milliseconds per frame phase (`PHASES`), one entry per rendered frame.
     phases: Vec<[f32; PHASES.len()]>,
     static_snapshot_rebuilds: u64,
@@ -920,6 +923,19 @@ impl FrameStats {
             self.cpu.push(millis);
         }
     }
+    /// Accepted local mouse movement, only while a benchmark is recording.
+    pub fn mouse_event(&mut self, at: Instant) {
+        self.mouse_latency.event(at);
+    }
+
+    pub fn mouse_turn(&mut self, at: Instant, moved: bool) {
+        self.mouse_latency.turn(at, moved);
+    }
+
+    pub fn mouse_frame_return(&mut self, at: Instant, drawn: bool) {
+        self.mouse_latency.frame_return(at, drawn);
+    }
+
     pub fn record_phases(&mut self, millis: [f32; PHASES.len()]) {
         if self.phases.len() < Self::LIMIT {
             self.phases.push(millis);
@@ -1043,6 +1059,7 @@ impl FrameStats {
         self.cpu.clear();
         self.gpu.clear();
         self.input_age.clear();
+        self.mouse_latency = Default::default();
         self.phases.clear();
         self.static_snapshot_rebuilds = 0;
         self.static_snapshot_bytes_built = 0;
@@ -1095,6 +1112,14 @@ impl FrameStats {
             "max_ms": sorted[n - 1],
             "cpu": percentiles(&self.cpu),
             "gpu": percentiles(&self.gpu),
+            "mouse_latency": {
+                "event_to_turn": percentiles(&self.mouse_latency.turn_ms),
+                "event_to_frame_return": percentiles(&self.mouse_latency.frame_ms),
+                "turn_samples": self.mouse_latency.turn_ms.len(),
+                "frame_samples": self.mouse_latency.frame_ms.len(),
+                "discarded_batches": self.mouse_latency.discarded,
+                "undrawn_batches": self.mouse_latency.undrawn,
+            },
             "input_age": percentiles(&self.input_age),
             "phases_avg_ms": self.phase_average(0.0),
             "slow_phases_avg_ms": slow_phases,

@@ -25,7 +25,7 @@ fn boss_bars_bottom_is_below_every_drawn_bar() {
         &horizon_assets::resource_source::ResourceSource::directory(
             "/nonexistent-horizon-hud-test-resources".into(),
         ),
-        &std::collections::HashMap::new(),
+        &Default::default(),
         &[],
         (1, 1),
         (0, 0),

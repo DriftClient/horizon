@@ -222,7 +222,7 @@ impl Screen {
     }
 
     /// The screen as the narrator reads it: its id and `getNarrationMessage`.
-    pub(super) fn narration(&self) -> crate::widgets::ScreenInfo {
+    pub(crate) fn narration(&self) -> crate::widgets::ScreenInfo {
         use crate::widgets::{ScreenInfo, join_for_narration as join};
         let get = crate::lang::get_or;
         match self {
@@ -345,6 +345,128 @@ impl Screen {
         }
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
         crate::widgets::join_for_narration(&parts)
+    }
+    /// The list for a front; `None` off the list.
+    pub(crate) fn front_list(
+        &self,
+        (w, h): (f32, f32),
+        cursor: (f32, f32),
+        atlas: &HudAtlas,
+    ) -> Option<crate::title::FrontList> {
+        let Self::List {
+            servers,
+            selected,
+            lan,
+            scroll,
+            pings,
+            icons,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let (w, h) = (w.ceil(), h.ceil());
+        let games = lan.games();
+        let (top, bottom, left) = list_area(w, h);
+        let shape = list_shape(w, h);
+        let content = content_height(servers.len(), games.len(), shape.row);
+        let mut scroll = *scroll;
+        scroll.clamp(top, bottom, content);
+        let under = row_at(servers.len(), games.len(), cursor, (w, h), scroll.amount);
+        let (pings, icons) = (pings.lock().unwrap(), icons.lock().unwrap());
+        let (mut shown, mut pictures) = (Vec::new(), Vec::new());
+        let mut motds = Vec::new();
+        for (i, row) in super::draw::rows(servers.len(), games.len()).enumerate() {
+            let y = top + 2.0 - scroll.amount.trunc() + i as f32 * shape.row;
+            if y + shape.row <= top || y >= bottom {
+                continue;
+            }
+            let index = match row {
+                Row::Server(k) => Some(k),
+                Row::Lan(k) => Some(servers.len() + k),
+                Row::LanHeader => None,
+            };
+            let mut line = horizon_hooks::title::FrontRow {
+                area: [left, y, shape.width, shape.row],
+                selected: index.is_some() && *selected == index,
+                hover: under == Some(row),
+                entry: index.is_some(),
+                ..Default::default()
+            };
+            let mut picture = "misc/unknown_server".to_owned();
+            let mut motd = None;
+            match row {
+                Row::Server(k) => {
+                    let server = &servers[k];
+                    let own = format!("horizon/world-icon{}", i % crate::hud::WORLD_ICON_SLOTS);
+                    if icons.contains_key(&server.ip) && atlas.sprites.contains_key(&own) {
+                        picture = own;
+                    }
+                    line.name.clone_from(&server.name);
+                    let (about, status, bars, trouble) = match pings.get(&server.ip) {
+                        Some(Ping::Ok {
+                            motd, players, ms, ..
+                        }) => {
+                            let bars = match ms {
+                                0..150 => 5,
+                                150..300 => 4,
+                                300..600 => 3,
+                                600..1000 => 2,
+                                _ => 1,
+                            };
+                            (motd.clone(), Ping::player_count(*players), bars, false)
+                        }
+                        Some(Ping::Incompatible { motd, version, .. }) => {
+                            (motd.clone(), version.clone(), 0, true)
+                        }
+                        Some(Ping::Failed(_) | Ping::Unresolved) => (
+                            Text::translate("multiplayer.status.cannot_connect", &[]),
+                            Text::empty(),
+                            0,
+                            true,
+                        ),
+                        _ => (
+                            Text::translate("multiplayer.status.pinging", &[]),
+                            Text::empty(),
+                            -1,
+                            false,
+                        ),
+                    };
+                    line.about = about.resolve_legacy().plain();
+                    let says = matches!(
+                        pings.get(&server.ip),
+                        Some(Ping::Ok { .. } | Ping::Incompatible { .. })
+                    );
+                    line.motd = says && !line.about.trim().is_empty();
+                    motd = line.motd.then(|| about.resolve_legacy());
+                    line.status = status.plain();
+                    (line.bars, line.trouble) = (Some(bars), trouble);
+                }
+                Row::LanHeader => {
+                    line.name = crate::lang::get_or(
+                        "lanServer.scanning",
+                        "Scanning for games on your local network",
+                    );
+                }
+                Row::Lan(k) => {
+                    line.name.clone_from(&games[k].motd);
+                    line.about = crate::lang::get_or("lanServer.title", "LAN World");
+                }
+            }
+            shown.push(line);
+            pictures.push(picture);
+            motds.push(motd);
+        }
+        Some(crate::title::FrontList {
+            screen: "servers",
+            heading: crate::lang::get_or("multiplayer.title", "Play Multiplayer"),
+            rows: shown,
+            pictures,
+            motds,
+            searchable: false,
+            scroll: [scroll.amount, content],
+            hidden: 0,
+        })
     }
 
     /// `DirectJoinServerScreen.keyPressed`: Enter joins the typed address
@@ -521,16 +643,20 @@ impl Screen {
                 let (w, h) = (w.ceil(), h.ceil());
                 let games = lan.games().len();
                 let (top, bottom, left) = list_area(w, h);
-                let content = content_height(servers.len(), games);
-                if scroll.press((x, y), left + ROW_WIDTH + 8.0, top, bottom, content) {
+                let shape = list_shape(w, h);
+                let content = content_height(servers.len(), games, shape.row);
+                if scroll.press((x, y), left + shape.width + 8.0, top, bottom, content) {
                     return Outcome::None;
                 }
                 let row = row_at(servers.len(), games, (x, y), (w, h), scroll.amount);
                 // OnlineServerEntry.mouseClicked: the icon's right half joins,
                 // its left quarters move the server up or down (and keep it
                 // selected).
-                if let Some(Row::Server(k)) = row {
-                    let row_top = top + 2.0 - scroll.amount.trunc() + k as f32 * ROW_HEIGHT;
+                // A front shows no arrows, so there the picture is part of the row.
+                if let Some(Row::Server(k)) = row
+                    && horizon_hooks::title::engine::front("servers").is_none()
+                {
+                    let row_top = top + 2.0 - scroll.amount.trunc() + k as f32 * shape.row;
                     let (rx, ry) = ((x - left - 2.0).floor(), (y - row_top - 2.0).floor());
                     if over_right_half(rx, ry) {
                         *selected = Some(k);
@@ -693,6 +819,17 @@ impl Screen {
                 }
             }
             (Self::Edit { .. } | Self::Friend { .. }, None) => {
+                if let Some(areas) = self.front_fields((w, h)) {
+                    let on = |[fx, fy, fw, fh]: &[f32; 4]| {
+                        crate::ui::hovered((x, y), *fx, *fy, *fw, *fh)
+                    };
+                    if let Self::Edit { focus, .. } | Self::Friend { focus, .. } = self
+                        && let Some(i) = areas.iter().position(on)
+                    {
+                        *focus = i as u8;
+                    }
+                    return Outcome::None;
+                }
                 let boxes = if matches!(self, Self::Edit { .. }) {
                     [66.0, 106.0]
                 } else {
@@ -761,12 +898,13 @@ impl Screen {
             // and the games, into view.
             let row = if k < servers.len() { k } else { k + 1 };
             let (top, bottom, _) = list_area(size.0.ceil(), size.1.ceil());
-            let content = content_height(servers.len(), lan.games().len());
-            let (row_top, view) = (2.0 + row as f32 * ROW_HEIGHT, bottom - top);
+            let row_h = list_shape(size.0, size.1).row;
+            let content = content_height(servers.len(), lan.games().len(), row_h);
+            let (row_top, view) = (2.0 + row as f32 * row_h, bottom - top);
             if row_top < scroll.amount {
                 scroll.amount = row_top;
-            } else if row_top + ROW_HEIGHT > scroll.amount + view {
-                scroll.amount = row_top + ROW_HEIGHT - view;
+            } else if row_top + row_h > scroll.amount + view {
+                scroll.amount = row_top + row_h - view;
             }
             scroll.clamp(top, bottom, content);
         }
@@ -782,8 +920,9 @@ impl Screen {
         {
             let (top, bottom, _) = list_area(size.0.ceil(), size.1.ceil());
             if cursor.1 >= top && cursor.1 < bottom {
-                let content = content_height(servers.len(), lan.games().len());
-                scroll.wheel(delta, ROW_HEIGHT / 2.0, top, bottom, content);
+                let row = list_shape(size.0, size.1).row;
+                let content = content_height(servers.len(), lan.games().len(), row);
+                scroll.wheel(delta, row / 2.0, top, bottom, content);
             }
         }
     }
@@ -803,7 +942,8 @@ impl Screen {
             let (w, h) = (size.0.ceil(), size.1.ceil());
             let (top, bottom, left) = list_area(w, h);
             let games = lan.games().len();
-            scroll.drag(y, top, bottom, content_height(servers.len(), games));
+            let content = content_height(servers.len(), games, list_shape(w, h).row);
+            scroll.drag(y, top, bottom, content);
             if let Some(held) = held
                 && let Some(Row::Server(to)) =
                     row_at(servers.len(), games, (left + 1.0, y), (w, h), scroll.amount)
@@ -841,9 +981,14 @@ impl Screen {
             }
         }
     }
-    /// The focused box, in GUI pixels: name at 66, address at 106
+    /// The focused box, in GUI pixels, where a front has none: name at 66, address at 106
     /// (`ManageServerScreen`), direct address at 116, friend fields at 64 and 105.
-    pub fn focused_box(&self, (w, _h): (f32, f32)) -> Option<[f32; 4]> {
+    pub fn focused_box(&self, (w, h): (f32, f32)) -> Option<[f32; 4]> {
+        if let Some(areas) = self.front_fields((w, h)) {
+            let fields = self.fields();
+            let focused = fields.iter().position(|field| field.focused)?;
+            return areas.get(focused).copied();
+        }
         let y = match self {
             Self::Edit { focus: 0, .. } => 66.0,
             Self::Edit { focus: 1, .. } => 106.0,
@@ -925,11 +1070,12 @@ impl Screen {
             return Vec::new();
         }
         let (top, bottom, _) = list_area(w.ceil(), h.ceil());
+        let row_h = list_shape(w, h).row;
         let mut scroll = *scroll;
         scroll.clamp(
             top,
             bottom,
-            content_height(servers.len(), lan.games().len()),
+            content_height(servers.len(), lan.games().len(), row_h),
         );
         found
             .into_iter()
@@ -937,8 +1083,8 @@ impl Screen {
                 // getRowTop / getRowBottom of the entry after the servers and
                 // the LAN header.
                 let row = (servers.len() + 1 + k) as f32;
-                let row_top = top + 2.0 - scroll.amount.trunc() + row * ROW_HEIGHT;
-                row_top + ROW_HEIGHT >= top && row_top <= bottom
+                let row_top = top + 2.0 - scroll.amount.trunc() + row * row_h;
+                row_top + row_h >= top && row_top <= bottom
             })
             .map(|(_, game)| {
                 Text::translate("multiplayer.lan.server_found", &[lan_narration(&game.motd)])

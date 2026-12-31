@@ -186,6 +186,7 @@ impl Title {
         let layout = layout(w, h, self.message_lines.get());
         let button =
             |(x, y): (f32, f32), label: String, enabled: bool, id: u8, icon: Option<_>| Button {
+                h: 20.0,
                 x,
                 y,
                 w: 150.0,

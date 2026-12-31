@@ -49,7 +49,7 @@ fn a_mods_frame_rate_takes_the_games_place() {
     for (answer, expected) in [
         (Some(120), 120),
         (Some(5), 5),
-        (Some(1000), 260),
+        (Some(1000), 1000),
         (Some(0), 0),
         (Some(-1), 30),
         (None, 30),

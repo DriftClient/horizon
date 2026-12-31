@@ -454,7 +454,7 @@ impl ItemRenderer {
         argument: &Value,
         has_foil: bool,
         pose: Mat4,
-        sprites: &HashMap<String, Rect>,
+        sprites: &crate::hud::SpriteMap,
         host: &dyn SpecialHost,
         sink: &mut dyn ItemSink,
     ) {

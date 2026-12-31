@@ -1197,7 +1197,7 @@ impl Gui {
         coverage: bool,
         source: &wgpu::Texture,
         atlas: &HudAtlas,
-        layouts: [&HashMap<String, Rect>; 2],
+        layouts: [&crate::hud::SpriteMap; 2],
         lights: [[Vec3; 2]; 2],
         lightmap: (&wgpu::TextureView, &wgpu::Sampler),
     ) -> Option<(Self, crate::hud::ItemSprites)> {
@@ -1280,9 +1280,9 @@ impl Sheet {
         resources: &Resources,
         source: &wgpu::Texture,
         atlas: &HudAtlas,
-        layout: &HashMap<String, Rect>,
+        layout: &crate::hud::SpriteMap,
         lightmap: (&wgpu::TextureView, &wgpu::Sampler),
-    ) -> Option<(Self, HashMap<String, Rect>)> {
+    ) -> Option<(Self, crate::hud::SpriteMap)> {
         let missing = layout.get("missingno")?;
         let size = [
             (missing.w as f32 / (missing.u1 - missing.u0)).round() as u32,
@@ -1314,7 +1314,7 @@ impl Sheet {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Copy core item sheet"),
         });
-        let mut accepted = HashMap::new();
+        let mut accepted = crate::hud::SpriteMap::default();
         let mut animated = Vec::new();
         let mut occupied = std::collections::HashSet::new();
         for (name, &to) in layout {

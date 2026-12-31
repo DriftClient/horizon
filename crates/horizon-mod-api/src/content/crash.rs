@@ -3,7 +3,7 @@
 use crate::*;
 pub use mod_vocab::content::crash::{
     ConvertedCall, ConvertedPackage, ConvertedPackageGuard, ConvertedPackages, ConvertedScope,
-    ModCall, ModGuard,
+    Describing, ModCall, ModGuard, describe,
 };
 use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
@@ -115,7 +115,14 @@ pub fn clear_detail(key: &'static str) {
         .retain(|(k, _)| *k != key);
 }
 pub fn details() -> Vec<(&'static str, String)> {
-    DETAILS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    let mut details = DETAILS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for (key, value) in mod_vocab::content::crash::described() {
+        match details.iter_mut().find(|(k, _)| *k == key) {
+            Some(entry) => entry.1 = value,
+            None => details.push((key, value)),
+        }
+    }
+    details
 }
 
 pub(crate) fn ensure_installed() -> Result<(), &'static str> {
@@ -145,6 +152,23 @@ pub(crate) fn ensure_installed() -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_description_shows_only_while_it_lasts_and_the_inner_one_wins() {
+        let line = |details: Vec<(&'static str, String)>| {
+            let found = details.into_iter().find(|(key, _)| *key == "Described");
+            found.map(|(_, value)| value)
+        };
+        set_detail("Described", "set");
+        let outer = describe(|| vec![("Described", "outer".into())]);
+        let inner = describe(|| vec![("Described", "inner".into())]);
+        assert_eq!(line(details()).as_deref(), Some("inner"));
+        drop(inner);
+        assert_eq!(line(details()).as_deref(), Some("outer"));
+        drop(outer);
+        assert_eq!(line(details()).as_deref(), Some("set"));
+        clear_detail("Described");
+    }
 
     #[test]
     fn crash_guard_is_thread_affine() {

@@ -46,7 +46,7 @@ fn draw(device: &wgpu::Device, queue: &wgpu::Queue, strength: f32) -> Vec<u8> {
         wgpu::util::TextureDataOrder::LayerMajor,
         &texels,
     );
-    let sprites = HashMap::from([(
+    let sprites = crate::hud::SpriteMap::from_iter([(
         "misc/nausea".to_owned(),
         Rect {
             u0: 0.0,

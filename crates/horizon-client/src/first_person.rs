@@ -187,7 +187,8 @@ pub fn item_pose(left: bool, inverse_height: f32, attack: f32, pose: ItemPose) -
 /// model. 1.8.9 posed the item (`transformFirstPersonItem`: the arm's place,
 /// 45° about Y, the swing's turns, a 0.4 scale), then applied its own
 /// `firstperson` display (`[0, -135, 25]`, `[0, 4, 2]`, `1.7`, rotated Y, X,
-/// Z) and `RenderItem`'s 0.5 scale. 26.3 applies `firstperson_righthand`
+/// Z) between `RenderItem`'s two scales: `preTransform`'s 2 for a flat item and
+/// `renderItem`'s 0.5. 26.3 applies `firstperson_righthand`
 /// (`[0, -90, 25]`, `[1.13, 3.2, 1.13]`, `0.68`) itself after this pose, so
 /// the pose ends with its inverse ([`MODERN_FLAT_DISPLAY`]). `block` is a
 /// sword held up while use is held: 1.8.9's `doBlockTransformations`, with
@@ -277,7 +278,8 @@ pub fn legacy_item_pose(
         _ => return None,
     };
     // 1.8.9's `firstperson` display and RenderItem's 0.5, then 26.3's display undone.
-    let legacy_display = Mat4::from_translation(Vec3::new(0.0, 4.0, 2.0) / 16.0)
+    let legacy_display = Mat4::from_scale(Vec3::splat(2.0))
+        * Mat4::from_translation(Vec3::new(0.0, 4.0, 2.0) / 16.0)
         * Mat4::from_rotation_y(deg(-135.0))
         * Mat4::from_rotation_z(deg(25.0))
         * Mat4::from_scale(Vec3::splat(1.7))
@@ -733,7 +735,18 @@ impl HandSway {
     /// (`LocalPlayer.getViewYRot`): anything else swings the hands back and
     /// forth by that turn, up to 10 degrees, 20 times a second (#4583).
     pub fn to_world(&self, partial: f32, camera: &crate::camera::Camera) -> glam::Mat4 {
-        let [x, y] = self.rotation(partial, camera.x_rot, camera.y_rot);
+        self.to_world_by(partial, camera, 1.0)
+    }
+    /// [`Self::to_world`] with `share` of the sway.
+    pub fn to_world_by(
+        &self,
+        partial: f32,
+        camera: &crate::camera::Camera,
+        share: f32,
+    ) -> glam::Mat4 {
+        let [x, y] = self
+            .rotation(partial, camera.x_rot, camera.y_rot)
+            .map(|v| v * share);
         crate::camera::view_matrix(camera.y_rot, camera.x_rot).inverse()
             * glam::Mat4::from_rotation_x(x.to_radians())
             * glam::Mat4::from_rotation_y(y.to_radians())

@@ -215,6 +215,16 @@ impl Game<'_> {
             let Some((wheel, _)) = scroll else {
                 return Ok(());
             };
+            if self.built_in_zoom_scroll(wheel) {
+                return Ok(());
+            }
+            // A spectator's wheel is no hotbar's.
+            if !self.settings.extras.pvp.tweaks.hotbar_scroll
+                && !horizon_hooks::policy::held(horizon_hooks::seat(), "no-scroll")
+                && !self.spectator()
+            {
+                return Ok(());
+            }
             // MC-266429, off by default: on macOS with Shift held,
             // the wheel arrived horizontal and vanilla's negated
             // value runs the hotbar backwards.

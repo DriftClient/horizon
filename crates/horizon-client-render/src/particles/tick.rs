@@ -50,6 +50,7 @@ impl ParticleEngine {
                 self.tick_all(&mut particles, level);
                 particles.retain(|p| !p.removed);
                 self.particles = particles;
+                laps.lap("tp_live");
             }
             if has_live_groups {
                 for handle in 0..self.groups.len() {
@@ -63,12 +64,14 @@ impl ParticleEngine {
                     particles.retain(|p| !p.removed);
                     self.groups[handle].particles = particles;
                 }
+                laps.lap("tp_groups");
             }
             laps.lap("tp_particles");
             if let Some(spawned) = self.spawned_in_tick.take() {
                 for (options, pos, velocity) in spawned {
                     self.add(&options, pos, velocity);
                 }
+                laps.lap("tp_children");
             }
         }
         if !self.pending.is_empty() {
@@ -120,6 +123,7 @@ impl ParticleEngine {
                 pending.append(&mut self.pending);
                 self.pending = pending;
             }
+            laps.lap("tp_admit");
         }
         laps.lap("tp_added");
     }

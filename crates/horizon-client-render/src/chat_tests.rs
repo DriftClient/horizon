@@ -1,7 +1,6 @@
 use super::*;
 use crate::command::{Dispatcher, Suggests};
 use crate::{font::Font, hud::Rect};
-use std::collections::HashMap;
 use winit::keyboard::KeyCode as K;
 
 /// The Chat option's default: no restriction.
@@ -146,7 +145,7 @@ fn font() -> Font {
     // The missing-glyph metrics let these tests run without game assets.
     Font::load(
         &horizon_assets::resource_source::ResourceSource::default(),
-        &HashMap::new(),
+        &Default::default(),
         &[],
         (1, 1),
         (0, 0),

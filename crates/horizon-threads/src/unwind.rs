@@ -92,6 +92,16 @@ impl StackBounds {
         }
     }
 
+    #[cfg(target_os = "windows")]
+    pub fn current() -> Option<Self> {
+        let (mut lo, mut hi) = (0usize, 0usize);
+        // SAFETY: `lo` and `hi` are live locals; GetCurrentThreadStackLimits has no failure return.
+        unsafe {
+            windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits(&mut lo, &mut hi);
+        }
+        (hi > lo).then_some(Self { lo, hi })
+    }
+
     #[cfg(target_vendor = "apple")]
     pub fn current() -> Option<Self> {
         // SAFETY: both queries are for this live pthread; Darwin reports the high end.
@@ -108,7 +118,12 @@ impl StackBounds {
         })
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+    #[cfg(not(any(
+        windows,
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple"
+    )))]
     pub fn current() -> Option<Self> {
         None
     }

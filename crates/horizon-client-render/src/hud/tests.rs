@@ -205,7 +205,7 @@ fn dumping_the_atlas_writes_its_pixels_and_sprite_rects() {
         w: 8,
         h: 8,
     };
-    let sprites = HashMap::from([
+    let sprites = crate::hud::SpriteMap::from_iter([
         ("particle/smoke".to_string(), rect(0.5, 0.0)),
         ("gui/sprites/bars/experience".to_string(), rect(0.0, 0.5)),
     ]);
@@ -604,6 +604,20 @@ fn clipping_in_place_preserves_every_vertex_inside_the_clip() {
     clip_by_copy(&mut right, 0, 0.0, 0.0, 100.0, 100.0);
     assert_eq!(bytes(&left), bytes(&right));
     assert_eq!(left.vertices.len(), QUADS * 6);
+}
+
+#[test]
+fn move_since_leaves_what_was_drawn_before() {
+    let mut batch = HudBatch::scratch([320, 240]);
+    let square = |x: f32| [[x, 10.0], [x, 20.0], [x + 10.0, 20.0], [x + 10.0, 10.0]];
+    batch.quad(square(0.0), [[0.0; 2]; 4], u32::MAX);
+    let start = batch.vertices.len();
+    batch.quad(square(10.0), [[0.0; 2]; 4], u32::MAX);
+    batch.move_since(start, [10.0, 10.0], [100.0, 50.0], 2.0);
+    let far = |v: &[HudVertex], i: usize| v.iter().map(|v| v.pos[i]).fold(0.0, f32::max);
+    assert_eq!(far(&batch.vertices[..start], 0), 10.0);
+    assert_eq!(far(&batch.vertices[start..], 0), 120.0);
+    assert_eq!(far(&batch.vertices[start..], 1), 70.0);
 }
 
 #[test]

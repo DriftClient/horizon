@@ -4,11 +4,42 @@ impl Game<'_> {
     /// `BossHealthOverlay.extractRenderState`: whatever `publish_boss_bars`
     /// (or a server's packets) put on this client's overlay.
     pub(super) fn draw_boss_bars(&self, batch: &mut HudBatch) {
-        let draws = self.boss_bar_draws(batch.width as i32, batch.height as i32);
+        let mut bars = Vec::new();
+        let (w, h) = (batch.width as i32, batch.height as i32);
+        let mut draws = self.boss_bar_draws_noting(w, h, |bar, at| {
+            bars.push(horizon_hooks::hud::BossBar {
+                area: [
+                    at.x as f32,
+                    at.y as f32,
+                    hud_overlays::BOSS_BAR_WIDTH as f32,
+                    hud_overlays::BOSS_BAR_HEIGHT as f32,
+                ],
+                part: bar.progress,
+                color: bar.color as u32,
+                notches: hud_overlays::BOSS_NOTCHES[bar.overlay],
+            });
+        });
+        if let Some(look) = &self.hud_layer_look {
+            if !look.background {
+                draws.retain(|draw| !matches!(draw, hud_layout::GuiDraw::Sprite { .. }));
+                horizon_hooks::hud::engine::boss_bars(&bars);
+            }
+            hud_overlays::restyle(&mut draws, look);
+        }
         hud_layout::paint(batch, &self.gui.atlas, &draws);
     }
     /// The boss bars' draws on a `w` x `h` GUI.
+    #[cfg(test)]
     pub(super) fn boss_bar_draws(&self, w: i32, h: i32) -> Vec<hud_layout::GuiDraw> {
+        self.boss_bar_draws_noting(w, h, |_, _| {})
+    }
+    /// The same, telling `note` of each bar and its place.
+    fn boss_bar_draws_noting(
+        &self,
+        w: i32,
+        h: i32,
+        mut note: impl FnMut(&hud_overlays::BossBar, &hud_overlays::BossBarPlace),
+    ) -> Vec<hud_layout::GuiDraw> {
         let now = horizon_client::boss_overlay::now_millis();
         let mut bars = self.boss_overlay.bars(now);
         if mod_api::__private::listened(mod_api::HookId::DrawnText) {
@@ -36,6 +67,9 @@ impl Game<'_> {
                 &mut at.increment,
                 &mut cancel,
             );
+            if !cancel {
+                note(&bars[index], at);
+            }
             !cancel
         })
     }

@@ -710,7 +710,9 @@ fn evicted_skins_upload_again() {
     // `state` loads it on a worker instead of `again` decoding it every frame.
     let key = (super::Kind::Skin, "gone".to_owned());
     d.set_state(key.clone(), super::Download::Ready);
+    let before = d.ready_evictions();
     assert!(!d.again(&super::skin_location("gone")));
+    assert_ne!(before, d.ready_evictions());
     assert!(!d.states.contains_key(&key) && !d.state_order.contains(&key));
 }
 

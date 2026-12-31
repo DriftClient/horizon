@@ -1,12 +1,17 @@
 //! In-process symbolization: the running binary's own DWARF line tables (inlined frames included), then its symbol table.
 
+#[cfg(target_os = "linux")]
 use std::borrow::Cow;
 use std::collections::HashMap;
+#[cfg(target_os = "linux")]
 use std::fs::File;
 
+#[cfg(target_os = "linux")]
 use addr2line::gimli::{self, EndianSlice, RunTimeEndian};
+#[cfg(target_os = "linux")]
 use object::{Object, ObjectSection, ObjectSymbol, SymbolKind};
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::eh::{Loaded, loaded_modules};
 
 /// One function at an address; `file` is a base name only, so no home directory reaches a report.
@@ -26,6 +31,11 @@ pub struct Symbols {
 }
 
 impl Symbols {
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    pub(crate) fn from_maps(frames: HashMap<u64, Vec<Sym>>, offsets: HashMap<u64, u64>) -> Self {
+        Self { frames, offsets }
+    }
+
     pub fn frames(&self, addr: u64) -> &[Sym] {
         self.frames.get(&addr).map_or(&[], Vec::as_slice)
     }
@@ -69,17 +79,27 @@ pub fn symbol_quality() -> SymbolQuality {
     }
 }
 
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+pub fn symbol_quality() -> SymbolQuality {
+    // Shipped Windows binaries keep function names out-of-binary in `symbols.gz` (/MAP).
+    SymbolQuality::None
+}
+
+#[cfg(target_os = "linux")]
 fn demangled(raw: &str) -> String {
     format!("{:#}", rustc_demangle::demangle(raw))
 }
 
+#[cfg(target_os = "linux")]
 fn base_name(path: &str) -> String {
     path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
 }
 
 /// A function symbol: start, size (0 when unknown) and name.
+#[cfg(target_os = "linux")]
 struct FnSym(u64, u64, String);
 
+#[cfg(target_os = "linux")]
 fn function_symbols(file: &object::File) -> Vec<FnSym> {
     let mut found: Vec<FnSym> = file
         .symbols()
@@ -91,12 +111,14 @@ fn function_symbols(file: &object::File) -> Vec<FnSym> {
     found
 }
 
+#[cfg(target_os = "linux")]
 fn from_symbol_table(symbols: &[FnSym], svma: u64) -> Option<&str> {
     let at = symbols.partition_point(|s| s.0 <= svma).checked_sub(1)?;
     let s = &symbols[at];
     (s.1 == 0 || svma < s.0 + s.1).then_some(s.2.as_str())
 }
 
+#[cfg(target_os = "linux")]
 fn resolve_module(module: &Loaded, addrs: &[u64], out: &mut Symbols) {
     let Some(file) = File::open(&module.path).ok() else {
         return;
@@ -173,6 +195,7 @@ fn resolve_module(module: &Loaded, addrs: &[u64], out: &mut Symbols) {
 }
 
 /// Resolves `addrs` (lookup addresses inside the calling instruction) against the objects loaded now.
+#[cfg(target_os = "linux")]
 pub fn symbolize(addrs: impl IntoIterator<Item = u64>) -> Symbols {
     let modules = loaded_modules();
     let mut by_module: Vec<Vec<u64>> = vec![Vec::new(); modules.len()];
@@ -201,4 +224,10 @@ pub fn symbolize(addrs: impl IntoIterator<Item = u64>) -> Symbols {
         );
     }
     symbols
+}
+
+/// Resolves `addrs` to module-relative offsets (`[module.dll 0x<rva>]`) on Windows.
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+pub fn symbolize(addrs: impl IntoIterator<Item = u64>) -> Symbols {
+    crate::sampler::symbolize_windows(addrs)
 }

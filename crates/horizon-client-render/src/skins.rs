@@ -43,6 +43,8 @@ pub fn verify_property(value: &str, signature: Option<&str>, keys: &[RsaPublicKe
     if let Some(known) = known {
         return known;
     }
+    #[cfg(test)]
+    CHECKS.set(CHECKS.get() + 1);
     let state = match base64_decode(signature) {
         Some(signature)
             if keys
@@ -231,6 +233,8 @@ impl<K: Eq + std::hash::Hash, V> SkinMemo<K, V> {
     }
 }
 thread_local! {
+    #[cfg(test)]
+    static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNPACKED: std::cell::RefCell<SkinMemo<(String, u8), Textures>> =
         std::cell::RefCell::default();
     static LOCATIONS: std::cell::RefCell<SkinMemo<(String, String), String>> =

@@ -27,6 +27,7 @@ impl Game<'_> {
     /// An agent moving the mouse (`mouse-move`) counts as a grabbed pointer in
     /// an active window, as it cannot grab the real one.
     pub(super) fn apply_mouse_look(&mut self) {
+        self.hold_pointer();
         let mut look = self.look_options();
         let time = self.started.elapsed().as_secs_f64();
         let pointer = self.captured || self.agent_pointer;
@@ -44,12 +45,18 @@ impl Game<'_> {
                 &mut look.smooth_camera,
             );
         }
-        if let Some((xo, yo)) = self
+        let turn = self
             .mouse
-            .handle_accumulated_movement(time, active, grabbed, look)
-        {
+            .handle_accumulated_movement(time, active, grabbed, look);
+        if let Some((xo, yo)) = turn {
             self.look_turn(xo, yo);
             self.agent.mouse_look_applied();
+        }
+        if self.pending_bench.is_some() {
+            self.frame_stats.mouse_turn(
+                Instant::now(),
+                turn.is_some_and(|(x, y)| x != 0.0 || y != 0.0),
+            );
         }
     }
     /// A look from any device, in `Entity.turn` units: the tutorial's "look
@@ -339,10 +346,17 @@ impl Game<'_> {
             if self.focused {
                 warp(window);
             }
-            self.capture_mode = if window.set_cursor_grab(CursorGrabMode::Locked).is_ok() {
-                Some(CursorGrabMode::Locked)
-            } else if window.set_cursor_grab(CursorGrabMode::Confined).is_ok() {
-                Some(CursorGrabMode::Confined)
+            // On Windows winit locks a pointer where it happens to be, but holds a hidden and
+            // confined one at the window's centre, which `hold_pointer` can ask for again.
+            let (first, second) = if cfg!(windows) {
+                (CursorGrabMode::Confined, CursorGrabMode::Locked)
+            } else {
+                (CursorGrabMode::Locked, CursorGrabMode::Confined)
+            };
+            self.capture_mode = if window.set_cursor_grab(first).is_ok() {
+                Some(first)
+            } else if window.set_cursor_grab(second).is_ok() {
+                Some(second)
             } else {
                 None
             };
@@ -638,6 +652,20 @@ impl Game<'_> {
             let grab = self.captured;
             self.captured = self.capture_mode.is_some();
             self.capture(grab);
+        }
+    }
+    /// Windows forgets a pointer's hold when another program sets or clears the clip, or comes to
+    /// the front for a moment, and tells nobody. The hidden pointer then wanders off, and a click
+    /// lands in whatever is under it on the next monitor. winit compares before it asks, so this
+    /// is cheap enough for every frame.
+    fn hold_pointer(&self) {
+        #[cfg(windows)]
+        if self.focused
+            && self.captured
+            && !self.internal_grab()
+            && let (Some(window), Some(mode)) = (&self.window, self.capture_mode)
+        {
+            let _ = window.set_cursor_grab(mode);
         }
     }
     /// A Linux window manager can release the native pointer grab while the

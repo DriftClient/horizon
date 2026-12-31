@@ -58,6 +58,11 @@ impl Game<'_> {
             Action::Credits => {
                 self.open_options_at(true, horizon_client::options_ui::Page::Credits)
             }
+            Action::Overlay(id) => {
+                if let Some(screen) = horizon_hooks::screens::engine::find(id) {
+                    self.open_overlay_screen(screen);
+                }
+            }
             Action::Mods => self.open_options_at(true, horizon_client::options_ui::Page::Mods),
             Action::OpenUri(uri) => packs::open_uri(&uri),
             Action::CopyText(text) => {
@@ -243,12 +248,8 @@ impl Game<'_> {
         let settings = horizon_telemetry::payload::Settings {
             render_distance: s.render_distance.clamp(0, 255) as u8,
             simulation_distance: s.simulation_distance.clamp(0, 255) as u8,
-            // 260 is the slider's "unlimited".
-            max_fps: if s.max_fps >= 260 {
-                0
-            } else {
-                s.max_fps.min(u32::from(u16::MAX)) as u16
-            },
+            // 0 is unlimited.
+            max_fps: s.max_fps.min(u32::from(u16::MAX)) as u16,
             vsync: s.vsync,
             fullscreen: s.fullscreen,
             graphics: s.graphics_preset.clone(),
@@ -299,6 +300,9 @@ impl Game<'_> {
         if let Some(mut remote) = self.remote.take() {
             // Minecraft.disconnect closes the connection, so the host sees a clean leave.
             remote.session.disconnect();
+            self.reset_freelook();
+            self.clear_zoom_wheel();
+            horizon_hooks::policy::engine::reset(horizon_hooks::seat());
             self.saved_for_exit = true;
             return Ok(());
         }

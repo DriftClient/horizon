@@ -7,7 +7,6 @@ use horizon_client::{
     scoreboard::{comp_text, team_color_rgb},
     spectator_menu::{Member, Outcome, SpectatorMenu, Team},
     tab_list::{SPECTATOR, TabPlayer},
-    text::Text,
 };
 use horizon_protocol::packets::play::{self, Serverbound as S};
 
@@ -116,9 +115,9 @@ impl Game<'_> {
     pub(super) fn draw_spectator_hotbar(&mut self, batch: &mut HudBatch) {
         let (w, h) = (batch.width as i32, batch.height as i32);
         let now = self.spectator_now();
-        let labels: Vec<Text> = (1..=9)
-            .map(|n| keybinds::display_name(self.settings.keys.get(&format!("key.hotbar.{n}"))))
-            .collect();
+        let keys = &self.settings.keys;
+        let label =
+            |slot: usize| keybinds::display_name(keys.get(&format!("key.hotbar.{}", slot + 1)));
         let font = &self.gui.atlas.font;
         let live = Self::spectator_live_parts(
             self.remote.as_ref(),
@@ -126,9 +125,7 @@ impl Game<'_> {
             &self.skin_slots,
             &self.gui.atlas,
         );
-        let draws = self
-            .spectator_gui
-            .hotbar(w, h, now, &|slot| labels[slot].clone(), font, &live);
+        let draws = self.spectator_gui.hotbar(w, h, now, &label, font, &live);
         hud_layout::paint(batch, &self.gui.atlas, &draws);
     }
 

@@ -35,7 +35,7 @@ fn prepared_frame_quads_match_uncached_transform_across_all_facings() {
             "block/missing_in_atlas".into(),
         ),
     ];
-    let mut sprites = std::collections::HashMap::new();
+    let mut sprites = horizon_client::hud::SpriteMap::default();
     sprites.insert(
         "block/oak_planks".into(),
         Rect {
@@ -151,7 +151,7 @@ fn prepared_frame_cache_invalidates_on_pack_reload_generation() {
         [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         "block/frame".into(),
     )];
-    let mut sprites_v1 = std::collections::HashMap::new();
+    let mut sprites_v1 = horizon_client::hud::SpriteMap::default();
     sprites_v1.insert(
         "block/frame".into(),
         Rect {
@@ -172,7 +172,7 @@ fn prepared_frame_cache_invalidates_on_pack_reload_generation() {
     let mut cache = super::PreparedFrameCache::new(key_v1);
     assert_eq!(cache.quads(0, 3, &model, &sprites_v1)[0].uv[2], [0.5, 0.5]);
 
-    let mut sprites_v2 = std::collections::HashMap::new();
+    let mut sprites_v2 = horizon_client::hud::SpriteMap::default();
     sprites_v2.insert(
         "block/frame".into(),
         Rect {

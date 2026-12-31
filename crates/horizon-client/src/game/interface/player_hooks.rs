@@ -31,7 +31,7 @@ pub(crate) fn register() {
     if let Err(e) = horizon_hooks::actions::register(FULLBRIGHT) {
         log::error!("Fullbright key: its mapping came too late: {e}");
     }
-    if cfg!(feature = "horizon-extras")
+    if (cfg!(feature = "horizon-extras") || horizon_hooks::options::engine::attached())
         && let Err(e) = horizon_hooks::register(&horizon_client::reconnect::HOOKS)
     {
         log::error!("Auto-reconnect: its hooks came too late: {e}");

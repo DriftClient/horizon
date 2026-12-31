@@ -206,6 +206,7 @@ pub(super) fn release(state: &mut State) {
 pub(super) fn buttons(w: f32, h: f32, state: &State) -> Vec<Button> {
     let x = ((w.ceil() - 308.0) * 0.5).trunc();
     let b = |x: f32, key: &str, fallback: &str, enabled: bool, id: u8| Button {
+        h: 20.0,
         x,
         y: h.ceil() - 27.0,
         w: 150.0,

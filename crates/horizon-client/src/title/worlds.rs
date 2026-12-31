@@ -815,6 +815,7 @@ impl Title {
         self.backup = Some(receive);
         self.set_mode(Mode::Backup { world });
     }
+    /// Draws a world's picture and says which sprite it is.
     pub(super) fn icon(
         &self,
         atlas: &HudAtlas,
@@ -823,7 +824,7 @@ impl Title {
         slot: usize,
         x: f32,
         y: f32,
-    ) {
+    ) -> String {
         let path = self.saves.join(&world.folder).join("icon.png");
         let mut icons = self.icons.borrow_mut();
         let pixels = if let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) {
@@ -855,8 +856,10 @@ impl Title {
                 rgba: pixels.clone(),
             });
             batch.sprite_scaled(atlas, &sprite, x, y, 32.0, 32.0, u32::MAX);
+            sprite
         } else {
             batch.sprite_scaled(atlas, "misc/unknown_server", x, y, 32.0, 32.0, u32::MAX);
+            "misc/unknown_server".to_owned()
         }
     }
     /// The worlds, newest first, cached for two seconds (drawn every frame).

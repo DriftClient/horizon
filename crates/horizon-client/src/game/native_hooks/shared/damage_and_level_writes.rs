@@ -1059,11 +1059,25 @@ impl Game<'_> {
         batch: &mut HudBatch,
         draw: impl FnOnce(&mut Self, &mut HudBatch) -> R,
     ) -> Option<R> {
+        let _span = horizon_client::spans::guard(horizon_client::gui_layers::span(layer));
         self.draw_mod_gui_layers(Some(layer), batch);
         let mut canceled = false;
         self.native_gui_layer_pre(layer, batch, &mut canceled);
         let start = batch.vertices.len();
-        let drawn = (!canceled).then(|| draw(self, batch));
+        self.hud_layer_look = horizon_hooks::hud::engine::layer(layer);
+        let shown = self.hud_layer_look.is_none_or(|look| look.shown);
+        let letters = self.hud_layer_look.map(|look| look.scale);
+        let letters = letters.map(horizon_hooks::letters::engine::sized);
+        let drawn = (!canceled && shown).then(|| draw(self, batch));
+        drop(letters);
+        let drew = batch.vertices.get(start..).unwrap_or_default();
+        if let Some(look) = self.hud_layer_look.take()
+            && let Some([x0, y0, x1, y1]) = horizon_client::gui_layers::corners(drew)
+        {
+            let area = [x0, y0, x1 - x0, y1 - y0];
+            let to = horizon_hooks::hud::engine::place(layer, area);
+            batch.move_since(start, [x0, y0], to, look.scale);
+        }
         let vertices = batch.vertices.get(start..).unwrap_or_default();
         self.hud_layers_drawn.record(layer, vertices);
         let order = horizon_client::gui_layers::order();

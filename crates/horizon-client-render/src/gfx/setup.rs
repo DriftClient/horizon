@@ -87,6 +87,7 @@ pub(super) struct ScenePipelines {
     pub(super) dark_disc_after_solid: wgpu::RenderPipeline,
     pub(super) depth_reset: wgpu::RenderPipeline,
     pub(super) lines: wgpu::RenderPipeline,
+    pub(super) lines_depth: wgpu::RenderPipeline,
     pub(super) lines_secondary: wgpu::RenderPipeline,
     pub(super) debug_lines_opaque: wgpu::RenderPipeline,
     pub(super) debug_lines: wgpu::RenderPipeline,

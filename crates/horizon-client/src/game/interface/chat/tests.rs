@@ -773,7 +773,7 @@ fn leave_bed_is_a_focus_target_above_the_chat_box() {
     // The missing-glyph metrics measure without game assets.
     let font = Font::load(
         &horizon_assets::resource_source::ResourceSource::default(),
-        &HashMap::new(),
+        &horizon_client::hud::SpriteMap::default(),
         &[],
         (1, 1),
         (0, 0),

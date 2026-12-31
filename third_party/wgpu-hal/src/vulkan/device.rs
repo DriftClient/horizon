@@ -12,7 +12,7 @@ use ash::{ext, vk};
 use hashbrown::hash_map::Entry;
 use wgpu_sync::{Mutex, RwLock};
 
-use super::{conv, descriptor::DescriptorCounts, RawTlasInstance};
+use super::{RawTlasInstance, conv, descriptor::DescriptorCounts};
 use crate::TlasInstance;
 
 impl super::DeviceShared {
@@ -1054,7 +1054,9 @@ impl super::Device {
 
 /// Horizon: what `Device::poll` asks of a fence on a lost device. wgpu panics on any error
 /// from a poll but a timeout, so the work reads as not finished, and the next submission or
-/// surface acquire reports the loss on a path that recovers.
+/// surface acquire reports the loss on a path that recovers. `wait` answers an unbounded wait
+/// with finished instead: taking down a surface panics on a timeout there, and a lost device
+/// never gets to its work.
 fn lost_as_unfinished<T>(
     result: Result<T, crate::DeviceError>,
     unfinished: T,

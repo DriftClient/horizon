@@ -29,7 +29,7 @@ pub enum Spec {
     LazyInt(i32),
     /// `IntRange(imin, imax).xmap(i / k, (int)(v * k))` with `doubleRange(lo, hi)`.
     Scaled(i32, i32, f64, f64, f64),
-    /// The frame rate limit: `IntRange(1, 26).xmap(i * 10, v / 10)`, codec 10..=260.
+    /// The frame rate limit: `0` (unlimited) or exact FPS up to `i32::MAX`.
     FrameLimit,
     /// Field of view degrees stored as `(fov - 70) / 40`.
     Fov,
@@ -329,7 +329,7 @@ impl Spec {
             Spec::Scaled(.., lo, hi) => double_range(codec_double(json)?, lo, hi).map(V::Double),
             Spec::FrameLimit => {
                 let v = codec_int(json)?;
-                (10..=260).contains(&v).then_some(V::Int(v))
+                (0..=i32::MAX).contains(&v).then_some(V::Int(v))
             }
             Spec::Fov => Some(V::Int((codec_double(json)? * 40.0 + 70.0) as i32)),
             Spec::WheelSensitivity => {
@@ -367,10 +367,7 @@ impl Spec {
                 let i = (x * k) as i32;
                 (i >= imin && i <= imax).then(|| V::Double(f64::from(i) / k))
             }
-            (Spec::FrameLimit, V::Int(x)) => {
-                let i = x / 10;
-                (1..=26).contains(&i).then(|| V::Int(i * 10))
-            }
+            (Spec::FrameLimit, V::Int(x)) => (0..=i32::MAX).contains(x).then(|| v.clone()),
             (Spec::Fov, V::Int(x)) => (30..=110).contains(x).then(|| v.clone()),
             (Spec::WheelSensitivity, V::Double(x)) => {
                 let i = floor_int(horizon_core::jmath::log10(*x) * 100.0);
@@ -400,7 +397,7 @@ impl Spec {
         match (self, v) {
             (Spec::LazyInt(lo), V::Int(x)) => *x >= lo,
             (Spec::Scaled(.., lo, hi), V::Double(x)) => double_range(*x, lo, hi).is_some(),
-            (Spec::FrameLimit, V::Int(x)) => (10..=260).contains(x),
+            (Spec::FrameLimit, V::Int(x)) => (0..=i32::MAX).contains(x),
             (Spec::WheelSensitivity, V::Double(x)) => {
                 double_range(*x, log_mouse(-200), log_mouse(100)).is_some()
             }
@@ -430,7 +427,7 @@ impl Spec {
                 double(*x)
             }
             (Spec::FrameLimit, V::Int(x)) => {
-                if !(10..=260).contains(x) {
+                if !(0..=i32::MAX).contains(x) {
                     return None;
                 }
                 x.to_string()
@@ -778,7 +775,7 @@ fn accepts(kind: Kind) -> serde_json::Value {
             "step": 1.0 / k,
         }),
         Kind::Option(Spec::FrameLimit) => {
-            json!({ "type": "int", "min": 10, "max": 260, "step": 10 })
+            json!({ "type": "int", "min": 0, "max": i32::MAX, "step": 1 })
         }
         Kind::Option(Spec::Fov) => json!({ "type": "int", "min": 30, "max": 110 }),
         Kind::Option(Spec::WheelSensitivity) => {
@@ -910,7 +907,7 @@ mod control_tests {
         assert_eq!(f.name("renderClouds"), "fast");
         assert!(f.set_text("renderClouds", "fancy").is_err());
         f.set_text("maxFps", "125").unwrap();
-        assert_eq!(f.get("maxFps"), Some(&V::Int(120)), "IntRange steps of 10");
+        assert_eq!(f.get("maxFps"), Some(&V::Int(125)), "exact FPS limit");
         f.set_text("key_key.jump", "key.keyboard.j").unwrap();
         assert_eq!(f.key_binding("key.jump"), "key.keyboard.j");
         assert!(f.set_text("key_key.jump", "jump").is_err());

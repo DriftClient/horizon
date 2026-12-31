@@ -1844,7 +1844,7 @@ mod block_id_tests {
 pub(super) fn block_id_table_from(
     render: &horizon_client::assets::RenderAssets,
     assets: &horizon_client::assets::Assets,
-    layer_names: &HashMap<u32, String>,
+    layer_names: &horizon_client::fast_hash::FxHashMap<u32, String>,
     ids: &BlockIds,
 ) -> Vec<i32> {
     let layers = render.sprite_layers.values().max().map_or(0, |l| l + 1) as usize;

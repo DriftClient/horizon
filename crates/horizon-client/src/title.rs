@@ -25,6 +25,8 @@ mod confirm_experiments;
 mod create_world;
 mod datapack_failure;
 mod draw;
+pub(crate) use draw::FrontList;
+pub use draw::{Contents, draw_scene, hide_vertices_since};
 mod edit_world;
 mod experiments;
 mod flat;
@@ -51,6 +53,25 @@ use world_toast::WorldToast;
 
 /// SelectWorldScreen's `HeaderAndFooterLayout(8 + 9 + 8 + 20 + 4, 60)`.
 const LIST_TOP: f32 = 49.0;
+/// Where the world list goes: vanilla's place unless a front has another.
+fn list_shape(size: (f32, f32)) -> horizon_hooks::title::List {
+    horizon_hooks::title::engine::front("worlds").map_or(
+        horizon_hooks::title::List {
+            top: LIST_TOP,
+            bottom: size.1 - LIST_BOTTOM,
+            width: ROW_WIDTH,
+            row: ROW_HEIGHT,
+        },
+        |front| front.list("worlds", size),
+    )
+}
+/// The search field over it.
+fn search_rect((w, h): (f32, f32)) -> [f32; 4] {
+    horizon_hooks::title::engine::front("worlds")
+        .map_or([(w / 2.0).floor() - 100.0, 21.0, 200.0, 20.0], |front| {
+            front.search((w, h))
+        })
+}
 const LIST_BOTTOM: f32 = 60.0;
 const ROW_HEIGHT: f32 = 36.0;
 const ROW_WIDTH: f32 = 270.0;
@@ -413,6 +434,8 @@ pub enum Action {
     Language,
     /// The Mods screen.
     Mods,
+    /// A registered overlay screen, by its id.
+    Overlay(&'static str),
     /// AccessibilityOnboardingScreen's Music & Sounds button.
     Sounds,
     /// The title's bottom text (`PlainTextButton`): `CreditsAndAttributionScreen`.
@@ -591,6 +614,10 @@ pub struct Title {
     /// title initialization; cleared on every re-init (mode change, reopen, or
     /// resize).
     removed_children: std::collections::HashSet<String>,
+    /// The picture of the front that draws this screen (`horizon_hooks::title::Front`).
+    front_image: std::cell::RefCell<Option<Arc<crate::hud::pictures::Picture>>>,
+    /// The left edge of the field pressed last, and how large its text is.
+    field_text: (f32, f32),
 }
 /// First button id reserved for buttons registered through `horizon_hooks::title`.
 const ADDED_BUTTON_BASE: u8 = 128;
@@ -598,6 +625,8 @@ pub(crate) struct Button {
     x: f32,
     y: f32,
     w: f32,
+    /// Vanilla's 20, unless a front asks for another.
+    h: f32,
     label: String,
     label_key: Option<&'static str>,
     enabled: bool,
@@ -709,6 +738,15 @@ impl Mode {
 }
 
 impl Title {
+    /// The screen of a front (`horizon_hooks::title::Front::wants`) that shows, if any.
+    pub fn front_screen(&self) -> Option<&'static str> {
+        match self.mode {
+            Mode::Main => Some("title"),
+            Mode::Select { .. } => Some("worlds"),
+            Mode::Multiplayer(_) => Some("servers"),
+            _ => None,
+        }
+    }
     fn prepare_mode(&mut self, mode: &mut Mode) {
         if matches!(mode, Mode::Main) {
             self.request_folder = None;
@@ -851,7 +889,7 @@ impl Title {
                 mod_api::ScreenChild::new(
                     self.child_id(&b),
                     b.label_key.map_or(b.label, str::to_owned),
-                    [b.x, b.y, b.w, 20.0],
+                    [b.x, b.y, b.w, b.h],
                     b.enabled,
                 )
             })
@@ -1028,6 +1066,8 @@ impl Title {
             #[cfg(test)]
             added_buttons_override: None,
             removed_children: std::collections::HashSet::new(),
+            front_image: Default::default(),
+            field_text: (0.0, 1.0),
         }
     }
 

@@ -56,7 +56,7 @@ impl SkinPlan {
 pub(super) fn resolve_run_rects(
     stored: &crate::mobs::skin::StoredItem,
     baked: &BakedItemModel,
-    sprites: &HashMap<String, Rect>,
+    sprites: &crate::hud::SpriteMap,
     out: &mut [Option<[f32; 4]>],
 ) {
     debug_assert_eq!(stored.runs.len(), out.len());
@@ -208,7 +208,7 @@ pub fn argb(color: i32) -> u32 {
 
 /// The atlas sprite a quad of `sprite` draws: the missing one for a name the atlas doesn't have.
 /// A mod names any sprite it likes, so no table may keep a name before this.
-pub(super) fn drawn_sprite<'a>(sprite: &'a str, sprites: &HashMap<String, Rect>) -> &'a str {
+pub(super) fn drawn_sprite<'a>(sprite: &'a str, sprites: &crate::hud::SpriteMap) -> &'a str {
     let name = sprite_name(sprite);
     if sprites.contains_key(name) {
         name
@@ -224,7 +224,7 @@ pub(super) fn submit_quads(
     layer: &LayerRender,
     display: DisplayContext,
     m: Mat4,
-    sprites: &HashMap<String, Rect>,
+    sprites: &crate::hud::SpriteMap,
     sink: &mut dyn ItemSink,
 ) {
     let foil = match layer.foil {

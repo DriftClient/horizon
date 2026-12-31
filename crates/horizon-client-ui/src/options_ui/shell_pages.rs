@@ -31,6 +31,7 @@ impl OptionsUi {
         self.shader.screen.cacheable_shadows = self.output.cacheable_shadows;
         self.extras.screen.glyphs = self.pad_glyphs;
         self.added.screen.glyphs = self.pad_glyphs;
+        self.added.screen.framebuffer = self.framebuffer;
         self.pvp.screen.in_world = self.in_world;
         match self.page() {
             Page::Extras => Some(&mut self.extras),

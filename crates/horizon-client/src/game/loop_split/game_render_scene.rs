@@ -515,6 +515,17 @@ impl Game<'_> {
             // pass.
             self.pose_players(alpha as f32);
         }
+        self.publish_facts(
+            (!title).then_some(horizon_hooks::shaders::Camera {
+                position: camera.to_array(),
+                yaw,
+                pitch,
+                fov: fov_degrees,
+                turn: (bob * spin * horizon_client::camera::view_matrix(yaw, pitch))
+                    .to_cols_array_2d(),
+            }),
+            sky.sky_light_factor,
+        );
         // GUI hooks project against this frame's camera, including its bob/spin and FOV.
         let mut hud = self.prepare_frame_hud(size, reload_frame);
         pr.lap("pr_hud");
@@ -822,6 +833,7 @@ impl Game<'_> {
         let outline_radius = self.ask_outline_radius(&glowing, skin.outline_vertices);
         let shader_game_time =
             horizon_client::gfx::shader_game_time(self.world.game_time, alpha as f32);
+        let own_sky = self.overworld_skybox() && horizon_hooks::shaders::engine::hides_bodies();
         let frame = Frame {
             weather: &weather,
             weather_time: horizon_client::weather::Time::new(self.world.game_time, alpha as f32),
@@ -929,12 +941,12 @@ impl Game<'_> {
             see_through: &see_through,
             world_primitives: world_geometry.batch_with(&self.pack.render.mod_pipelines),
             shadow_only: &shadow_only,
-            celestial: if self.settings.horizon.sky || title {
+            celestial: if (self.settings.horizon.sky && !own_sky) || title {
                 &celestial
             } else {
                 &[]
             },
-            stars: stars.filter(|_| self.settings.horizon.sky || title),
+            stars: stars.filter(|_| (self.settings.horizon.sky && !own_sky) || title),
             hand: &hand,
             hand_items: &hand_items,
             hand_fov_degrees: hud_fov,

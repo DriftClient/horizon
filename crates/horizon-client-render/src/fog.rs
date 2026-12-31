@@ -233,6 +233,8 @@ pub struct FogInputs<'a> {
     pub fire_resistance: bool,
     /// PvP & HUD's clear water: the water vision `FogState` reaches after 600 ticks under water.
     pub full_water_vision: bool,
+    /// How far one sees under water and in lava, in blocks; 0 for vanilla's distance.
+    pub fluid_sight: [f32; 2],
     /// `GameRenderer.nightVisionScale` while Night Vision is on without
     /// Darkness, else 0 (`FogRenderer.computeFogColor`'s brightenFactor).
     pub night_vision: f32,
@@ -351,6 +353,10 @@ pub fn setup_fog(tables: &FogTables, state: &FogState, input: &FogInputs) -> Fog
             } else {
                 (0.25, 1.0)
             };
+            if input.fluid_sight[1] > 0.0 {
+                fog.environmental_start = 0.0;
+                fog.environmental_end = fog.environmental_end.max(input.fluid_sight[1]);
+            }
             fog.sky_end = fog.environmental_end;
             fog.cloud_end = fog.environmental_end;
         }
@@ -394,6 +400,11 @@ pub fn setup_fog(tables: &FogTables, state: &FogState, input: &FogInputs) -> Fog
                 .copied()
                 .unwrap_or(1.0);
             fog.environmental_end = 96.0 * factor * water_vision.max(0.25);
+            if input.fluid_sight[0] > 0.0 {
+                // Clear up to there: vanilla's haze starts behind the eye.
+                fog.environmental_start = input.fluid_sight[0] * 0.5;
+                fog.environmental_end = fog.environmental_end.max(input.fluid_sight[0]);
+            }
             fog.sky_end = fog.environmental_end;
             fog.cloud_end = fog.environmental_end;
         }
@@ -526,6 +537,7 @@ mod tests {
             camera_is_local_player: true,
             fire_resistance: false,
             full_water_vision: false,
+            fluid_sight: [0.0; 2],
             night_vision: 0.0,
             environment: Default::default(),
             fluid_fog: Default::default(),

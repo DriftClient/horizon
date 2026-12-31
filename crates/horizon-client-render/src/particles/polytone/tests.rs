@@ -83,7 +83,7 @@ fn scene(blocks: &'static BlockRegistry) -> Scene {
 fn engine(registry: Registry) -> ParticleEngine {
     let mut engine = ParticleEngine::new(
         &horizon_assets::resource_source::ResourceSource::directory(Path::new("").to_path_buf()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     engine.mod_sets.insert(
@@ -154,7 +154,7 @@ fn disable_particles_stops_only_its_blocks_own_particles() {
     // Without a Polytone pack nothing is stopped.
     let plain = ParticleEngine::new(
         &horizon_assets::resource_source::ResourceSource::directory(Path::new("").to_path_buf()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     assert!(!plain.polytone_disables_particles(state("minecraft:torch")));
@@ -751,7 +751,7 @@ fn a_colormap_tints_the_particle_and_sound_emitters_play() {
     )])));
     let mut engine = ParticleEngine::new(
         &horizon_assets::resource_source::ResourceSource::directory(Path::new("").to_path_buf()),
-        &HashMap::new(),
+        &Default::default(),
         &HashSet::new(),
     );
     engine.mod_sets.insert(

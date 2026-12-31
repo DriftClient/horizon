@@ -181,7 +181,7 @@ fn a_720p_window_keeps_the_page_list_the_buttons_and_five_rows() {
         .into(),
     );
     let cols = Columns::of(size.0, size.1);
-    assert!((cols.bottom - cols.top) / style::ROW >= 5.0);
+    assert!((cols.bottom - cols.top) / style::row_h() >= 5.0);
     let [x, y, w, h] = cols.page(Page::ALL.len() - 1);
     assert!(y >= 0.0 && x + w <= size.0);
     // Done stays clear of the page list.

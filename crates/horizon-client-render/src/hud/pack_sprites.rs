@@ -64,6 +64,7 @@ impl GuiAtlasLayout {
             height: 1,
             pixels: Vec::new(),
             pack_only: true,
+            patches: Default::default(),
             flags: TextureFlags::default(),
         });
         let mut batch = HudBatch::scratch([1, 1]);
@@ -201,6 +202,7 @@ impl PackSpriteAtlas {
                 height,
                 pixels,
                 pack_only: true,
+                patches: Default::default(),
                 flags: TextureFlags {
                     blur: false,
                     clamp: true,

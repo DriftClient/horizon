@@ -16,6 +16,18 @@ pub enum Corner {
 /// What a layer draws with, in GUI pixels (the player's GUI scale applied). Colours are
 /// `0xAARRGGBB`.
 pub trait Canvas {
+    /// Rounded game frame rate, when available.
+    fn fps(&self) -> Option<u32> {
+        None
+    }
+    /// Attack and use clicks in the last second.
+    fn clicks(&self) -> Option<(u32, u32)> {
+        None
+    }
+    /// Player block coordinates, absent when debug information is restricted.
+    fn block_position(&self) -> Option<[i32; 3]> {
+        None
+    }
     /// The screen's width and height.
     fn size(&self) -> (f32, f32);
     /// The text of a translation key in the player's language.
@@ -46,9 +58,199 @@ pub fn register(layer: &'static dyn Layer) -> Result<(), TooLate> {
     LAYERS.register(layer)
 }
 
+/// One line of a [`Widget`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct WidgetLine {
+    /// It has a picture ([`Stage::icon`]).
+    pub icon: bool,
+    pub text: String,
+    /// Smaller text that goes with it (an effect's time left).
+    pub detail: Option<String>,
+    /// `0xAARRGGBB`; opaque white when the line has no colour of its own.
+    pub colour: u32,
+}
+
+/// A key of the keystrokes widget.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WidgetKey {
+    pub label: String,
+    pub held: bool,
+    /// A mouse button's clicks in the last second, as the widget words them.
+    pub clicks: Option<String>,
+}
+
+/// A PvP & HUD widget the player has on, with what it shows now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Widget {
+    /// Its name in the settings file (`fps`, `armour`...).
+    pub id: &'static str,
+    /// Empty when it has nothing to show.
+    pub lines: Vec<WidgetLine>,
+    /// Keystrokes only: forward, left, back, right, attack, use and jump, in the engine's order.
+    pub keys: Vec<WidgetKey>,
+}
+
+/// What a [`Presenter`] draws with, in GUI pixels.
+pub trait Stage {
+    fn size(&self) -> (f32, f32);
+    /// Window pixels per GUI pixel.
+    fn scale(&self) -> f32;
+    /// The debug screen is open and covers the corners.
+    fn covered(&self) -> bool;
+    /// The presenter's own picture, as an overlay screen's
+    /// ([`crate::screens::Canvas::set_image`]); kept while the game lives.
+    fn set_image(&mut self, width: u32, height: u32, rgba: &[u8]);
+    /// Draw from this picture instead, which every surface shares ([`crate::pictures`]). Call it
+    /// again when the picture changed.
+    fn share_image(&mut self, _sheet: &crate::pictures::Sheet<'_>) {}
+    fn has_image(&self) -> bool;
+    fn textured(&mut self, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32);
+    /// A rectangle drawn with the executable's own shader (`crate::shaders::Pane`).
+    fn pane(&mut self, _pane: &crate::shaders::Pane) {}
+    /// Keep a picture under a number of the presenter's own, besides [`Self::set_image`]'s: an
+    /// image or a frame of one. It stays until it is given anew or dropped.
+    fn keep_picture(&mut self, _id: u32, _width: u32, _height: u32, _rgba: &[u8]) {}
+    /// Let one go.
+    fn drop_picture(&mut self, _id: u32) {}
+    /// A quad of a kept picture; whether there is one under this number.
+    fn picture(
+        &mut self,
+        _id: u32,
+        _points: [[f32; 2]; 4],
+        _uv: [[f32; 2]; 4],
+        _argb: u32,
+    ) -> bool {
+        false
+    }
+    /// The mouse while it is free over the HUD, which is while the chat is open.
+    fn cursor(&self) -> Option<(f32, f32)> {
+        None
+    }
+    /// The picture of a line of `widgets`, `size` GUI pixels wide.
+    fn icon(&mut self, widget: usize, line: usize, x: f32, y: f32, size: f32);
+}
+
+/// How a [`Presenter`] wants one of the game's own HUD layers drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LayerLook {
+    /// Without this nothing of it is drawn.
+    pub shown: bool,
+    pub scale: f32,
+    /// The rectangles behind its text; the bars of the boss bars.
+    pub background: bool,
+    /// Whether its text casts a shadow; `None` leaves each as it is.
+    pub shadow: Option<bool>,
+    /// The scores of the sidebar; in the player list, the latency as a number.
+    pub numbers: bool,
+}
+
+/// A bar of the boss bars, where the game has it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BossBar {
+    /// Left, top, width and height in GUI pixels.
+    pub area: [f32; 4],
+    /// How much of it is full, 0 to 1.
+    pub part: f32,
+    /// Pink, blue, red, green, yellow, purple or white, counted from 0.
+    pub color: u32,
+    /// How many parts lines divide it into, or 0.
+    pub notches: u32,
+}
+
+/// How the names over heads are drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NameTags {
+    pub scale: f32,
+    pub background: bool,
+    /// The player's own as well, in third person.
+    pub own: bool,
+}
+
+impl Default for NameTags {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            background: true,
+            own: false,
+        }
+    }
+}
+
+/// Draws the PvP & HUD widgets in the engine's place: it gets what they show and decides how and
+/// where. The engine then draws none and its own HUD editor has nothing to move.
+pub trait Presenter: Sync {
+    fn draw(&self, widgets: &[Widget], stage: &mut dyn Stage);
+    /// The left button was pressed at a place on the HUD while the chat is open; whether it was
+    /// meant for something there.
+    fn click(&self, _at: (f32, f32)) -> bool {
+        false
+    }
+    /// The key of a registered mapping ([`crate::actions::register`]) went down during play;
+    /// whether it was one of the presenter's.
+    fn action(&self, _mapping: &'static str) -> bool {
+        false
+    }
+    /// Local flight multiplier for Creative mode. Called once per movement
+    /// tick, including inactive ticks so temporary choices can be cleared. The
+    /// engine checks permission and supplies the state of registered mappings.
+    fn creative_flight(&self, _active: bool, _down: &dyn Fn(&str) -> bool) -> f32 {
+        1.0
+    }
+    /// How to draw a layer of the game's own (`minecraft:title`), which must be one of flat
+    /// quads; `None` leaves it alone. Asked every frame, as the layer is about to be drawn.
+    fn layer(&self, _id: &str) -> Option<LayerLook> {
+        None
+    }
+    /// Where the top left corner of such a layer goes, in GUI pixels. `area` is where the game
+    /// has it, before its scale: left, top, width and height.
+    fn place(&self, _id: &str, area: [f32; 4]) -> [f32; 2] {
+        [area[0], area[1]]
+    }
+    fn name_tags(&self) -> NameTags {
+        NameTags::default()
+    }
+    /// The bars of `minecraft:boss_overlay` when its look has no background: only their names
+    /// are drawn. Comes before [`Presenter::place`].
+    fn boss_bars(&self, _bars: &[BossBar]) {}
+}
+
+static PRESENTERS: Registry<dyn Presenter> = Registry::new();
+
+/// Hands the PvP & HUD widgets to `presenter`. The first one registered is used.
+pub fn present(presenter: &'static dyn Presenter) -> Result<(), TooLate> {
+    PRESENTERS.register(presenter)
+}
+
 /// The engine's side. Only the engine calls it.
 pub mod engine {
     use super::*;
+
+    /// Who draws the widgets instead of the engine.
+    pub fn presenter() -> Option<&'static dyn Presenter> {
+        PRESENTERS.all().first().copied()
+    }
+
+    /// [`Presenter::layer`] of who draws the widgets.
+    pub fn layer(id: &str) -> Option<LayerLook> {
+        presenter()?.layer(id)
+    }
+
+    /// [`Presenter::place`] of who draws the widgets.
+    pub fn place(id: &str, area: [f32; 4]) -> [f32; 2] {
+        presenter().map_or([area[0], area[1]], |presenter| presenter.place(id, area))
+    }
+
+    /// [`Presenter::boss_bars`] of who draws the widgets.
+    pub fn boss_bars(bars: &[BossBar]) {
+        if let Some(presenter) = presenter() {
+            presenter.boss_bars(bars);
+        }
+    }
+
+    /// [`Presenter::name_tags`] of who draws the widgets.
+    pub fn name_tags() -> NameTags {
+        presenter().map(Presenter::name_tags).unwrap_or_default()
+    }
 
     /// Every registered layer, sealing the list on the first call.
     pub fn all() -> &'static [&'static dyn Layer] {

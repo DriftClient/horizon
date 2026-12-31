@@ -116,6 +116,36 @@ fn the_outline_rings_the_shape_without_covering_it() {
 }
 
 #[test]
+fn pack_crosshair_and_independent_target_colours_round_trip() {
+    let mut p = Pvp::default();
+    for (key, value) in [
+        ("crosshairPack", "true"),
+        ("crosshairInvert", "false"),
+        ("crosshairPackSize", "200"),
+        ("crosshairHover", "red"),
+        ("crosshairPassive", "#FFABCDEF"),
+    ] {
+        assert!(p.parse_line(key, value));
+    }
+    let c = p.crosshair;
+    assert!(c.pack && !c.invert);
+    assert_eq!(c.pack_size, 63);
+    assert_eq!(c.hover, Some(Colour::Red));
+    assert_eq!(c.passive, Some(Colour::Custom(0xffabcdef)));
+    let mut text = String::new();
+    p.serialize(&mut text);
+    let mut back = Pvp::default();
+    for line in text.lines() {
+        let (k, v) = line.split_once(':').unwrap();
+        assert!(back.parse_line(k, v));
+    }
+    assert_eq!(back.crosshair, c);
+    assert!(back.parse_line("crosshairPassive", "off"));
+    assert_eq!(back.crosshair.passive, None);
+    assert_eq!(back.crosshair.hover, c.hover);
+}
+
+#[test]
 fn options_round_trip_and_cycle_both_ways() {
     let d = Pvp::default();
     let mut text = String::new();

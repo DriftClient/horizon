@@ -1141,9 +1141,14 @@ pub fn narrating() -> bool {
 /// jobs declared before it: a popup's buried buttons can't be pressed.
 pub fn begin_screen(info: impl FnOnce() -> ScreenInfo) {
     ACTIONS.with_borrow_mut(|(current, _)| current.clear());
+    let menu = crate::hud::PLAIN_TEXT.load(std::sync::atomic::Ordering::Relaxed) != 0;
+    let info = (menu || NARRATING.get()).then(info);
+    if let Some(info) = info.as_ref().filter(|_| menu) {
+        crate::ui::menu_named(&info.id, &info.title);
+    }
     if NARRATING.get() {
         NARRATION.with_borrow_mut(|(current, _)| {
-            current.screen = Some(info());
+            current.screen = info;
             current.items.clear();
             current.tooltip = None;
         });

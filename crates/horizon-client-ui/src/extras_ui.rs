@@ -29,6 +29,7 @@ const ZOOM_ID: &str = "zoom";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExtraRow {
     Item(Item),
+    Game(added::GameOption),
     /// The Zoom mod, at this place among the installed ones, on or off.
     Zoom(usize),
     /// Its own settings page.
@@ -86,6 +87,20 @@ fn added_shell_row(
     let id = ExtraRow::Added(page, r);
     let rows = match row {
         added::Row::Heading(_) => return Vec::new(),
+        added::Row::GameOption { label, option } if section.place() != added::Place::Extras => {
+            use added::GameOption::*;
+            let value = match option {
+                ToggleSprint => Value::Switch(s.toggle_sprint),
+                ToggleCrouch => Value::Switch(s.toggle_crouch),
+                DisableViewBobbing => Value::Switch(!s.view_bobbing),
+                GuiScale => Value::Choice(if s.gui_scale == 0 {
+                    lang::get("options.guiScale.auto")
+                } else {
+                    s.gui_scale.to_string()
+                }),
+            };
+            vec![Row::new(ExtraRow::Game(option), lang::get(label), value)]
+        }
         added::Row::Note(text) => vec![Row::new(id, text, Value::Note).live(false)],
         added::Row::Toggle { label, on } => {
             vec![Row::new(id, lang::get(label), Value::Switch(on))]
@@ -302,7 +317,7 @@ impl Screen for ExtrasScreen {
                 Output::Push(Page::NativeMod(i)),
                 Output::Event(Event::NativeSettings(i)),
             ],
-            ExtraRow::ZoomInstall => Vec::new(),
+            ExtraRow::ZoomInstall | ExtraRow::Game(_) => Vec::new(),
             ExtraRow::Added(page, r) => {
                 act(page, r, if back { Act::PressBack } else { Act::Press })
             }
@@ -334,6 +349,7 @@ impl Screen for ExtrasScreen {
 /// choice, and the tooltip goes in the about strip.
 #[derive(Default)]
 pub(crate) struct AddedScreen {
+    pub(crate) framebuffer: [i32; 2],
     /// Its index among the registered pages; the host sets it when the page opens.
     pub(crate) page: usize,
     pub(crate) glyphs: Glyphs,
@@ -359,7 +375,16 @@ impl Screen for AddedScreen {
         if let Some(page) = self.registered() {
             page.rows(&mut rows);
         }
-        shell::stamp_of(&(self.page, &s.controller, self.glyphs, rows))
+        shell::stamp_of(&(
+            self.page,
+            &s.controller,
+            self.glyphs,
+            rows,
+            s.toggle_sprint,
+            s.toggle_crouch,
+            s.gui_scale,
+            s.view_bobbing,
+        ))
     }
     fn sheets(&self, s: &Settings) -> Vec<Sheet<(), ExtraRow>> {
         let Some(page) = self.registered() else {
@@ -391,8 +416,20 @@ impl Screen for AddedScreen {
             groups,
         )]
     }
-    fn press(&mut self, _s: &mut Settings, row: ExtraRow, back: bool) -> Vec<Output> {
+    fn press(&mut self, s: &mut Settings, row: ExtraRow, back: bool) -> Vec<Output> {
         match row {
+            ExtraRow::Game(option) => {
+                use crate::options_ui::Opt;
+                use added::GameOption::*;
+                let opt = match option {
+                    ToggleSprint => Opt::ToggleSprint,
+                    ToggleCrouch => Opt::ToggleCrouch,
+                    GuiScale => Opt::GuiScale,
+                    DisableViewBobbing => Opt::ViewBobbing,
+                };
+                opt.cycle(s, back, self.framebuffer);
+                vec![Output::Event(Event::Changed)]
+            }
             ExtraRow::Added(page, r) => {
                 act(page, r, if back { Act::PressBack } else { Act::Press })
             }
@@ -404,8 +441,9 @@ impl Screen for AddedScreen {
             act(page, r, Act::Slide(position));
         }
     }
-    fn wheel_step(&mut self, _s: &mut Settings, row: ExtraRow, back: bool) -> Option<Vec<Output>> {
+    fn wheel_step(&mut self, s: &mut Settings, row: ExtraRow, back: bool) -> Option<Vec<Output>> {
         match row {
+            ExtraRow::Game(_) => Some(self.press(s, row, back)),
             ExtraRow::Added(page, r) if steps(page, r) => {
                 Some(act(page, r, if back { Act::PressBack } else { Act::Press }))
             }

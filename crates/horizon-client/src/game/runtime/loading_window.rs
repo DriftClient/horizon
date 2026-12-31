@@ -22,6 +22,12 @@ pub(super) fn prepare_renderer_textures(
     )
 }
 
+pub(super) struct PreparedUpload {
+    pub textures: horizon_client::gfx::PreparedTextures,
+    /// Device limit and filtering used to lay out the item sprites on the worker.
+    pub glint: Option<(u32, (i32, i32))>,
+}
+
 /// Upload pack textures and create the renderer on the window's device.
 pub(super) fn build_renderer<'a>(
     window: impl Into<horizon_client::gfx::RendererWindow<'a>>,
@@ -29,7 +35,7 @@ pub(super) fn build_renderer<'a>(
     pack: &PackResources,
     gui: &UiResources,
     previous: Option<&Renderer>,
-    prepared: Option<horizon_client::gfx::PreparedTextures>,
+    prepared: Option<PreparedUpload>,
     api: horizon_client::graphics::GraphicsApi,
     vsync: bool,
     // HDR picks the frame, with what the window's display reported to the
@@ -50,7 +56,10 @@ pub(super) fn build_renderer<'a>(
     // over to the game.
     atlas.font.reset_cache();
     // Made here when the worker did not: the renderer's own fallback has no LabPBR maps.
-    let prepared = prepared.unwrap_or_else(|| prepare_renderer_textures(pack));
+    let glint = prepared.as_ref().and_then(|u| u.glint);
+    let prepared = prepared
+        .map(|u| u.textures)
+        .unwrap_or_else(|| prepare_renderer_textures(pack));
     let atlas_pixels = if prepared.has_atlas() {
         std::borrow::Cow::Borrowed(&[][..])
     } else {
@@ -95,8 +104,11 @@ pub(super) fn build_renderer<'a>(
         // waiting for `Game::apply_settings` after the handoff.
         renderer.set_present_mode(vsync, settings.present_mode);
         renderer.hud.install_atlas(&renderer.device, atlas);
-        pack.item_renderer
-            .prepare_glint_atlas(renderer.device.limits().max_texture_dimension_2d, filtering)?;
+        // A settings change or device replacement during staging can invalidate this layout.
+        let maximum = renderer.max_texture_side();
+        if glint != Some((maximum, filtering)) {
+            pack.item_renderer.prepare_glint_atlas(maximum, filtering)?;
+        }
         renderer.set_lines_shader(atlas.lines_shader.as_deref());
         renderer.set_world_text_shaders(&atlas.text_shaders);
         renderer.set_sky_shaders(
@@ -354,8 +366,10 @@ pub(super) fn start_game<'a>(
     if game.options.benchmark.is_some() {
         // The same conditions on every machine: no VSync, no frame cap, no
         // pause or idle limit without focus. In memory only, never saved.
+        // 0 is this menu's "Unlimited": 260 is a real cap now that limits pace
+        // frames exactly (`frame_limit_and_cap`), unlike vanilla's 260 sentinel.
         game.settings.vsync = false;
-        game.settings.max_fps = 260;
+        game.settings.max_fps = 0;
         game.settings.inactivity_fps_limit = "minimized".into();
         game.options.no_pause = true;
     }
@@ -398,6 +412,7 @@ pub(super) fn start_game<'a>(
                 game_dir: std::env::current_dir()?,
                 set: game.options.benchmark_set.clone(),
                 profile: game.options.benchmark_profile,
+                watched: horizon_threads::hotspots::Watched::current("render"),
             },
         );
     }

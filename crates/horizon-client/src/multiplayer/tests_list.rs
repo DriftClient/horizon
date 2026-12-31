@@ -376,7 +376,7 @@ fn the_lan_header_follows_the_saved_servers() {
     );
     // No saved servers: the list is the scanning header alone.
     assert_eq!(rows(0, 0).collect::<Vec<_>>(), [Row::LanHeader]);
-    assert_eq!(content_height(0, 0), 40.0);
+    assert_eq!(content_height(0, 0, ROW_HEIGHT), 40.0);
 }
 
 #[test]

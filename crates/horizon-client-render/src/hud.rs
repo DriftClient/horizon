@@ -28,8 +28,10 @@ mod clip_corner;
 pub mod decode_cache;
 pub mod dynamic_textures;
 mod gui_sprite;
+pub mod kept;
 pub use gui_sprite::gui_id;
 mod item_pictures;
+mod mask;
 #[cfg(test)]
 mod material_name_tests;
 mod menu_pictures;
@@ -43,6 +45,9 @@ pub use item_pictures::ItemPictureFace;
 pub(crate) mod sprite_modifiers;
 mod tint;
 pub use tint::{multiply_abgr, rgba};
+
+/// Where each sprite is, by name: looked up for every model of every frame.
+pub type SpriteMap = crate::fast_hash::FxHashMap<String, Rect>;
 
 mod atlas;
 mod batch;
@@ -139,6 +144,15 @@ impl TextureFlags {
     }
 }
 
+/// A vertex colour as `0xAARRGGBB`, or back.
+fn swapped(color: u32) -> u32 {
+    color & 0xff00_ff00 | (color & 0xff) << 16 | (color >> 16) & 0xff
+}
+/// A menu is open and a skin draws its widgets (`horizon_hooks::widgets`): text has the skin's
+/// font and no shadow. Inventories and other containers are not menus.
+/// It holds the window pixels to a GUI pixel then, and 0 otherwise.
+pub static PLAIN_TEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// `MissingTextureAtlasSprite.generateMissingImage` / `TextureContents.createMissing`:
 /// 16x16 RGBA8, magenta and black quarters.
 pub(crate) fn missing_image() -> Vec<u8> {
@@ -168,7 +182,7 @@ pub struct HudAtlas {
     pub galactic_widths: [u16; 128],
     pub width: u32,
     pub height: u32,
-    pub sprites: HashMap<String, Rect>,
+    pub sprites: SpriteMap,
     /// GUI sprites published by `minecraft:gui` (`assets/minecraft/atlases/gui.json`, including
     /// mod sprite sources), keyed by canonical GUI id (`container/slot`, `mymod:panel`): `Some`
     /// for a live sprite, `None` for one removed by a filter/`Remove` or whose origin failed.
@@ -177,7 +191,7 @@ pub struct HudAtlas {
     /// sprite it belongs to: the packed art is twice the
     /// drawn size, so scale 2 samples it whole while scale 1 would halve it again and
     /// nearest sampling would drop a pack art's thin strokes.
-    pub at_scale_one: HashMap<String, Rect>,
+    pub at_scale_one: SpriteMap,
     /// Resolved player-profile names and UUIDs for inline head components.
     pub object_skins: HashMap<String, String>,
     pub object_skins_revision: u64,
@@ -371,6 +385,42 @@ impl HudVertex {
     /// Carry a baked font page through the GUI-to-world quad conversion.
     /// The entity shaders use only the first two light bytes for text.
     pub fn world_text_vertex(self, pos: [f32; 3], layer: u32, light: u32) -> crate::mesher::Vertex {
+        self.world_text_corner(pos, layer, light, world_letters())
+    }
+
+    /// The four corners of each quad of `vertices`, from the bottom left, as the world draws
+    /// them.
+    pub fn corners(vertices: &[Self]) -> Vec<Self> {
+        let quads = vertices.as_chunks::<6>().0;
+        let mut corners = Vec::with_capacity(quads.len() * 4);
+        for q in quads {
+            corners.extend_from_slice(&[q[5], q[2], q[1], q[0]]);
+        }
+        corners
+    }
+
+    /// Appends [`Self::corners`] to the world, each where `place` puts it: a server's
+    /// holograms are tens of thousands of them in every frame.
+    pub fn world_text(
+        corners: &[Self],
+        layer: u32,
+        light: u32,
+        place: impl Fn(&Self) -> glam::Vec3,
+        out: &mut Vec<crate::mesher::Vertex>,
+    ) {
+        let smooth = world_letters();
+        let corner = |v: &Self| v.world_text_corner(place(v).to_array(), layer, light, smooth);
+        out.extend(corners.iter().map(corner));
+    }
+
+    #[inline]
+    fn world_text_corner(
+        self,
+        pos: [f32; 3],
+        layer: u32,
+        light: u32,
+        smooth: i8,
+    ) -> crate::mesher::Vertex {
         let [lo, hi, page_a, page_b] = self.text.saturating_sub(NATIVE_HUD_TEXT).to_le_bytes();
         crate::mesher::Vertex {
             pos,
@@ -378,7 +428,7 @@ impl HudVertex {
             layer,
             color: self.color,
             light: (light & 0xffff) | (u32::from(u16::from_le_bytes([lo, hi])) << 16),
-            normal: [page_a as i8, page_b as i8, 0, 0],
+            normal: [page_a as i8, page_b as i8, 0, smooth],
             glint_uv: self.glint_uv,
         }
     }
@@ -481,6 +531,9 @@ pub struct HudBatch {
     pub(crate) text_blocks: Vec<[u8; 256]>,
     /// Screen's first vertex: the preceding HUD is part of its blurred background.
     pub blur_at: u32,
+    /// The layer of the panes drawn next, and how far the frame behind them is blurred.
+    pub pane_layer: u32,
+    pub pane_blur: f32,
     /// Player object profiles encountered while painting text this frame.
     pub inline_profiles: Vec<std::sync::Arc<serde_json::Value>>,
     /// The stock HUD's hotbar origin while that layer is drawing and in its post hooks.
@@ -520,6 +573,9 @@ pub enum OverlayDepth {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Blend {
     Picture(u64),
+    /// Panes (`crate::pane`) that show the frame as it was before the first of this
+    /// layer.
+    Pane(u32),
     /// A client mod's standalone dynamic GPU texture, keyed by handle.
     DynamicTexture(u32),
     /// Alpha blending with an isolated depth buffer, pixel scissor, and a standalone dynamic GPU texture.
@@ -671,6 +727,8 @@ pub struct EndPortalFill {
 }
 
 pub struct HudRenderer {
+    pub(crate) panes: Option<crate::pane::PanePass>,
+    pub(crate) panes_seen: bool,
     pictures: HashMap<u64, pictures::GpuPicture>,
     pack_sprite_animation: Option<pack_sprites::Animation>,
     pack_sprite_upload_failed: bool,
@@ -804,5 +862,13 @@ mod transform_depth_tests {
                 (6..12, Blend::Depth([20, 0, 64, 64])),
             ]
         );
+    }
+}
+
+fn world_letters() -> i8 {
+    if horizon_hooks::letters::engine::maker().is_some_and(|(_, cut)| cut.world) {
+        crate::mesher::SMOOTH_TEXT_W
+    } else {
+        0
     }
 }

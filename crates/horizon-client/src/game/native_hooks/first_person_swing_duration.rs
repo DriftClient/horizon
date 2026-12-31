@@ -62,7 +62,7 @@ impl Game<'_> {
         if mod_api::__private::listened(mod_api::HookId::FirstPersonSwingDuration) {
             &self.drawn_swing
         } else {
-            &self.swing
+            self.shown_swing()
         }
     }
 }

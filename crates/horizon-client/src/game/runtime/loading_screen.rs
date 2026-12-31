@@ -186,12 +186,16 @@ fn create_window(
     fullscreen: bool,
     offscreen: bool,
 ) -> Result<Arc<Window>> {
-    let attributes =
-        horizon_client::window::with_icon(Window::default_attributes().with_title("Horizon"));
-    // Wayland names the window by its app id, which the horizon.desktop entry matches.
+    let attributes = horizon_client::window::with_icon(
+        Window::default_attributes().with_title(horizon_client::window::window_title()),
+    );
+    // Wayland names the window by its app id, which the desktop entry (horizon.desktop by
+    // default) matches.
     #[cfg(target_os = "linux")]
     let attributes = winit::platform::wayland::WindowAttributesExtWayland::with_name(
-        attributes, "horizon", "horizon",
+        attributes,
+        horizon_client::window::app_id(),
+        horizon_client::window::app_id(),
     );
     // `--offscreen` renders into a texture: its window would only show white.
     // iOS: the window is the screen; a requested size larger than it (in points) gives a
@@ -756,6 +760,7 @@ impl Loading {
         };
         let mut batch = HudBatch::new(size, self.settings.gui_scale_inputs());
         self.draw_menu(&mut batch);
+        horizon_client::ui::menu_done(&mut batch);
         self.menu.frame_drawn((batch.width, batch.height));
         let mut frame = loading_frame(&batch);
         frame.yaw = self.panorama_rotation.update(
@@ -839,7 +844,16 @@ impl Loading {
         };
         let renderer = startup::time("renderer.world", || -> Result<Renderer> {
             let window = self.window.clone().ok_or("window closed")?;
-            let lost = match build(self, window.into(), previous.as_ref(), Some(prepared), api) {
+            let lost = match build(
+                self,
+                window.into(),
+                previous.as_ref(),
+                Some(super::loading_window::PreparedUpload {
+                    textures: prepared,
+                    glint: None,
+                }),
+                api,
+            ) {
                 Ok(renderer) if cfg!(windows) && renderer.device_lost() => {
                     self.lost_backend(&renderer)
                 }

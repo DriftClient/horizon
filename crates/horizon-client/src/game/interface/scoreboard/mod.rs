@@ -922,7 +922,14 @@ impl Game<'_> {
         // owner's. Its name is its UUID's text (or a remote player's name), so the holders that
         // are such texts are read once, and an entity none of them names, with no tame owner,
         // has no team: the answer `team_with_owner` gives, without formatting its name.
-        let members: Vec<&str> = self.score.board.team_members().collect();
+        // Servers put far more names on teams than there are entities here; then asking for each
+        // entity is less work than reading every name, several times a tick.
+        let few = self.score.board.team_member_count() <= self.persist.uuids.len();
+        let members: Vec<&str> = if few {
+            self.score.board.team_members().collect()
+        } else {
+            Vec::new()
+        };
         let uuids: horizon_client::fast_hash::FxHashSet<[i32; 4]> = members
             .iter()
             .filter_map(|m| uuid_from_text(m).filter(|u| uuid_text(*u) == *m))
@@ -935,7 +942,7 @@ impl Game<'_> {
                 .uuids
                 .keys()
                 .filter_map(|id| {
-                    if !tame_owners.contains_key(id) {
+                    if few && !tame_owners.contains_key(id) {
                         let own = match self.remote_player_name(*id) {
                             Some(name) => names.contains(name),
                             None => self
@@ -1106,14 +1113,24 @@ impl Game<'_> {
                 self.drawn_text(Kind::SidebarScore, &mut line.score);
             }
         }
-        let draws = hud_overlays::sidebar_draws(
+        let look = self.hud_layer_look;
+        if look.is_some_and(|look| !look.numbers) {
+            for line in &mut contents.1 {
+                line.score = horizon_client::text::Text::literal("");
+            }
+        }
+        let [background, header] = [0.3, 0.4].map(|opacity| self.settings.text_background(opacity));
+        let mut draws = hud_overlays::sidebar_draws(
             batch.width as i32,
             batch.height as i32,
             contents,
             &self.gui.atlas.font,
-            self.settings.text_background(0.3),
-            self.settings.text_background(0.4),
+            background,
+            header,
         );
+        if let Some(look) = look {
+            hud_overlays::restyle(&mut draws, &look);
+        }
         hud_layout::paint(batch, &self.gui.atlas, &draws);
     }
 }
@@ -1232,7 +1249,13 @@ impl Game<'_> {
         }
         let mut latency_width = tab_list::LATENCY_WIDTH;
         self.native_tab_list_latency_width(&mut latency_width);
-        let draw_latency = mod_api::__private::listened(mod_api::HookId::TabListLatencyDraw);
+        let look = self.hud_layer_look;
+        let numbers = look.is_some_and(|look| look.numbers);
+        if numbers {
+            latency_width = latency_width.max(self.gui.atlas.font.width("9999") as i32 + 2);
+        }
+        let draw_latency =
+            numbers || mod_api::__private::listened(mod_api::HookId::TabListLatencyDraw);
         let board = &self.score.board;
         let objective = board.display_objective(sb::SLOT_LIST);
         let up = |id: u128| upside_down.contains(&id);
@@ -1279,12 +1302,15 @@ impl Game<'_> {
         });
         inputs.replaced = replaced.as_ref();
         let mut slots = Vec::new();
-        let draws = self.tab_list.layout_with_latency(
+        let mut draws = self.tab_list.layout_with_latency(
             &inputs,
             &self.gui.atlas.font,
             latency_width,
             draw_latency.then_some(&mut slots),
         );
+        if let Some(look) = look {
+            hud_overlays::restyle(std::sync::Arc::make_mut(&mut draws), &look);
+        }
         let atlas = &self.gui.atlas;
         let mut start = 0;
         for slot in slots {
@@ -1303,6 +1329,12 @@ impl Game<'_> {
             if batch.vertices.len() != mark {
                 let [x0, y0, x1, y1] = slot.bounds.map(|n| n as f32);
                 batch.clip_since(mark, x0, y0, x1, y1);
+            }
+            if numbers && !canceled {
+                let number =
+                    tab_list::latency_number(slot.player.latency, slot.bounds, &atlas.font);
+                horizon_client::hud_layout::paint(batch, atlas, &[number]);
+                canceled = true;
             }
             start = at + usize::from(canceled);
         }

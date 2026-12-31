@@ -585,6 +585,7 @@ impl Setup<'_> {
             (frame.format, frame.linear_light),
             wgpu::CompareFunction::Equal,
         );
+
         let entity_outline = entity_outline::EntityOutline::new(
             device,
             (&layouts.entity_shader, &layouts.entity_layout, &ENTITY_VERTEX),

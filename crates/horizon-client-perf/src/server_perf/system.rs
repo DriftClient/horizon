@@ -181,6 +181,13 @@ pub fn machine(hardware: Option<&horizon_bench::Hardware>) -> Machine {
     m
 }
 
+fn format_build_version(engine: &str, product: Option<&str>) -> String {
+    match product.filter(|label| !label.is_empty()) {
+        Some(label) => format!("{label} · Horizon {engine}"),
+        None => engine.to_owned(),
+    }
+}
+
 /// The build this server runs, for `Start.build`.
 pub fn build() -> Build {
     Build {
@@ -259,5 +266,15 @@ mod tests {
         assert_eq!(parse_cgroup_cpu("max 100000\n"), None);
         assert_eq!(parse_cgroup_memory("2147483648\n"), Some(2048));
         assert_eq!(parse_cgroup_memory("max\n"), None);
+    }
+
+    #[test]
+    fn build_version_keeps_engine_version_alongside_product_label() {
+        assert_eq!(format_build_version("0.1.0", None), "0.1.0");
+        assert_eq!(format_build_version("0.1.0", Some("")), "0.1.0");
+        assert_eq!(
+            format_build_version("0.1.0", Some("Example 0.2.4 (build 7, beta)")),
+            "Example 0.2.4 (build 7, beta) · Horizon 0.1.0"
+        );
     }
 }

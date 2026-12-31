@@ -12,8 +12,14 @@ use std::sync::Mutex;
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
-    /// 1.8.9's pictures of a fight: the sword block, the flat item pose and the hand swing.
+    /// 1.8.9's pose of a flat item in the hand.
     pub legacy_pose: bool,
+    /// 1.8.9's sword block: a sword is held up while use is held.
+    pub legacy_block: bool,
+    /// The hand doesn't dip after a hit, as in 1.8.9.
+    pub legacy_swing: bool,
+    /// A hit's swing in first person takes as long as the attack cooldown, not its usual ticks.
+    pub paced_swing: bool,
     /// No attack indicator under the crosshair or beside the hotbar.
     pub hide_attack_indicator: bool,
     /// The `entity.player.attack.*` sounds a server sends are left out (1.9 added them with the
@@ -33,6 +39,12 @@ pub struct Look {
     pub clear_lava: bool,
     /// Water's fog as after 30 seconds under water, from the first moment.
     pub clear_water: bool,
+    /// How far one sees under water, in blocks; 0 leaves it to the game.
+    pub water_sight: f32,
+    /// The same in lava.
+    pub lava_sight: f32,
+    /// Dropped items lie on the ground instead of floating and turning.
+    pub items_lie: bool,
     pub chat: Chat,
     /// The status effect icons at the top right are left out (a crate shows the effects itself).
     pub hide_effect_icons: bool,
@@ -48,6 +60,9 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             legacy_pose: false,
+            legacy_block: false,
+            legacy_swing: false,
+            paced_swing: false,
             hide_attack_indicator: false,
             mute_attack_sounds: false,
             hide_attack_particles: false,
@@ -57,6 +72,9 @@ impl Default for Look {
             fire_lower: 0.0,
             clear_lava: false,
             clear_water: false,
+            water_sight: 0.0,
+            lava_sight: 0.0,
+            items_lie: false,
             chat: Chat::default(),
             hide_effect_icons: false,
             time_of_day: None,
@@ -91,12 +109,51 @@ impl Look {
     }
 }
 
+/// How the finished world looks, before the HUD is drawn over it.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Picture {
+    /// How much of the frames before stays, 0 to 1 at 60 frames a second.
+    pub blur: f32,
+    /// The hand leaves a trail too.
+    pub blur_hand: bool,
+    /// Blur along the way the camera went in this many seconds; 0 for none.
+    pub smear: f32,
+    /// Samples of that blur at most.
+    pub smear_samples: u32,
+    /// 0 for none.
+    pub sharpness: f32,
+    /// 1 as it is, 0 grey.
+    pub saturation: f32,
+    /// 1 as it is.
+    pub contrast: f32,
+    /// -1 cold, 0 as it is, 1 warm.
+    pub warmth: f32,
+}
+impl Default for Picture {
+    fn default() -> Self {
+        Self {
+            blur: 0.0,
+            blur_hand: false,
+            smear: 0.0,
+            smear_samples: 24,
+            sharpness: 0.0,
+            saturation: 1.0,
+            contrast: 1.0,
+            warmth: 0.0,
+        }
+    }
+}
+
 /// What the renderer reads each frame.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Frame {
     /// The block outline's colour (`0xAARRGGBB`) and its stroke's scale; `None` for vanilla's.
+    /// Its edges join in round corners and never add up where they cross.
     pub outline: Option<(u32, f32)>,
+    /// The world's sharpness, colours and motion blur.
+    pub picture: Picture,
     /// The hurt overlay's texel, 0 for vanilla's.
     pub hurt_texel: u32,
     /// The enchantment glint's texel (RGB bytes then 0xFF, `unpack4x8unorm`'s order), 0 for
@@ -145,7 +202,7 @@ impl Default for Hitboxes {
 
 /// The chat's extras. Each is off in vanilla.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chat {
     /// The local time before each message.
     pub timestamps: bool,
@@ -155,6 +212,56 @@ pub struct Chat {
     pub copy: bool,
     /// Ctrl+F in the chat searches its messages.
     pub search: bool,
+    /// Maximum messages kept in each chat history (100 to 16,384).
+    pub history: u32,
+    /// Clear chat history when joining or switching servers.
+    pub clear_on_join: bool,
+}
+
+impl Default for Chat {
+    fn default() -> Self {
+        Self {
+            timestamps: false,
+            compact: false,
+            copy: false,
+            search: false,
+            history: 1000,
+            clear_on_join: true,
+        }
+    }
+}
+
+/// A pixel of a [`Drawn`] crosshair that inverts what is under it.
+pub const INVERT: u32 = 0x01ff_ffff;
+
+/// A crosshair drawn pixel by pixel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drawn {
+    /// Pixels to a side.
+    pub side: usize,
+    /// GUI pixels to one of its pixels.
+    pub unit: f32,
+    /// `side` times `side` colours (`0xAARRGGBB`) from the top left; clear ones draw nothing.
+    pub pixels: Vec<u32>,
+}
+
+static CROSSHAIRS: Mutex<Vec<Option<std::sync::Arc<Drawn>>>> = Mutex::new(Vec::new());
+
+/// The crosshair of the player whose turn it is, in place of any other; `None` to go back.
+/// One whose pixels don't fill its square is refused.
+pub fn set_crosshair(drawn: Option<Drawn>) {
+    let fits = |d: &Drawn| {
+        (1..=64).contains(&d.side)
+            && d.pixels.len() == d.side * d.side
+            && d.unit.is_finite()
+            && d.unit > 0.0
+    };
+    let seat = crate::seat();
+    let mut all = CROSSHAIRS.lock().unwrap_or_else(|e| e.into_inner());
+    if all.len() <= seat {
+        all.resize(seat + 1, None);
+    }
+    all[seat] = drawn.filter(fits).map(std::sync::Arc::new);
 }
 
 /// Each seat's look; a seat that never set one has vanilla's.
@@ -203,6 +310,27 @@ pub fn update(change: impl FnOnce(&mut Look)) {
     if next.frame.glint != before.frame.glint {
         cur.frame.glint = next.frame.glint;
     }
+    if next.legacy_block != before.legacy_block {
+        cur.legacy_block = next.legacy_block;
+    }
+    if next.legacy_swing != before.legacy_swing {
+        cur.legacy_swing = next.legacy_swing;
+    }
+    if next.paced_swing != before.paced_swing {
+        cur.paced_swing = next.paced_swing;
+    }
+    if next.water_sight != before.water_sight {
+        cur.water_sight = next.water_sight;
+    }
+    if next.lava_sight != before.lava_sight {
+        cur.lava_sight = next.lava_sight;
+    }
+    if next.items_lie != before.items_lie {
+        cur.items_lie = next.items_lie;
+    }
+    if next.frame.picture != before.frame.picture {
+        cur.frame.picture = next.frame.picture;
+    }
     if next.shield_size != before.shield_size {
         cur.shield_size = next.shield_size;
     }
@@ -229,6 +357,12 @@ pub fn update(change: impl FnOnce(&mut Look)) {
     }
     if next.chat.search != before.chat.search {
         cur.chat.search = next.chat.search;
+    }
+    if next.chat.history != before.chat.history {
+        cur.chat.history = next.chat.history;
+    }
+    if next.chat.clear_on_join != before.chat.clear_on_join {
+        cur.chat.clear_on_join = next.chat.clear_on_join;
     }
     if next.hide_effect_icons != before.hide_effect_icons {
         cur.hide_effect_icons = next.hide_effect_icons;
@@ -261,6 +395,12 @@ pub mod engine {
     pub fn get() -> Look {
         let looks = LOOKS.lock().unwrap_or_else(|e| e.into_inner());
         looks.get(crate::seat()).copied().unwrap_or_default()
+    }
+
+    /// The drawn crosshair of the player whose turn it is.
+    pub fn crosshair() -> Option<std::sync::Arc<Drawn>> {
+        let all = CROSSHAIRS.lock().unwrap_or_else(|e| e.into_inner());
+        all.get(crate::seat()).cloned().flatten()
     }
 
     /// Seat `seat` goes back to vanilla's look, as if nothing had set one: the engine calls it

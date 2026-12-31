@@ -487,7 +487,7 @@ fn sign_text_uses_world_glyph_metrics_for_clipping_layout_and_quads() {
     let source = crate::resource_source::ResourceSource::directory(dir.path().to_owned());
     let atlas = crate::hud::HudAtlas::build(&source).unwrap();
     let world = World::new(BlockStateId(0), 1);
-    let sprites = HashMap::new();
+    let sprites = crate::hud::SpriteMap::default();
     let scene_defaults = SceneDefaults::default();
     let glyph = |c| atlas.font.glyph(c);
     let mut scene = scene_defaults.sign_scene(&world, &sprites, &glyph);
@@ -531,7 +531,7 @@ fn sign_text_uses_world_glyph_metrics_for_clipping_layout_and_quads() {
 fn sign_text_carries_font_pages_in_both_depth_modes() {
     let (_dir, atlas) = crate::font::marker_font_atlas(true);
     let world = World::new(BlockStateId(0), 1);
-    let sprites = HashMap::new();
+    let sprites = crate::hud::SpriteMap::default();
     let scene_defaults = SceneDefaults::default();
     let glyph = |c| atlas.font.glyph(c);
     let mut scene = scene_defaults.sign_scene(&world, &sprites, &glyph);
@@ -579,7 +579,7 @@ fn sign_text_carries_font_pages_in_both_depth_modes() {
 #[test]
 fn outlined_sign_text_sits_in_front_of_its_outline() {
     let world = World::new(BlockStateId(0), 1);
-    let sprites = HashMap::new();
+    let sprites = crate::hud::SpriteMap::default();
     let glyph = |_: char| {
         let rect = Rect {
             u0: 0.0,
@@ -635,7 +635,7 @@ fn outlined_sign_text_sits_in_front_of_its_outline() {
 #[test]
 fn sign_text_draws_each_glyph_over_its_own_box() {
     let world = World::new(BlockStateId(0), 1);
-    let sprites = HashMap::new();
+    let sprites = crate::hud::SpriteMap::default();
     let glyph = |_: char| Glyph {
         rect: Some(Rect {
             u0: 0.0,
@@ -763,7 +763,7 @@ fn styled_sign_clipping_counts_bold_width_and_preserves_resets() {
 /// The front text calls of a sign whose every glyph advances 6.
 fn front_calls(data: &SignData, near: bool) -> Vec<(String, f32, f32, u32, u32)> {
     let world = World::new(BlockStateId(0), 1);
-    let sprites = HashMap::new();
+    let sprites = crate::hud::SpriteMap::default();
     let glyph = |_: char| Glyph {
         advance: 6.0,
         ..Glyph::default()
@@ -889,7 +889,7 @@ fn cached_sign_text_matches_and_follows_changes() {
         distant: Mutex::default(),
     };
     let world = World::new(BlockStateId(0), 1);
-    let sprites = HashMap::new();
+    let sprites = crate::hud::SpriteMap::default();
     let text = |line: &str, glowing| SignText {
         lines: [line.into(), "two".into(), String::new(), "four".into()],
         color: 3,
@@ -1111,7 +1111,7 @@ fn the_decorated_pot_culls_its_back_faces() {
     )
     .unwrap();
     let state = registry.default_state("minecraft:decorated_pot").unwrap();
-    let sprites: HashMap<String, Rect> = [
+    let sprites: crate::hud::SpriteMap = [
         "entity/decorated_pot/decorated_pot_base",
         "entity/decorated_pot/decorated_pot_side",
     ]
@@ -1203,14 +1203,15 @@ fn a_chest_jem_reshapes_the_closed_chest_and_paints_its_texture() {
         w: 16,
         h: 16,
     };
-    let sprites: HashMap<String, Rect> = [
+    let sprites: crate::hud::SpriteMap = [
         ("entity/chest/normal", rect(0.0)),
         ("entity/chest/ender", rect(0.2)),
         ("entity/chest/fancy", rect(0.4)),
         ("entity/chest/copper", rect(0.6)),
     ]
     .map(|(name, r)| (name.to_owned(), r))
-    .into();
+    .into_iter()
+    .collect();
     let world = World::new(BlockStateId(0), 1);
     let scene_defaults = SceneDefaults::default();
     let scene = Scene {
@@ -1278,7 +1279,7 @@ fn a_chest_jem_reshapes_the_closed_chest_and_paints_its_texture() {
     // The atlas has no such texture: vanilla's.
     let shapes = renderer.shapes();
     assert_eq!(
-        shapes.texture("chest", "entity/chest/normal", &HashMap::new()),
+        shapes.texture("chest", "entity/chest/normal", &Default::default()),
         "entity/chest/normal"
     );
 }
@@ -1343,12 +1344,13 @@ fn a_chest_cem_texture_glows_with_its_overlay() {
         w: 16,
         h: 16,
     };
-    let sprites: HashMap<String, Rect> = [
+    let sprites: crate::hud::SpriteMap = [
         ("minecraft:optifine/cem/chest", rect(0.0)),
         ("minecraft:optifine/cem/chest_e", rect(0.4)),
     ]
     .map(|(name, r)| (name.to_owned(), r))
-    .into();
+    .into_iter()
+    .collect();
     let world = World::new(BlockStateId(0), 1);
     let scene_defaults = SceneDefaults::default();
     let scene = Scene {
@@ -1477,13 +1479,14 @@ fn render_state_draws_standalone_special_blocks_without_block_entities() {
         w: 16,
         h: 16,
     };
-    let sprites: HashMap<String, Rect> = [
+    let sprites: crate::hud::SpriteMap = [
         ("entity/chest/normal_left", rect),
         ("entity/chest/christmas_left", rect),
         ("entity/banner/banner_base", rect),
     ]
     .map(|(name, r)| (name.to_owned(), r))
-    .into();
+    .into_iter()
+    .collect();
     let world = World::new(BlockStateId(0), 1);
     let scene_defaults = SceneDefaults::default();
     let mut scene = Scene {

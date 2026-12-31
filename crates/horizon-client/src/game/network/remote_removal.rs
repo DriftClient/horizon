@@ -55,6 +55,7 @@ impl Game<'_> {
         self.forget_remote_entity_construction(id);
         if let Some(r) = self.remote.as_mut() {
             if let Some(uuid) = r.level_players.remove(&id) {
+                r.skin_cache.invalidate();
                 r.attachments.remove(&Holder::Player(uuid));
             }
             r.level_player_names.remove(&id);

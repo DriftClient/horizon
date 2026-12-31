@@ -43,8 +43,16 @@ impl<S: Screen + Default> Hosted for Shell<S> {
         }
         let cols = view.cols;
         backdrop(batch, atlas, in_world);
-        style::sheet(batch, atlas, cols.plate);
-        style::sheet(batch, atlas, cols.dock);
+        // Optional skin surface behind the navigation, including the footer buttons.
+        let side = [
+            cols.side_x - cols.pad,
+            cols.side_y,
+            cols.side_w + 2.0 * cols.pad,
+            cols.dock[1] + cols.dock[3] - cols.side_y,
+        ];
+        ui::skinned(batch, "widget/sidebar", side, u32::MAX);
+        style::around(batch, atlas, "widget/plate", cols.plate);
+        style::around(batch, atlas, "widget/note", cols.dock);
         self.frame_draw = Some(view);
     }
     fn draw_contents(&mut self, batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32)) {
@@ -75,6 +83,7 @@ impl<S: Screen + Default> Hosted for Shell<S> {
         let over_list = cursor.1 >= cols.top && cursor.1 < cols.bottom;
         let mut described = None;
         let mut waiting = None;
+        let mut editing = self.editing.take();
         let mut choice = None;
         let mut drawn_segments = Vec::new();
         self::list(
@@ -105,11 +114,21 @@ impl<S: Screen + Default> Hosted for Shell<S> {
                         .find(|&(_, &r)| row.live && at_rect(pointer, r))
                         .map(|(c, _)| c.1.clone());
                 }
-                self.draw_row(batch, atlas, &cols, row, y, pointer, rects.as_deref());
+                self.draw_row(
+                    batch,
+                    atlas,
+                    &cols,
+                    row,
+                    y,
+                    pointer,
+                    editing.as_mut(),
+                    rects.as_deref(),
+                );
                 drawn_segments.extend(rects.map(|rects| (row.id, rects)));
             },
         );
         self.drawn_segments = drawn_segments;
+        self.editing = editing;
         scroller(batch, atlas, &cols, view.content, self.scroll.amount);
         if let Some((_, row)) = self.first_row(&view) {
             crate::widgets::focus_link(cols.search(), true, row);
@@ -178,7 +197,11 @@ impl<S: Screen + Default> Hosted for Shell<S> {
                     self.did(&[DRAGGED]);
                     return vec![DRAGGED];
                 }
-                let mut position = cols.slider_at(x);
+                let mut position = slider_at_for(
+                    &cols,
+                    x,
+                    view.rows.iter().any(|r| r.id == row && r.field.is_some()),
+                );
                 if self.touch_relative_drag {
                     position = (position - self.touch_grab.unwrap_or(0.0)).clamp(0.0, 1.0);
                 }
@@ -192,6 +215,50 @@ impl<S: Screen + Default> Hosted for Shell<S> {
         if right {
             return Vec::new();
         }
+        if let Some((row, row_y)) = self.row_at(&view, (x, y)).filter(|(row, _)| row.live)
+            && let Some(raw) = row.field.as_deref()
+            && at(numeric_rect(&cols, row_y))
+        {
+            self.focus = Some(Target::Row(row.id));
+            if let Some((edit_id, edit)) = &mut self.editing
+                && *edit_id == row.id
+            {
+                edit.reset_blink();
+                return Vec::new();
+            }
+            let row_id = row.id;
+            let raw = raw.to_owned();
+            let pre = self.commit_edit(s);
+            self.editing = Some((row_id, new_numeric_box(&raw)));
+            return pre;
+        }
+        let undo_hit = self
+            .foot(&cols)
+            .into_iter()
+            .any(|(t, r)| t == Target::Undo && at(r));
+        let same_slider_hit = self
+            .editing
+            .as_ref()
+            .and_then(|(id, _)| {
+                self.row_at(&view, (x, y)).filter(|(r, ry)| {
+                    r.id == *id && r.live && x >= slider_rect_for(&cols, *ry, r.field.is_some())[0]
+                })
+            })
+            .is_some();
+        let pre = if undo_hit || same_slider_hit {
+            self.editing = None;
+            Vec::new()
+        } else {
+            self.commit_edit(s)
+        };
+        let with_pre = |mut out: Vec<Output>| {
+            if pre.is_empty() {
+                return out;
+            }
+            let mut all = pre;
+            all.extend(out.drain(..));
+            all
+        };
         if cols.scrolls()
             && self
                 .scroll
@@ -203,12 +270,12 @@ impl<S: Screen + Default> Hosted for Shell<S> {
             if !self.search.value.is_empty() && at(cols.clear()) {
                 self.search.set_value("");
                 self.searched();
-                return vec![CLICK];
+                return with_pre(vec![CLICK]);
             }
             self.focus = Some(Target::Search);
             self.search.reset_blink();
             self.search.move_cursor_to_end(false);
-            return Vec::new();
+            return with_pre(Vec::new());
         }
         if self.focus == Some(Target::Search) {
             self.focus = None;
@@ -225,11 +292,11 @@ impl<S: Screen + Default> Hosted for Shell<S> {
                 }
                 Target::Apply => {
                     self.focus = None;
-                    self.apply(s)
+                    with_pre(self.apply(s))
                 }
                 _ => {
                     self.focus = Some(Target::Done);
-                    vec![CLICK, Output::Done]
+                    with_pre(vec![CLICK, Output::Done])
                 }
             };
         }
@@ -237,11 +304,11 @@ impl<S: Screen + Default> Hosted for Shell<S> {
             if at(rect) && self.has(page, &view) {
                 self.focus = Some(Target::Page(page));
                 self.pick(page, &view);
-                return vec![CLICK];
+                return with_pre(vec![CLICK]);
             }
         }
         let Some((row, row_y)) = self.row_at(&view, (x, y)).filter(|(row, _)| row.live) else {
-            return Vec::new();
+            return with_pre(Vec::new());
         };
         if let Value::Field { .. } = row.value {
             let rect = field_rect(&cols, row_y);
@@ -255,7 +322,7 @@ impl<S: Screen + Default> Hosted for Shell<S> {
         }
         self.focus = Some(Target::Row(row.id));
         if row.resets() && reset_of(row, &cols, row_y).is_some_and(at) {
-            return self.reset(s, row.id);
+            return with_pre(self.reset(s, row.id));
         }
         // A choice of the row's own; its value shown after them ("Custom") does nothing.
         let drawn = self.drawn_segments.iter().find(|(id, _)| *id == row.id);
@@ -277,7 +344,13 @@ impl<S: Screen + Default> Hosted for Shell<S> {
             return vec![CLICK];
         }
         // A press on the track sets the value there; on the name, only focuses.
-        let track = cols.on_slider(x).then(|| cols.slider_at(x));
+        let numeric = row.field.is_some();
+        let track = (if numeric {
+            at(slider_rect_for(&cols, row_y, true))
+        } else {
+            cols.on_slider(x)
+        })
+        .then(|| slider_at_for(&cols, x, numeric));
         self.activate(s, row, shift, track, self.clicks_step)
     }
     fn opened_focus(&self) -> Option<[f32; 4]> {
@@ -368,6 +441,35 @@ impl<S: Screen + Default> Hosted for Shell<S> {
                     return self.take_typed(s);
                 }
             }
+        }
+        if self.editing.is_some() {
+            if key == K::Escape {
+                self.editing = None;
+                return Vec::new();
+            }
+            if matches!(key, K::Enter | K::NumpadEnter) {
+                return self.commit_edit(s);
+            }
+            if matches!(key, K::Tab | K::ArrowUp | K::ArrowDown) {
+                let pre = self.commit_edit(s);
+                let mut rest = self.key(s, key, text, shift, size);
+                if !pre.is_empty() {
+                    let mut all = pre;
+                    all.extend(rest.drain(..));
+                    return all;
+                }
+                return rest;
+            }
+            if let Some((_, edit)) = &mut self.editing
+                && !edit.key(key, false, shift)
+                && let Some(t) = text
+            {
+                let digits: String = t.chars().filter(|c| c.is_ascii_digit()).collect();
+                if !digits.is_empty() {
+                    edit.insert_text(&digits);
+                }
+            }
+            return Vec::new();
         }
         if key == K::Escape {
             self.can_change_value = false;
@@ -518,6 +620,13 @@ impl<S: Screen + Default> Hosted for Shell<S> {
         outputs
     }
     fn type_text(&mut self, text: &str) {
+        if let Some((_, edit)) = &mut self.editing {
+            let digits: String = text.chars().filter(|c| c.is_ascii_digit()).collect();
+            if !digits.is_empty() {
+                edit.insert_text(&digits);
+            }
+            return;
+        }
         if let Some(entry) = &mut self.entry {
             entry.edit.insert_text(text);
             entry.typed = true;
@@ -531,6 +640,22 @@ impl<S: Screen + Default> Hosted for Shell<S> {
         shortcut: crate::clipboard::EditShortcut,
         clipboard: &mut dyn crate::clipboard::Clipboard,
     ) -> bool {
+        if let Some((_, edit)) = &mut self.editing {
+            use crate::clipboard::EditShortcut;
+            if shortcut == EditShortcut::Paste {
+                let digits: String = clipboard
+                    .get()
+                    .chars()
+                    .filter(|c| c.is_ascii_digit())
+                    .collect();
+                if !digits.is_empty() {
+                    edit.insert_text(&digits);
+                }
+                return true;
+            }
+            edit.shortcut(shortcut, clipboard);
+            return true;
+        }
         if !self.typing() {
             return false;
         }
@@ -569,7 +694,7 @@ impl<S: Screen> Shell<S> {
         scroll_into_view(&mut self.scroll, rect, &view.cols, view.content);
         (
             view.cols.list_x + 4.0,
-            place(self, &view) + style::ROW / 2.0,
+            place(self, &view) + style::row_h() / 2.0,
         )
     }
     pub(crate) fn scroll_amount(&self) -> f32 {
@@ -632,7 +757,7 @@ impl<S: Screen> Shell<S> {
         let view = self.view(s, size);
         let cols = view.cols;
         let mut placed = self.placed(&view);
-        placed.any(|(r, y)| r.id == row && y >= cols.top && y + style::ROW <= cols.bottom)
+        placed.any(|(r, y)| r.id == row && y >= cols.top && y + style::row_h() <= cols.bottom)
     }
     /// Whether Tab reaches `row` now.
     pub(crate) fn tab_reaches(&mut self, s: &Settings, size: (f32, f32), row: S::Row) -> bool {

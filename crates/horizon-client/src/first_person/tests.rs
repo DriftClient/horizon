@@ -279,14 +279,17 @@ fn legacy_hand_puts_a_flat_item_where_1_8_9_drew_it() {
     use glam::{Mat4, Vec3};
     // At rest, the item's centre (model (0.5, 0.5, 0.5)) ends where 1.8.9's chain puts it:
     // translate(0.56, -0.52, -0.72) . rotY(45) . scale(0.4) . translate((0, 4, 2) / 16)
-    // . ... . scale(0.5) . translate(-0.5): the centre is (0, 0.25, 0.125) scaled by 0.4,
-    // turned 45 degrees about Y.
+    // . ... . scale(0.5) . translate(-0.5), a flat item doubled first (`preTransform`): the
+    // centre is (0, 0.5, 0.25) scaled by 0.4, turned 45 degrees about Y.
     let pose = legacy_item_pose(false, 0.0, 0.0, ItemPose::Swing, false).unwrap();
     let layer = modern_flat_display(false) * Mat4::from_translation(Vec3::splat(-0.5));
     let centre = (pose * layer).transform_point3(Vec3::splat(0.5));
     let c45 = std::f32::consts::FRAC_1_SQRT_2;
-    let expected = Vec3::new(0.56 + 0.05 * c45, -0.52 + 0.1, -0.72 + 0.05 * c45);
+    let expected = Vec3::new(0.56 + 0.1 * c45, -0.52 + 0.2, -0.72 + 0.1 * c45);
     assert!(centre.abs_diff_eq(expected, 1e-4), "{centre} vs {expected}");
+    // As large as the game draws it today.
+    let across = (pose * layer).transform_vector3(Vec3::X).length();
+    assert!((across - 0.68).abs() < 1e-4, "{across}");
     // The left arm mirrors it.
     let left = legacy_item_pose(true, 0.0, 0.0, ItemPose::Swing, false).unwrap();
     let left_layer = modern_flat_display(true) * Mat4::from_translation(Vec3::splat(-0.5));
@@ -328,7 +331,8 @@ fn legacy_hand_holds_up_a_sword_that_really_blocks() {
     let up = Vec3::new(c45 * (x + z), y, c45 * (z - x));
     // The pose ends with 26.3's display undone (`modern_flat_display`), so the block
     // transform itself is the pose with 1.8.9's display and 26.3's taken back off.
-    let legacy_display = glam::Mat4::from_translation(Vec3::new(0.0, 4.0, 2.0) / 16.0)
+    let legacy_display = glam::Mat4::from_scale(Vec3::splat(2.0))
+        * glam::Mat4::from_translation(Vec3::new(0.0, 4.0, 2.0) / 16.0)
         * glam::Mat4::from_rotation_y((-135f32).to_radians())
         * glam::Mat4::from_rotation_z(25f32.to_radians())
         * glam::Mat4::from_scale(Vec3::splat(0.85));

@@ -396,6 +396,23 @@ impl Screen for GraphicsScreen {
     fn slide(&mut self, s: &mut Settings, item: Item, position: f32) {
         item.set_slider(s, position, &self.output);
     }
+    fn set_field(&mut self, s: &mut Settings, item: Item, text: &str) -> Vec<Output> {
+        if item != Item::Vanilla(Opt::MaxFps) {
+            return Vec::new();
+        }
+        let next = if text.is_empty() {
+            0
+        } else if let Ok(v) = text.parse::<u128>() {
+            v.min(i32::MAX as u128) as u32
+        } else {
+            return Vec::new();
+        };
+        if s.max_fps == next {
+            return Vec::new();
+        }
+        s.max_fps = next;
+        vec![Output::Event(Event::Changed)]
+    }
     /// With the "Scroll wheel changes settings" extra, the wheel steps a value between `<` `>`
     /// (up goes back); a slider and a tick box leave it to scroll the list.
     fn wheel_step(&mut self, s: &mut Settings, item: Item, back: bool) -> Option<Vec<Output>> {

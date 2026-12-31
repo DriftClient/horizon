@@ -76,6 +76,15 @@ pub enum Draw {
         y1: i32,
     },
     NoScissor,
+    /// A button with its label for a skin that draws both. It is followed by `parts` that draw it
+    /// otherwise.
+    Button {
+        label: Text,
+        area: [i32; 4],
+        active: bool,
+        highlighted: bool,
+        parts: usize,
+    },
     /// `setTooltipForNextFrame`: the split lines and the mouse.
     Tooltip {
         lines: Vec<Text>,
@@ -762,6 +771,16 @@ pub fn button(
     } else {
         "widget/button"
     };
+    let at = out.len();
+    if horizon_hooks::widgets::engine::skin().is_some() {
+        out.push(Draw::Button {
+            label: label.clone(),
+            area: [x, y, w, h],
+            active,
+            highlighted,
+            parts: 0,
+        });
+    }
     sprite(out, sprite_id, x, y, w, h);
     // `AbstractWidget.WithInactiveMessage.defaultInactiveMessage`: an inactive
     // widget's message is -6250336 (0xFFA0A0A0), not the active white.
@@ -773,6 +792,10 @@ pub fn button(
         &inactive
     };
     scrolling_string_over_contents(out, m, label, x, y, w, h, 2, now_ms);
+    let after = out.len() - at - 1;
+    if let Some(Draw::Button { parts, .. }) = out.get_mut(at) {
+        *parts = after;
+    }
 }
 /// `Tooltip.splitTooltip` of a widget's tooltip, shown under the mouse.
 pub fn tooltip(out: &mut Vec<Draw>, m: &Measure, message: &Text, mouse: (i32, i32)) {
@@ -1260,8 +1283,26 @@ pub fn paint(batch: &mut HudBatch, atlas: &HudAtlas, draws: &[Draw]) -> Option<u
     let screen = [0, 0, batch.width as i32, batch.height as i32];
     let mut clips: Vec<(usize, [i32; 4])> = Vec::new();
     let mut tooltip = None;
+    // What a skin has drawn already ends here.
+    let mut skinned = 0;
     for (index, d) in draws.iter().enumerate() {
+        if index < skinned {
+            continue;
+        }
         match d {
+            Draw::Button {
+                label,
+                area,
+                active,
+                highlighted,
+                parts,
+            } => {
+                let state = (*active, *highlighted);
+                let area = area.map(|v| v as f32);
+                if crate::ui::skinned_button(batch, area, label, false, state, 0.0) {
+                    skinned = index + 1 + parts;
+                }
+            }
             Draw::Sprite {
                 sprite,
                 x,
@@ -1295,6 +1336,10 @@ pub fn paint(batch: &mut HudBatch, atlas: &HudAtlas, draws: &[Draw]) -> Option<u
                 let texture = texture
                     .trim_start_matches("textures/")
                     .trim_end_matches(".png");
+                let area = [*x as f32, *y as f32, *w as f32, *h as f32];
+                if crate::ui::skinned_part(batch, texture, area) {
+                    continue;
+                }
                 let key = if atlas.sprites.contains_key(texture) {
                     texture
                 } else {

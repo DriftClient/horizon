@@ -67,6 +67,8 @@ impl Game<'_> {
     /// `RecipeToast`s: up to five stack in 32-pixel slots, the rest queue. `hidden` (F1)
     /// keeps them timing out without drawing them.
     pub(super) fn draw_toasts(&mut self, batch: &mut HudBatch, hidden: bool) {
+        // Toasts lie over whatever screen is open.
+        horizon_client::ui::menu_done(batch);
         let multiplier = f64::from(self.settings.notification_display_time);
         let mut sound_played = false;
         let mut i = 0;
@@ -156,7 +158,8 @@ impl Game<'_> {
             // RecipeToast: black description under a purple title, the
             // station at 0.6 scale in the corner over the cycling result.
             let atlas = &self.gui.atlas;
-            batch.sprite(atlas, "gui/sprites/toast/recipe", x, y);
+            let picture = horizon_client::ui::toast(atlas, "gui/sprites/toast/recipe");
+            batch.sprite_scaled(atlas, &picture, x, y, 160.0, 32.0, u32::MAX);
             batch.text_styled(atlas, title, x + 30.0, y + 7.0, 0xFF50_0050, false);
             batch.text_styled(atlas, description, x + 30.0, y + 18.0, 0xFF00_0000, false);
             let start = batch.vertices.len();
@@ -166,7 +169,8 @@ impl Game<'_> {
             return;
         }
         let atlas = &self.gui.atlas;
-        batch.sprite(atlas, "gui/sprites/toast/advancement", x, y);
+        let picture = horizon_client::ui::toast(atlas, "gui/sprites/toast/advancement");
+        batch.sprite_scaled(atlas, &picture, x, y, 160.0, 32.0, u32::MAX);
         let (_, color) = toast_label(frame);
         // AdvancementToast.extractRenderState: a title of one line sits under
         // the frame's label; a longer one is wrapped at 125, the label fading

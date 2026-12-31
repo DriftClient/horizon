@@ -288,6 +288,32 @@ pub fn end_frame_on_grid(
     }
 }
 
+/// Precise pacing on the deadline grid, including limits above vanilla's 260 FPS.
+pub fn end_frame_exact(
+    limiter: &mut FramerateLimiter,
+    framerate_limit: i32,
+    clock: &mut impl LimiterClock,
+) {
+    if framerate_limit > 0 {
+        limiter.limit_on_grid(framerate_limit, clock);
+    }
+}
+
+/// At high refresh rates, the operating system's sleep granularity is a
+/// significant share of a frame. Use a short spin tail even in Efficient mode.
+pub const SLEEP_ONLY_MAX_FPS: i32 = 240;
+
+/// Like [`end_frame_on_grid`], without treating 260 and above as unlimited.
+pub fn end_frame_on_grid_exact(
+    limiter: &mut FramerateLimiter,
+    framerate_limit: i32,
+    clock: &mut impl LimiterClock,
+) {
+    if framerate_limit > 0 {
+        limiter.limit_on_grid(framerate_limit, clock);
+    }
+}
+
 impl FramerateLimiter {
     pub fn new(now_ns: i64) -> Self {
         Self::with_state(now_ns, 0, 0)
@@ -777,6 +803,50 @@ pub fn fullscreen_request(
     }
 }
 
+static WINDOW_TITLE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Supply the base caption once, before the first window opens.
+pub fn set_window_title(title: &'static str) -> Result<(), &'static str> {
+    WINDOW_TITLE.set(title)
+}
+
+/// Base caption shared by startup, recovery and split windows.
+pub fn window_title() -> &'static str {
+    WINDOW_TITLE.get().copied().unwrap_or("Horizon")
+}
+
+/// The engine's version line, led by the product's name when the executable gave one.
+pub fn version_line(engine: &str) -> String {
+    match WINDOW_TITLE.get() {
+        Some(product) => format!("{product} · {engine}"),
+        None => engine.to_owned(),
+    }
+}
+
+static BUILD_LABEL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Supply the product's build label once, before opening a window or starting a capture.
+pub fn set_build_label(label: impl Into<String>) -> Result<(), String> {
+    BUILD_LABEL.set(label.into())
+}
+
+/// Build label supplied by the executable, if any.
+pub fn build_label() -> Option<&'static str> {
+    BUILD_LABEL.get().map(String::as_str)
+}
+
+static APP_ID: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Supply the desktop application identifier once, before the first window opens.
+pub fn set_app_id(id: &'static str) -> Result<(), &'static str> {
+    APP_ID.set(id)
+}
+
+/// Desktop application identifier, matched by a desktop entry on Linux.
+pub fn app_id() -> &'static str {
+    APP_ID.get().copied().unwrap_or("horizon")
+}
+
 /// The PNG the windows show as their icon, given once at startup by the layer that brands the
 /// game (the engine has none of its own).
 static ICON_PNG: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
@@ -1223,6 +1293,55 @@ mod tests {
             clock.now / 300
         );
     }
+    #[test]
+    fn exact_frame_limit_paces_above_260() {
+        let mut clock = Late::new(0);
+        let mut limiter = FramerateLimiter::new(0);
+        end_frame_exact(&mut limiter, 1000, &mut clock);
+        assert_eq!(limiter.last_framerate_limit(), 1000);
+        assert_eq!(clock.now, 1_000_000);
+    }
+    #[test]
+    fn high_rate_cap_holds_with_late_sleeps_and_a_spin_tail() {
+        // Model a machine doing 0.9 ms of work per frame (over 1000 FPS
+        // uncapped) with OS timer wake-ups up to 1.3 ms late.
+        struct SpinTail(Late);
+        impl LimiterClock for SpinTail {
+            fn nanos(&mut self) -> i64 {
+                self.0.nanos()
+            }
+            fn park(&mut self, nanos: i64) {
+                self.0.park(nanos);
+            }
+            fn spin(&mut self) {
+                self.0.now += 1_000;
+            }
+        }
+
+        let cap = 640;
+        let period = 1_000_000_000 / i64::from(cap);
+        let mut clock = SpinTail(Late::new(1_300_000));
+        let mut limiter = FramerateLimiter::new(0);
+        let mut ends = Vec::new();
+        for _ in 0..600 {
+            clock.0.now += 900_000;
+            end_frame_exact(&mut limiter, cap, &mut clock);
+            ends.push(clock.0.now);
+        }
+        let mean = (ends[599] - ends[99]) / 500;
+        assert!((mean - period).abs() < 10_000, "{mean} ns");
+        assert!(ends.windows(2).all(|w| w[1] - w[0] > period / 2));
+
+        // The old sleep-only tail loses throughput in the same conditions.
+        let mut sleepy = Late::new(1_300_000);
+        let mut limiter = FramerateLimiter::new(0);
+        for _ in 0..600 {
+            sleepy.now += 900_000;
+            end_frame_on_grid_exact(&mut limiter, cap, &mut sleepy);
+        }
+        assert!(sleepy.now / 600 > period + 100_000);
+    }
+
     #[test]
     fn a_long_frame_starts_the_grid_again_without_a_burst() {
         let period = 1_000_000_000 / 144;

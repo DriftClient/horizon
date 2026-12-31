@@ -436,10 +436,16 @@ impl Renderer {
                     && !native_sky_pass
                     && !native_sky
                 {
-                    self.draw_visible_sky_disc(&mut pass, frame, pack_sky_visibility);
+                    if self.brought.has_sky() {
+                        self.brought
+                            .draw(&mut pass, horizon_hooks::shaders::Point::Sky);
+                        pass.set_bind_group(0, &self.group, &[]);
+                    } else {
+                        self.draw_visible_sky_disc(&mut pass, frame, pack_sky_visibility);
+                    }
                     // OptiFine custom sky layers, over the disc and sunrise and under the
                     // sun, moon and stars.
-                    if self.custom_sky.is_drawing() {
+                    if self.custom_sky.is_drawing() && !self.brought.has_sky() {
                         self.custom_sky.draw(&mut pass);
                         pass.set_bind_group(0, &self.group, &[]);
                     }
@@ -1053,7 +1059,11 @@ impl Renderer {
             if defer_sky {
                 pass.stage(self.own_timing.as_mut(), "sky");
                 pass.set_bind_group(0, &self.group, &[]);
-                if frame.skybox {
+                if frame.skybox && self.brought.has_sky() {
+                    self.brought
+                        .draw(&mut pass, horizon_hooks::shaders::Point::Sky);
+                    pass.set_bind_group(0, &self.group, &[]);
+                } else if frame.skybox {
                     pass.set_pipeline(&self.sky_base_after_solid);
                     pass.draw(0..3, 0..1);
                     if frame.sky.sunrise_color[3] > 0.001
@@ -1098,7 +1108,7 @@ impl Renderer {
                 {
                     pass.set_bind_group(0, &self.group, &[]);
                 }
-                if frame.dark_disc {
+                if frame.dark_disc && !self.brought.has_sky() {
                     pass.set_pipeline(&self.dark_disc_after_solid);
                     pass.draw(0..3, 0..1);
                 }
@@ -1329,7 +1339,12 @@ impl Renderer {
             }
             if outline_edges > 0 && !frame.outline_after_terrain && !pack_draws_outline {
                 pass.stage(self.own_timing.as_mut(), "block outline");
-                self.draw_outline(&mut pass, outline_edges as u32, frame.outline_high_contrast);
+                self.draw_outline(
+                    &mut pass,
+                    outline_edges as u32,
+                    frame.outline_high_contrast,
+                    frame.look.outline.is_some(),
+                );
             }
             // DrawableGizmoPrimitives' opaque group writes depth, the translucent one does not.
             if debug_opaque > 0 {
@@ -1722,6 +1737,11 @@ impl Renderer {
                     &mut primitive_stage,
                     world_primitives::STAGES - 1,
                 );
+            }
+            if !frame.title {
+                self.brought
+                    .draw(&mut pass, horizon_hooks::shaders::Point::World);
+                pass.set_bind_group(0, &self.group, &[]);
             }
             if hand_in_world && HAND_DEPTH_CLEARS_IN_A_PASS {
                 // The attachment's clear leaves the depth the reset below would write,

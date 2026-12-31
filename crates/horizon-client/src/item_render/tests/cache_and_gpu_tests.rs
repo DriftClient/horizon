@@ -401,7 +401,7 @@ fn submit_skinned_and_poses_reflect_in_place_sprite_rect_mutation() {
     let dir = tempfile::tempdir().unwrap();
     let r = build_static_cache_pack(dir.path(), "test:item/a", false, false);
 
-    let mut sprites = HashMap::from([
+    let mut sprites = crate::hud::SpriteMap::from_iter([
         (
             "test:item/a".to_owned(),
             Rect {
@@ -437,7 +437,7 @@ fn submit_skinned_and_poses_reflect_in_place_sprite_rect_mutation() {
     let mut frame = SkinFrame::default();
 
     let check_item = |item: &str,
-                      sprites: &HashMap<String, Rect>,
+                      sprites: &crate::hud::SpriteMap,
                       expected_rects: &[[f32; 4]],
                       models: &mut SkinModels,
                       frame: &mut SkinFrame|

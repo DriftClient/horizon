@@ -212,6 +212,8 @@ pub(crate) struct Row<R> {
     /// A short tag beside its control, in the warning colour (for example why it needs a
     /// restart).
     pub(crate) tag: Option<String>,
+    /// Raw digits for an editable numeric field beside a slider.
+    pub(crate) field: Option<String>,
     /// Which of the rows side by side on one line this is (`index`, `count`); each takes its share
     /// of the width. Every row of a line but the first goes after it in the group.
     pub(crate) slot: Option<(usize, usize)>,
@@ -244,6 +246,7 @@ impl<R> Row<R> {
             cost: None,
             warning: None,
             tag: None,
+            field: None,
             slot: None,
             tint: None,
             default: None,
@@ -258,7 +261,7 @@ impl<R> Row<R> {
     fn h(&self) -> f32 {
         match self.value {
             Value::Field { .. } => FIELD_H,
-            _ => style::ROW,
+            _ => style::row_h(),
         }
     }
     /// Side by side with the rest of its line.
@@ -430,6 +433,10 @@ pub(crate) trait Screen {
     }
     /// A slider row moved to `position`.
     fn slide(&mut self, _s: &mut Settings, _row: Self::Row, _position: f32) {}
+    /// A row's inline numeric field was committed with `text`.
+    fn set_field(&mut self, _s: &mut Settings, _row: Self::Row, _text: &str) -> Vec<Output> {
+        Vec::new()
+    }
     /// A [`Value::Field`] row pressed or dragged on: how far `at` is from its left and from its
     /// bottom, 0 to 1 each.
     fn slide_field(&mut self, _s: &mut Settings, _row: Self::Row, _at: (f32, f32)) {}

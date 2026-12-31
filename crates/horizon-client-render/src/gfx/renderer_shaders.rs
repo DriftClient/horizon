@@ -313,7 +313,7 @@ impl Renderer {
     pub fn set_core_model_shaders(
         &mut self,
         atlas: &crate::hud::HudAtlas,
-        item_sheets: [&std::collections::HashMap<String, crate::hud::Rect>; 2],
+        item_sheets: [&crate::hud::SpriteMap; 2],
         gui_lights: [[glam::Vec3; 2]; 2],
     ) -> crate::hud::ItemSprites {
         self.core_models = self.hud.atlas_texture.as_ref().and_then(|source| {

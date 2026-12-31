@@ -131,6 +131,12 @@ impl Game<'_> {
             C::CustomPayload(p) if p.channel == horizon_protocol::map_custom_data::CHANNEL => {
                 self.remote_map_custom_data(&p.data);
             }
+            C::CustomPayload(p)
+                if horizon_hooks::policy::engine::packet(
+                    horizon_hooks::seat(),
+                    &p.channel,
+                    &p.data,
+                ) => {}
             // PingDebugMonitor.onPongReceived.
             C::PongResponse(p) => {
                 let delay = self.debug_millis() - p.time;

@@ -192,7 +192,7 @@ fn a_row_the_list_hides_part_of_scrolls_into_view_when_focused_and_then_takes_a_
     let cut = FIRST_FILLER + 20;
     let view = shell.view(&s, SHORT);
     let (_, y) = shell.placed(&view).find(|(r, _)| r.id == cut).unwrap();
-    shell.scroll.amount = y - cols.bottom + style::ROW / 2.0 - 1.0;
+    shell.scroll.amount = y - cols.bottom + style::row_h() / 2.0 - 1.0;
     let rect = cols.row(y - shell.scroll.amount);
     assert!(
         rect[1] + rect[3] / 2.0 >= cols.bottom,
@@ -824,7 +824,7 @@ fn apply_shows_beside_undo_while_changes_wait_and_goes_with_them() {
     assert_eq!(targets, [Target::Undo, Target::Apply, Target::Done]);
     // Side by side over Done, as wide as it together.
     let ([ux, uy, uw, _], [ax, ay, aw, _]) = (foot[0].1, foot[1].1);
-    assert_eq!((uy, ay), (foot[2].1[1] - FOOT_GAP - style::BUTTON_H, uy));
+    assert_eq!((uy, ay), (foot[2].1[1] - FOOT_GAP - style::button_h(), uy));
     assert!(ux + uw < ax && ax + aw == done[0] + done[2] && ux == done[0]);
     assert_eq!(
         shell.click(&mut s, middle(foot[1].1), SIZE, false, false, false),

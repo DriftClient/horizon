@@ -1,12 +1,11 @@
 use super::*;
 use crate::hud::Rect;
-use std::collections::HashMap;
 
 fn font() -> Font {
     // The missing-glyph metrics let these tests run without game assets.
     Font::load(
         &horizon_assets::resource_source::ResourceSource::default(),
-        &HashMap::new(),
+        &crate::hud::SpriteMap::default(),
         &[],
         (1, 1),
         (0, 0),

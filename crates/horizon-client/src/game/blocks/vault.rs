@@ -249,11 +249,11 @@ impl Game<'_> {
     /// `VaultRenderer`: the display item of every vault near the camera that
     /// shows one, turning above its floor.
     pub(super) fn vault_geometry(&self, camera: glam::DVec3, alpha: f64, out: &mut Vec<Vertex>) {
-        for (key, entity) in self
-            .world
-            .block_entities
-            .listed(horizon_client::block_entities::Listed::Vault)
-        {
+        for (key, entity) in self.world.block_entities.listed_near(
+            horizon_client::block_entities::Listed::Vault,
+            camera.to_array(),
+            64.0,
+        ) {
             let BlockEntity::Vault(vault) = entity else {
                 continue;
             };
@@ -261,9 +261,6 @@ impl Game<'_> {
                 continue;
             };
             let at = glam::DVec3::new(f64::from(key.0), f64::from(key.1), f64::from(key.2));
-            if at.distance_squared(camera) >= 64.0 * 64.0 {
-                continue;
-            }
             self.draw_block_entity_at([key.0, key.1, key.2], camera, alpha as f32, out, |out| {
                 let state = self.resolve_item(stack, DisplayContext::Ground, None, 0);
                 if state.is_empty() {

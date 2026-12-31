@@ -20,6 +20,7 @@ impl Game<'_> {
     pub(in crate::game) fn entity_shadow_casters(
         &self,
         alpha: f64,
+        camera: Option<DVec3>,
     ) -> impl Iterator<Item = Caster> + '_ {
         let lerp = move |p: Vec3, q: Vec3| DVec3::from_array(p.lerp(q, alpha).components());
         let item = shadow_params("minecraft:item");
@@ -72,7 +73,7 @@ impl Game<'_> {
             .dragon
             .iter()
             .filter_map(move |d| object(d.id, "minecraft:ender_dragon", d.previous, d.position));
-        mob_casters(&self.mobs, alpha)
+        mob_casters(&self.mobs, alpha, camera)
             .chain(items)
             .chain(orbs)
             .chain(displays)
@@ -163,7 +164,7 @@ mod tests {
             dragon.previous = Vec3::new(50.0, 82.0, 0.0);
             game.dragon.replace(dragon);
 
-            let casters: Vec<_> = game.entity_shadow_casters(0.5).collect();
+            let casters: Vec<_> = game.entity_shadow_casters(0.5, None).collect();
             for (pos, radius, what) in [
                 (DVec3::new(1.5, 64.0, 0.0), 0.8, "raft"),
                 (DVec3::new(10.0, 64.5, 0.0), 0.7, "tnt minecart"),
