@@ -26,7 +26,10 @@ pub struct Sym {
 #[derive(Default)]
 pub struct Symbols {
     frames: HashMap<u64, Vec<Sym>>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(
+        target_os = "linux",
+        all(target_os = "windows", target_arch = "x86_64")
+    ))]
     offsets: HashMap<u64, u64>,
 }
 
@@ -41,7 +44,10 @@ impl Symbols {
     }
 
     /// `addr` relative to the start of its module, or 0 when it is in none.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(
+        target_os = "linux",
+        all(target_os = "windows", target_arch = "x86_64")
+    ))]
     pub fn module_offset(&self, addr: u64) -> u64 {
         self.offsets.get(&addr).copied().unwrap_or(0)
     }
@@ -49,7 +55,10 @@ impl Symbols {
 
 /// What the running binary can name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    all(target_os = "windows", target_arch = "x86_64")
+))]
 pub enum SymbolQuality {
     /// Line tables: file, line and inlined functions.
     Dwarf,
