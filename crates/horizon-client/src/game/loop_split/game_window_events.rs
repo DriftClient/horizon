@@ -771,6 +771,7 @@ impl Game<'_> {
         }
         let completed_live_frame = self.take_live_frame_update();
         if advance_frame || completed_live_frame {
+            self.switch_account_when_asked()?;
             self.reconnect_when_due()?;
             if let Some(r) = self.renderer.as_mut() {
                 r.input_read = Some(Instant::now());

@@ -201,6 +201,11 @@ pub trait Button: Sync {
         true
     }
 
+    /// Whether the pause menu has it too, as a full-width row above Options.
+    fn in_pause(&self) -> bool {
+        false
+    }
+
     /// Which engine screen pressing this button opens.
     fn opens(&self) -> Opens;
 }

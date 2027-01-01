@@ -23,6 +23,37 @@ pub(super) fn store_account_status(status: crate::ban_notice::AccountStatus) {
     *ACCOUNT_STATUS.write().unwrap_or_else(|e| e.into_inner()) = Some(status);
 }
 
+/// Another account plays: ask for its status, which the next title and server go by.
+pub fn renew_account_status() {
+    use std::sync::atomic::Ordering;
+    *ACCOUNT_STATUS.write().unwrap_or_else(|e| e.into_inner()) = None;
+    ACCOUNT_NOTICES_QUEUED.store(false, Ordering::Relaxed);
+    ACCOUNT_FETCH_STARTED.store(false, Ordering::Relaxed);
+    crate::social::forget_account();
+    if let Some(session) = crate::auth::current() {
+        fetch_account_status(&session);
+    }
+}
+
+/// Ask for the account's status on a thread, once.
+fn fetch_account_status(session: &std::sync::Arc<crate::auth::AuthSession>) {
+    if ACCOUNT_FETCH_STARTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let session = session.clone();
+    let spawned = std::thread::Builder::new()
+        .name("Account status".into())
+        .spawn(move || {
+            let status = crate::auth::fetch_account_status(&session);
+            if crate::auth::is_current(&session) {
+                store_account_status(status);
+            }
+        });
+    if spawned.is_err() {
+        log::warn!("Horizon: could not start the account status fetch");
+    }
+}
+
 /// Land a fetched status in tests, as the fetch thread would.
 #[cfg(any(test, feature = "test-account-status"))]
 pub fn set_account_status_for_test(status: crate::ban_notice::AccountStatus) {
@@ -727,6 +758,11 @@ impl Title {
             self.saves.clone(),
         ))));
     }
+    /// Another account plays: nothing known of the last one holds.
+    pub fn forget_account(&mut self) {
+        self.allows_multiplayer = true;
+        self.ban_queue.clear();
+    }
     /// The account fetches vanilla starts in `Minecraft`'s constructor
     /// (`userPropertiesFuture`, `profileFuture`), run once per launch on a thread, only
     /// for a real online session (offline and demo have none). Their result decides
@@ -738,17 +774,7 @@ impl Title {
         let Some(session) = crate::auth::current() else {
             return;
         };
-        if !ACCOUNT_FETCH_STARTED.swap(true, Ordering::Relaxed) {
-            let session = session.clone();
-            let spawned = std::thread::Builder::new()
-                .name("Account status".into())
-                .spawn(move || {
-                    store_account_status(crate::auth::fetch_account_status(&session));
-                });
-            if spawned.is_err() {
-                log::warn!("Horizon: could not start the account status fetch");
-            }
-        }
+        fetch_account_status(&session);
         let Some(status) = account_status() else {
             return;
         };

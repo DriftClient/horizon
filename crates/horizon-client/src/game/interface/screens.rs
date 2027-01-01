@@ -271,6 +271,8 @@ const SPLIT_SETTINGS: &str = "horizon.pages.split_settings";
 /// The pause menu's first id for the pages crates registered there: id `ADDED_PAGES + i` opens
 /// registered page `i`.
 const ADDED_PAGES: u8 = 40;
+/// The same for the title buttons shown here too (`horizon_hooks::title::Button::in_pause`).
+const ADDED_BUTTONS: u8 = 200;
 fn pause_icons(
     w: f32,
     h: f32,
@@ -741,7 +743,22 @@ impl Game<'_> {
                 }
             }
             30 => self.open_split_settings(),
-            id @ ADDED_PAGES.. => {
+            id @ ADDED_BUTTONS.. => {
+                let button = horizon_hooks::title::engine::all().get(usize::from(id - ADDED_BUTTONS));
+                match button.map(|button| button.opens()) {
+                    Some(horizon_hooks::title::Opens::Screen(id)) => {
+                        if let Some(screen) = horizon_hooks::screens::engine::find(id) {
+                            self.pause_focus = None;
+                            self.open_overlay_screen(screen);
+                        }
+                    }
+                    Some(horizon_hooks::title::Opens::Mods) => {
+                        self.open_options_at(false, horizon_client::options_ui::Page::Mods);
+                    }
+                    _ => {}
+                }
+            }
+            id @ ADDED_PAGES..ADDED_BUTTONS => {
                 let page = usize::from(id - ADDED_PAGES);
                 self.open_options_at(false, horizon_client::options_ui::Page::Added(page));
             }
@@ -768,13 +785,23 @@ impl Game<'_> {
         let added = pages
             .filter(|(i, page)| {
                 page.place() == horizon_hooks::pages::Place::Pause
-                    && *i < usize::from(u8::MAX - ADDED_PAGES)
+                    && *i < usize::from(ADDED_BUTTONS - ADDED_PAGES)
             })
             .map(|(i, page)| (page.title(), ADDED_PAGES + i as u8));
+        let buttons = horizon_hooks::title::engine::all().iter().enumerate();
+        // A splitscreen player has an account of its own, chosen elsewhere.
+        let buttons = buttons
+            .filter(|(i, button)| {
+                !self.options.split_guest
+                    && button.in_pause()
+                    && *i <= usize::from(u8::MAX - ADDED_BUTTONS)
+            })
+            .map(|(i, button)| (button.label(), ADDED_BUTTONS + i as u8));
         split
             .then_some((SPLIT_SETTINGS, 30))
             .into_iter()
             .chain(added)
+            .chain(buttons)
     }
     pub(super) fn pause_click(&mut self) -> Result<()> {
         let cursor = self.cursor.input();

@@ -206,6 +206,11 @@ fn run_connection(url: &str, session: &auth::AuthSession, visible: bool, start_e
 
     loop {
         let (show, curr_visible, curr_url, curr_epoch) = badges::config();
+        if !auth::is_current(session) {
+            // Another account plays: it proves itself on a connection of its own.
+            let _ = socket.close(None);
+            return true;
+        }
         if curr_url != last_url || curr_url.is_empty() || (!show && !curr_visible) {
             let _ = socket.close(None);
             return true;

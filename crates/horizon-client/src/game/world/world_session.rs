@@ -6,8 +6,7 @@ use horizon_client::save::level_mods;
 
 impl Game<'_> {
     /// Connects again once a planned attempt's countdown is over. An online-mode server gets the
-    /// signed-in account again: `connect_server` takes it from `auth::current()`, held in memory
-    /// for the whole run (the launcher's session file is gone after the first read).
+    /// signed-in account again: `connect_server` takes it from `auth::current()`, held in memory.
     pub(in crate::game) fn reconnect_when_due(&mut self) -> Result<()> {
         if let Some(retry) = self.title.as_mut().and_then(|t| t.due_retry()) {
             self.connect_server_with_options(
@@ -18,6 +17,42 @@ impl Game<'_> {
                 self.last_server.realm,
                 None,
             )?;
+        }
+        Ok(())
+    }
+    /// Plays as the account a crate above the engine asked for (`horizon_hooks::accounts`): at
+    /// once in the menus, and by leaving and joining again on a server. An own world refuses it.
+    /// The first player's; splitscreen players have accounts of their own.
+    pub(in crate::game) fn switch_account_when_asked(&mut self) -> Result<()> {
+        use horizon_client::auth::{self, AuthSession};
+        use horizon_hooks::accounts;
+        if self.options.split_guest {
+            return Ok(());
+        }
+        let own_world = self.integrated.is_some() || self.replay.playing();
+        let Some(account) = accounts::engine::take(own_world) else {
+            return Ok(());
+        };
+        // A Realm's address is for one visit, so its player goes back to the title.
+        let server = (self.remote.is_some() && !self.last_server.realm)
+            .then(|| self.last_server.address().map(str::to_owned))
+            .flatten();
+        let lan = self.last_server.lan();
+        if self.remote.is_some() {
+            self.leave_server(None)?;
+        }
+        horizon_client::telemetry::note_player(&account.name);
+        self.options.player_name = Some(account.name.clone());
+        let token = account.token.as_deref();
+        auth::replace_current(token.map(|t| AuthSession::new(&account.name, account.uuid, t)));
+        auth::prepare_chat_keys(true);
+        horizon_client::title::renew_account_status();
+        if let Some(title) = self.title.as_mut() {
+            title.forget_account();
+        }
+        accounts::engine::done();
+        if let Some(address) = server {
+            self.connect_server_with_options(&address, &account.name, None, lan, false, None)?;
         }
         Ok(())
     }
@@ -403,5 +438,33 @@ mod existing_save_tests {
         // The flag off keeps an open's behaviour for a folder that is not a save: nothing refused here.
         assert!(!refuses_missing_save(&saves, "gone", false));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod account_tests {
+    use horizon_client::auth;
+    use horizon_hooks::accounts::{self, Account, Outcome};
+
+    /// In the menus the next frame plays as the other account, and an offline one leaves no
+    /// session behind for online servers.
+    #[test]
+    #[ignore = "daily"]
+    fn the_menus_switch_accounts_at_once() {
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            accounts::switch(Account::signed_in("Notch", 7, "token").unwrap());
+            game.switch_account_when_asked().unwrap();
+            assert_eq!(accounts::outcome(), Outcome::Done);
+            assert_eq!(game.options.player_name(), "Notch");
+            assert_eq!(auth::current().map(|a| a.uuid), Some(7));
+            accounts::switch(Account::offline("Alice", 8).unwrap());
+            game.switch_account_when_asked().unwrap();
+            assert_eq!(game.options.player_name(), "Alice");
+            assert!(auth::current().is_none());
+            game.options.split_guest = true;
+            accounts::switch(Account::offline("Bob", 9).unwrap());
+            game.switch_account_when_asked().unwrap();
+            assert_eq!(game.options.player_name(), "Alice", "not a guest's to take");
+        });
     }
 }

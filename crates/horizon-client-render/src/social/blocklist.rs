@@ -48,6 +48,15 @@ fn can_make_request(state: &State) -> bool {
     state.next_acceptable.is_none_or(|at| Instant::now() > at)
 }
 
+/// Another account plays, with a list of its own.
+pub(super) fn forget() {
+    *lock() = State {
+        set: None,
+        fetching: false,
+        next_acceptable: None,
+    };
+}
+
 /// `PlayerSocialManager.startOnlineMode`'s `refreshBlockList`: fetch when no
 /// set is known (whatever the cooldown says, as the service's null check
 /// skips it) or once the cooldown has passed. Runs on its own thread, like
@@ -65,8 +74,13 @@ pub(super) fn refresh() {
     let spawned = std::thread::Builder::new()
         .name("Block list".into())
         .spawn(|| {
-            let set = fetch_block_list();
+            let asked = auth::current();
+            let set = asked.as_deref().and_then(fetch_block_list);
             let mut state = lock();
+            if asked.is_some_and(|session| !auth::is_current(&session)) {
+                // The player switched accounts meanwhile; `fetching` is the new one's.
+                return;
+            }
             state.fetching = false;
             state.set = set;
         });
@@ -78,9 +92,8 @@ pub(super) fn refresh() {
 /// `MinecraftServicesUserApiService.forceFetchBlockList`: the cooldown is set
 /// before the request, a good answer is its `blockedProfiles` (empty when the
 /// service said nothing), and any failure is an unknown set.
-fn fetch_block_list() -> Option<HashSet<u128>> {
+fn fetch_block_list(session: &auth::AuthSession) -> Option<HashSet<u128>> {
     lock().next_acceptable = Some(Instant::now() + REQUEST_COOLDOWN);
-    let session = auth::current()?;
     let doc = auth::discovery().ok()?;
     let url = auth::endpoint(&doc, "player", "getBlocklist")?;
     let answer = auth::agent()

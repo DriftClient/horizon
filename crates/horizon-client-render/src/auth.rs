@@ -5,7 +5,7 @@
 //! process's memory: it is never logged, printed or written anywhere.
 use std::{
     path::Path,
-    sync::{Arc, Mutex, OnceLock, TryLockError},
+    sync::{Arc, Mutex, RwLock, TryLockError},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -124,14 +124,22 @@ impl AuthSession {
     }
 }
 
-static CURRENT: OnceLock<Arc<AuthSession>> = OnceLock::new();
+static CURRENT: RwLock<Option<Arc<AuthSession>>> = RwLock::new(None);
 
-/// The account this game was started with (set once at start).
+/// The account this game is played with: at the start, and when the player switches.
 pub fn set_current(session: AuthSession) {
-    let _ = CURRENT.set(Arc::new(session));
+    replace_current(Some(session));
+}
+/// Play as another account, or offline.
+pub fn replace_current(session: Option<AuthSession>) {
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = session.map(Arc::new);
 }
 pub fn current() -> Option<Arc<AuthSession>> {
-    CURRENT.get().cloned()
+    CURRENT.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+/// `session` is still who plays: an answer asked for with another one is not for this player.
+pub fn is_current(session: &AuthSession) -> bool {
+    current().is_some_and(|now| now.uuid == session.uuid)
 }
 
 /// The longest wait a `Retry-After` header may ask for: enough for the

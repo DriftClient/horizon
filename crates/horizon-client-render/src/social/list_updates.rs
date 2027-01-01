@@ -1,5 +1,6 @@
 use super::service::{Failure, Service, fetch_friends, session};
 use super::{FriendData, ResultCode, lock};
+use crate::auth;
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -130,13 +131,18 @@ pub(super) fn update_friend_data() {
         inner.service.friends_etag.clone()
     };
     log::debug!("Performing Friends List update");
-    let result = match session() {
-        Some(session) => fetch_friends(&session, etag.as_deref()),
+    let asked = session();
+    let result = match &asked {
+        Some(session) => fetch_friends(session, etag.as_deref()),
         None => Err(Failure {
             code: ResultCode::Unauthorized,
         }),
     };
     let mut inner = lock();
+    if asked.is_some_and(|session| !auth::is_current(&session)) {
+        // The player switched accounts meanwhile; `pending` is the new one's.
+        return;
+    }
     inner.service.pending = false;
     inner.handler.forced = false;
     inner.handler.last_update = Some(Instant::now());

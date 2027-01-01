@@ -20,6 +20,7 @@
 //! browser.
 #![forbid(unsafe_code)]
 
+pub mod accounts;
 pub mod actions;
 pub mod badges;
 pub mod benchmark;

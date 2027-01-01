@@ -71,6 +71,18 @@ fn inner() -> &'static Arc<Mutex<Inner>> {
     INNER.get_or_init(|| Arc::new(Mutex::new(Inner::default())))
 }
 
+/// Another account plays: what was known of the last one's friends and blocked players goes. The
+/// new account's [`init`] follows once its properties are here.
+pub fn forget_account() {
+    let mut inner = lock();
+    *inner = Inner {
+        share: inner.share,
+        ..Inner::default()
+    };
+    drop(inner);
+    blocklist::forget();
+}
+
 fn lock() -> std::sync::MutexGuard<'static, Inner> {
     inner().lock().unwrap_or_else(|e| e.into_inner())
 }

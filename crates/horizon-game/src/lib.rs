@@ -71,6 +71,13 @@ pub fn sign_in(name: &str, uuid: u128, access_token: &str) -> Result<(), &'stati
     Ok(())
 }
 
+/// Show a web page (`http` or `https` only) in the player's browser.
+pub fn open_page(address: &str) {
+    if let Err(error) = horizon_client::desktop::open_uri(address) {
+        eprintln!("The page could not be opened: {error}");
+    }
+}
+
 /// Run with game arguments supplied by the executable. Do not pass credentials here.
 pub fn main_with_args(args: impl IntoIterator<Item = std::ffi::OsString>) {
     give_menu_look();
