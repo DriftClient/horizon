@@ -509,6 +509,8 @@ impl<'a> Split<'a> {
         self.focus = 0;
         self.host.keyboard_mouse = true;
         self.host.view_at = [0, 0];
+        // Hidden and silent while a session was played, and nothing below looks again.
+        self.hide_sessions();
         // From the offscreen renderer it took no vsync: P1's settings again.
         self.host.apply_settings();
         self.host.clear_lod();
@@ -583,8 +585,9 @@ impl<'a> Split<'a> {
 
     /// Each window shows its players' frames, then the GPU wait, once, for all of them. Only
     /// the game's window waits for the display (vsync): windows each waiting would divide the rate.
-    /// Return the time before the GPU wait and the refresh rate if a display paced this frame.
-    fn present(&mut self, drawn: &[bool]) -> (Instant, Option<i32>) {
+    /// Return the time before the GPU wait and, with vsync, how the display's refresh rate
+    /// holds this frame.
+    fn present(&mut self, drawn: &[bool]) -> (Instant, Option<Refresh>) {
         let views = self.views();
         let vsync = self.host.settings.vsync;
         let paced = windows::paced_surface(self.window1_shown, self.surfaces.len());
@@ -596,7 +599,7 @@ impl<'a> Split<'a> {
         let renderers = std::iter::once(&self.host.renderer)
             .chain(self.guests.iter().map(|g| &g.game.renderer));
         let shown: Vec<bool> = (0..self.players()).map(|i| self.seen(i)).collect();
-        let mut vsync_hz = None;
+        let mut refresh = None;
         for (k, surface) in self.surfaces.iter_mut().enumerate() {
             // Wayland shows a window once something is presented on it. On a shared window,
             // keep skipped players' last textures alongside any newly drawn views.
@@ -614,13 +617,19 @@ impl<'a> Split<'a> {
             surface.compositor.set_vsync(vsync && k == paced);
             // Credit the display with pacing only where presenting waits
             // for it: a VSync that fell back to Mailbox/Immediate on a
-            // surface offering no Fifo leaves the software limiter on.
-            if surface.compositor.present(&frames) && surface.compositor.waits_for_display() {
-                let refresh = surface
+            // surface offering no Fifo, and any on Wayland, leaves the
+            // software limiter on, which then keeps to the refresh rate.
+            let presented = surface.compositor.present(&frames);
+            let waited = surface.compositor.waits_for_display();
+            if presented && (waited || vsync && k == paced) {
+                let hz = surface
                     .window
                     .current_monitor()
-                    .and_then(|m| m.refresh_rate_millihertz());
-                vsync_hz = Some(refresh.map_or(60, |mhz| mhz.div_ceil(1000) as i32));
+                    .and_then(|m| m.refresh_rate_millihertz())
+                    // A virtual display can say 0.
+                    .filter(|&mhz| mhz > 0)
+                    .map_or(60, |mhz| mhz.div_ceil(1000) as i32);
+                refresh = Some(Refresh { hz, waited });
             }
         }
         let presented = Instant::now();
@@ -631,7 +640,7 @@ impl<'a> Split<'a> {
             renderer.paced_elsewhere = true;
             renderer.wait_in_flight();
         }
-        (presented, vsync_hz)
+        (presented, refresh)
     }
     /// Every player's frame submitted by its submit thread, no device wait: before
     /// anything reconfigures a surface, whose wait for the GPU breaks on a submission
@@ -997,7 +1006,7 @@ impl ApplicationHandler for Split<'_> {
         }
         self.turn(0);
         let rendered = Instant::now();
-        let (presented, vsync_hz) = self.present(&drawn);
+        let (presented, refresh) = self.present(&drawn);
         let waited = Instant::now();
         for (k, d) in [rendered - started, presented - rendered, waited - presented]
             .into_iter()
@@ -1021,9 +1030,8 @@ impl ApplicationHandler for Split<'_> {
             .map(Game::frame_limit_answer)
             .max()
             .unwrap_or(60);
-        let pace = split_pace(limit);
         // Offscreen or with the vsynced window skipped, no display paced this frame.
-        if vsync_hz.is_none_or(|hz| pace < hz) {
+        if let Some(pace) = split_pace(limit, refresh) {
             horizon_client::window::end_frame(&mut self.limiter, pace, &mut self.clock);
         }
     }
@@ -1049,9 +1057,21 @@ fn surface_updated(surface: usize, views: &[View], drawn: &[bool]) -> bool {
 
 /// Splitscreen pacing for the aggregated limit: a frame every player skipped (`0`) still
 /// waits at the minimised pace (10 fps) so ticks, input and the loop continue without
-/// spinning; any positive answer paces at the fastest player's limit.
-fn split_pace(limit: i32) -> i32 {
-    if limit <= 0 { 10 } else { limit }
+/// spinning; any positive answer paces at the fastest player's limit, and with vsync at no more
+/// than the refresh rate. `None` where presenting already waited for the display.
+fn split_pace(limit: i32, refresh: Option<Refresh>) -> Option<i32> {
+    let limit = if limit <= 0 { 10 } else { limit };
+    match refresh {
+        Some(Refresh { hz, waited }) if hz <= limit => (!waited).then_some(hz),
+        _ => Some(limit),
+    }
+}
+
+/// The refresh rate a frame keeps to, and whether presenting it waited for the display.
+#[derive(Clone, Copy)]
+struct Refresh {
+    hz: i32,
+    waited: bool,
 }
 
 impl Game<'_> {
@@ -1108,7 +1128,7 @@ impl Game<'_> {
 
 #[cfg(test)]
 mod framerate_pace_tests {
-    use super::{PhysicalSize, layout, split_pace, surface_updated};
+    use super::{PhysicalSize, Refresh, layout, split_pace, surface_updated};
 
     #[test]
     fn only_windows_with_a_new_player_frame_present() {
@@ -1124,8 +1144,17 @@ mod framerate_pace_tests {
 
     #[test]
     fn a_skipped_split_frame_paces_at_the_minimised_rate() {
-        assert_eq!(split_pace(0), 10);
-        assert_eq!(split_pace(-1), 10);
-        assert_eq!(split_pace(120), 120);
+        assert_eq!(split_pace(0, None), Some(10));
+        assert_eq!(split_pace(-1, None), Some(10));
+        assert_eq!(split_pace(120, None), Some(120));
+    }
+
+    #[test]
+    fn vsync_keeps_to_the_refresh_rate_whether_or_not_presenting_waits() {
+        let at = |waited| Some(Refresh { hz: 60, waited });
+        assert_eq!(split_pace(260, at(true)), None);
+        assert_eq!(split_pace(260, at(false)), Some(60));
+        assert_eq!(split_pace(30, at(true)), Some(30));
+        assert_eq!(split_pace(30, at(false)), Some(30));
     }
 }

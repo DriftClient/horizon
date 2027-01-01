@@ -16,6 +16,9 @@ pub struct Compositor {
     config: wgpu::SurfaceConfiguration,
     present_modes: Vec<wgpu::PresentMode>,
     suspended: bool,
+    /// A Wayland window: a Fifo present waits there until the window is seen, so one covered or on
+    /// another workspace would stop every player. Such a window never waits for the display.
+    unseen_blocks: bool,
     /// Set where the surface takes no copies of the frames: they are drawn on it.
     draw: Option<Draw>,
 }
@@ -37,13 +40,15 @@ impl Renderer {
             Some(surface) => surface,
             None => self.instance.create_surface(window.clone())?,
         };
-        Compositor::new(
+        let mut compositor = Compositor::new(
             surface,
             &self.adapter,
             &self.device,
             &self.queue,
             window.inner_size().into(),
-        )
+        )?;
+        compositor.unseen_blocks = super::display_watch::window_on_wayland(&window);
+        Ok(compositor)
     }
 
     /// The last offscreen frame (`--offscreen`), for the compositor.
@@ -138,6 +143,7 @@ impl Compositor {
             config,
             present_modes: caps.present_modes,
             suspended,
+            unseen_blocks: false,
             draw: (!copies).then(|| Draw::new(device, format)),
         })
     }
@@ -168,9 +174,9 @@ impl Compositor {
     /// Vsync on: presents wait for the display (Fifo first, then Mailbox).
     /// Off: they don't (Mailbox, else Immediate). A mode the surface does
     /// not offer is never forced: with none of them offered the current
-    /// mode stays (#21436).
+    /// mode stays (#21436). On Wayland they never do (`unseen_blocks`).
     pub fn set_vsync(&mut self, vsync: bool) {
-        let preferred: &[wgpu::PresentMode] = if vsync {
+        let preferred: &[wgpu::PresentMode] = if vsync && !self.unseen_blocks {
             &[
                 wgpu::PresentMode::Fifo,
                 wgpu::PresentMode::Mailbox,
