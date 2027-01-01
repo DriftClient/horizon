@@ -463,9 +463,10 @@ fn a_tags_border_surrounds_its_plate() {
             [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]
         })
     };
-    for round in [0.0, 4.0] {
+    for (round, smooth) in [(0.0, true), (4.0, false), (4.0, true)] {
         let plain = NameTagPlate {
             round,
+            smooth,
             ..NameTagPlate::VANILLA
         };
         let edged = NameTagPlate {

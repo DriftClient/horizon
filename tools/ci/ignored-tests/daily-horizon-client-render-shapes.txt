@@ -1,0 +1,1 @@
+horizon-client-render gfx::entity_pixel_test::a_round_shape_is_smooth_and_its_line_hollow lib daily resources # Software Vulkan required.

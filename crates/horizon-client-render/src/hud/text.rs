@@ -614,6 +614,22 @@ impl HudBatch {
             advance + 1.0 + across * 2.0,
             10.0 + up * 2.0,
         ];
+        let round = plate.round.min(rect[2] / 2.0).min(rect[3] / 2.0);
+        // A resource pack's text program and a shader pack's know nothing of shapes.
+        if plate.smooth && round >= 0.5 && !atlas.text_shaders.has_world() {
+            let (ink, wide) = plate.edge;
+            if edged(&plate) {
+                let [x, y, w, h] = rect;
+                let outer = [x - wide, y - wide, w + wide * 2.0, h + wide * 2.0];
+                self.text_shape(atlas, outer, ink, round + wide, wide);
+            }
+            if plate.colour >> 24 != 0 {
+                self.text_shape(atlas, rect, plate.colour, round, 0.0);
+            }
+            let behind = self.vertices.len() - start;
+            self.vertices.extend(glyphs);
+            return behind;
+        }
         if edged(&plate) {
             self.text_edge(atlas, rect, plate.edge, plate.round);
         }
@@ -623,6 +639,27 @@ impl HudBatch {
         let behind = self.vertices.len() - start;
         self.vertices.extend(glyphs);
         behind
+    }
+
+    /// One quad the shader cuts a round rectangle out of, or with `line` only the line along its
+    /// inside. It is a little larger, so the soft edge has room.
+    fn text_shape(
+        &mut self,
+        atlas: &HudAtlas,
+        [x, y, w, h]: [f32; 4],
+        color: u32,
+        round: f32,
+        line: f32,
+    ) {
+        const ROOM: f32 = 1.0;
+        let start = self.vertices.len();
+        let quad = [x - ROOM, y - ROOM, w + ROOM * 2.0, h + ROOM * 2.0];
+        self.text_background(atlas, quad, color);
+        let middle = [x + w / 2.0, y + h / 2.0];
+        for vertex in &mut self.vertices[start..] {
+            let at = [vertex.pos[0] - middle[0], vertex.pos[1] - middle[1]];
+            vertex.shape(at, [w / 2.0, h / 2.0], round, line);
+        }
     }
 
     /// The line around a [`NameTagPlate`], outside of it: a clear plate shows no more of it.
@@ -724,6 +761,9 @@ pub struct NameTagPlate {
     pub pad: [f32; 2],
     /// A line around it: its colour, alpha included, and its width in GUI pixels.
     pub edge: (u32, f32),
+    /// Round corners may be cut out by the world's own shader, smooth at any distance. Else they
+    /// are rows of rectangles, for a shader pack that draws the world.
+    pub smooth: bool,
 }
 
 impl NameTagPlate {
@@ -733,6 +773,7 @@ impl NameTagPlate {
         round: 0.0,
         pad: [0.0, 0.0],
         edge: (0, 0.0),
+        smooth: false,
     };
 }
 

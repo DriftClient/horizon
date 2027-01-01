@@ -74,10 +74,12 @@ struct Out {
     // Overlays 9 and 10: projection_from_position(gl_Position), the End portal's texProj0.
     // Held cutout items use xy for the UV relative to the quad's origin, in texels.
     @location(4) proj: vec4<f32>,
-    // .x: overlay (0..16) | (cull << 16) | (tier << 17) | (smooth text << 25)
+    // .x: overlay (0..16) | (cull << 16) | (tier << 17) | (smooth text << 25) | (shape << 26)
     // .y: wrap packed as two 16-bit unorms
     // .z: weather_rect.xy packed as two 16-bit unorms
     // .w: weather_rect.zw packed as two 16-bit unorms
+    // A shape (SHAPE_W) has its half width in the second half of .y and its half height, corner
+    // radius and line width in the bytes of .w; its place from the middle is glint_uv.
     // Held cutout items use zw for the integer UV origin plus one.
     @location(5) @interpolate(flat) flat_data: vec4<u32>,
     // light_color.a: 1.0 in vanilla's lightmap, but a resource pack's core/lightmap may write less.
@@ -174,7 +176,8 @@ fn world_vertex(bent: bool, position: vec3<f32>, uv: vec2<f32>,
     // -126/127 shades like -127 and also culls (entityCutoutCull models such as the bat, and the
     // entitySolid decorated pot).
     let smooth_text = normal.w > 0.012 && normal.w < 0.02;
-    let cull = select(0u, 1u, (normal.w > 0.0 && normal.w < 0.5) || (normal.w < 0.0 && normal.w > -0.996));
+    let shape = normal.w > 0.022 && normal.w < 0.026;
+    let cull = select(0u, 1u, !shape && (normal.w > 0.0 && normal.w < 0.5) || (!shape && normal.w < 0.0 && normal.w > -0.996));
     if abs(normal.w) >= 0.5 {
         c = vec4(c.rgb * entity_light(normal.xyz, globals.time.y != 0.0), c.a);
         back = select(c, vec4(back.rgb * entity_light(-normal.xyz, globals.time.y != 0.0), back.a), normal.w < 0.0);
@@ -188,6 +191,11 @@ fn world_vertex(bent: bool, position: vec3<f32>, uv: vec2<f32>,
     out.back_fog_x = vec4(back.rgb, fog_x);
     out.light_fog_y = vec4(light_rgb, fog_y);
     out.flat_data = vec4((overlay & 0xffffu) | select(cull << 16u, 1u << 25u, smooth_text), pack_unorms(wrap), 0u, 0u);
+    if shape {
+        let bytes = vec3<u32>(round(normal.xyz * 127.0));
+        out.flat_data.x |= 1u << 26u;
+        out.flat_data.w = bytes.x | (bytes.y << 8u) | (bytes.z << 16u);
+    }
     return out;
 }
 @vertex fn vs_entity(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>,
@@ -409,7 +417,25 @@ fn smooth_texel(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     }
     return vec4(sum.rgb / max(sum.a, 0.001), sum.a / 16.0);
 }
+// How far `at` is outside a round rectangle around the origin; negative inside.
+fn round_rect(at: vec2<f32>, half: vec2<f32>, radius: f32) -> f32 {
+    let q = abs(at) - half + radius;
+    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+}
+// How much of this pixel the shape covers (HudVertex::shape). `pixel` is its size in the shape.
+fn shape_cover(in: Out, pixel: f32) -> f32 {
+    let bytes = (vec3(in.flat_data.w) >> vec3(0u, 8u, 16u)) & vec3(0xffu);
+    let half = vec2(f32(in.flat_data.y >> 16u) / 32.0, f32(bytes.x) / 4.0);
+    let radius = f32(bytes.y) / 4.0;
+    let line = f32(bytes.z) / 16.0;
+    let size = max(pixel, 0.0001);
+    let outside = round_rect(in.uv_glint.zw, half, radius);
+    let cover = clamp(0.5 - outside / size, 0.0, 1.0);
+    if line == 0.0 { return cover; }
+    return cover - clamp(0.5 - (outside + line) / size, 0.0, 1.0);
+}
 fn entity_color(in: Out, front: bool) -> vec4<f32> {
+    let place = fwidth(in.uv_glint.zw);
     let dx = dpdx(in.uv_glint.xy);
     let dy = dpdy(in.uv_glint.xy);
     let overlay = out_overlay(in);
@@ -423,6 +449,11 @@ fn entity_color(in: Out, front: bool) -> vec4<f32> {
     }
     var texel = textureSample(atlas, atlas_sampler, uv);
     if (in.flat_data.x & (1u << 25u)) != 0u { texel = smooth_texel(uv, dx, dy); }
+    let shape = (in.flat_data.x & (1u << 26u)) != 0u;
+    if shape {
+        texel = vec4(1.0, 1.0, 1.0, shape_cover(in, max(place.x, place.y)));
+        if texel.a <= 0.0 { discard; }
+    }
     var tint = select(vec4(in.back_fog_x.xyz, in.color.a), in.color, front);
     if overlay == 38u {
         // RenderPipelines.ENTITY_CUTOUT_DISSOLVE (entity.fsh's DISSOLVE): gone where the vertex
@@ -452,7 +483,7 @@ fn entity_color(in: Out, front: bool) -> vec4<f32> {
     let cutout_alpha = select(texel.a, color.a,
         overlay == 35u || overlay == 39u || overlay == 40u || overlay == 15u
             || overlay == 11u || overlay == 12u || overlay == 9u || overlay == 10u);
-    if cutout_alpha < 0.1 || (out_cull(in) != 0u && !front) { discard; }
+    if (cutout_alpha < 0.1 && !shape) || (out_cull(in) != 0u && !front) { discard; }
     // entity.fsh calculateFinalColor: the overlay (hurt red, TNT white) over the
     // lit texture, then the lightmap, then the glint and fog.
     let overlay_color = overlay_texel(overlay);

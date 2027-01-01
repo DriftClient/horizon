@@ -17,17 +17,19 @@ struct Frame {
     sampler: wgpu::Sampler,
 }
 
-/// The software Vulkan adapter (lavapipe, llvmpipe) the pixel tests draw on.
+/// The software Vulkan adapter (lavapipe, llvmpipe) the pixel tests draw on, or any with
+/// `HORIZON_GPU_TESTS_ANY_ADAPTER=1`.
 fn software_adapter() -> std::result::Result<wgpu::Adapter, String> {
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
     desc.backends = wgpu::Backends::VULKAN;
+    let any = std::env::var_os("HORIZON_GPU_TESTS_ANY_ADAPTER").is_some_and(|set| set == "1");
     let instance = wgpu::Instance::new(desc);
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        force_fallback_adapter: true,
+        force_fallback_adapter: !any,
         ..Default::default()
     }))
     .map_err(|error| format!("no software Vulkan adapter: {error}"))?;
-    if adapter.get_info().device_type != wgpu::DeviceType::Cpu {
+    if !any && adapter.get_info().device_type != wgpu::DeviceType::Cpu {
         return Err("no software Vulkan adapter".into());
     }
     Ok(adapter)
@@ -424,6 +426,46 @@ fn render_with_core(
         }
     }
     readback(&frame, encoder)
+}
+
+/// The corners and the line of a name tag's plate are cut by the shader: covered as much as the
+/// true shape, and soft where it passes through a pixel.
+#[test]
+#[ignore = "daily"]
+fn a_round_shape_is_smooth_and_its_line_hollow() {
+    let (half, round, line) = ([24.0, 12.0], 10.0, 3.0);
+    let drawn = |line: f32| {
+        let corners = [[-25.0, -13.0], [-25.0, 13.0], [25.0, 13.0], [25.0, -13.0]];
+        let quad = corners.map(|at: [f32; 2]| {
+            let mut vertex = crate::hud::HudVertex::zeroed();
+            vertex.color = u32::MAX;
+            vertex.shape(at, half, round, line);
+            vertex.world_text_vertex([at[0] / 32.0, at[1] / 32.0, 0.5], 2, 0)
+        });
+        let image = render(&quad, [1, 1], &[255; 4], Mat4::IDENTITY, false).unwrap();
+        let red = image
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| f32::from(p[0]) / 255.0);
+        red.collect::<Vec<_>>()
+    };
+    let at = |image: &[f32], x: u32, y: u32| image[(y * SIZE + x) as usize];
+    // What the corners take from a rectangle: a square less a quarter of a disc, four times.
+    let area = |[w, h]: [f32; 2], r: f32| 4.0 * w * h - (4.0 - std::f32::consts::PI) * r * r;
+    let whole = drawn(0.0);
+    let covered = area(half, round);
+    assert!((whole.iter().sum::<f32>() - covered).abs() < covered * 0.01);
+    assert_eq!(at(&whole, 32, 32), 1.0);
+    assert_eq!(at(&whole, 9, 21), 0.0, "the corner is cut");
+    assert!(whole.iter().filter(|a| (0.05..0.95).contains(*a)).count() > 16);
+
+    let hollow = drawn(line);
+    let inside = area(half.map(|side| side - line), round - line);
+    let ring = covered - inside;
+    assert!((hollow.iter().sum::<f32>() - ring).abs() < ring * 0.03);
+    assert_eq!(at(&hollow, 32, 32), 0.0);
+    assert_eq!(at(&hollow, 32, 21), 1.0);
 }
 
 /// `ModelFeatureRenderer.prepareModel`: both CPU and posed runs bind the selected

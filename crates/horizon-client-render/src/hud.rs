@@ -372,12 +372,26 @@ pub struct HudVertex {
 }
 
 const NATIVE_HUD_TEXT: u32 = 1;
+/// The upper half of `HudVertex::cit_tint` on a shape; its lower half is the line's width.
+const SHAPE: u32 = 0x5AFE_0000;
 /// The font page of a GUI-atlas sprite glyph in world text (an atlas `ObjectInfo`): a pack's
 /// `core/text` draws it over the atlas (`gfx::core_text`), as vanilla's
 /// `RenderTypes.text(atlas)` does. No font page reaches this number.
 pub const ATLAS_PAGE: u32 = u32::MAX - NATIVE_HUD_TEXT;
 
 impl HudVertex {
+    /// Make this the corner of a round rectangle that reaches `half` from its middle, or with
+    /// `line` of only a line that wide along its inside. `at` is this corner from the middle. All
+    /// in GUI pixels. Only the world draws it round.
+    pub(crate) fn shape(&mut self, at: [f32; 2], half: [f32; 2], round: f32, line: f32) {
+        let whole = |value: f32, steps: f32, most: f32| (value * steps).round().clamp(0.0, most) as u32;
+        self.glint_uv = at;
+        self.cit_tint = SHAPE | whole(line, 16.0, 127.0);
+        self.text = whole(half[0], 32.0, 65535.0)
+            | whole(half[1], 4.0, 127.0) << 16
+            | whole(round, 4.0, 127.0) << 24;
+    }
+
     /// Draw from texture page `page` (at `glint_uv`) where a pack's `core/text` runs.
     pub fn set_font_page(&mut self, page: u32) {
         self.text = page + NATIVE_HUD_TEXT;
@@ -422,14 +436,25 @@ impl HudVertex {
         light: u32,
         smooth: i8,
     ) -> crate::mesher::Vertex {
-        let [lo, hi, page_a, page_b] = self.text.saturating_sub(NATIVE_HUD_TEXT).to_le_bytes();
+        let shape = self.cit_tint & 0xFFFF_0000 == SHAPE;
+        let extra = if shape {
+            self.text
+        } else {
+            self.text.saturating_sub(NATIVE_HUD_TEXT)
+        };
+        let [lo, hi, page_a, page_b] = extra.to_le_bytes();
+        let [line, kind] = if shape {
+            [self.cit_tint as i8, crate::mesher::SHAPE_W]
+        } else {
+            [0, smooth]
+        };
         crate::mesher::Vertex {
             pos,
             uv: self.uv,
             layer,
             color: self.color,
             light: (light & 0xffff) | (u32::from(u16::from_le_bytes([lo, hi])) << 16),
-            normal: [page_a as i8, page_b as i8, 0, smooth],
+            normal: [page_a as i8, page_b as i8, line, kind],
             glint_uv: self.glint_uv,
         }
     }

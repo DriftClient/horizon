@@ -236,6 +236,7 @@ impl NamesHost for Game<'_> {
                     (0, 0.0)
                 },
                 colour: look.plate,
+                smooth: self.pack_ids.is_none(),
                 round: if look.round.is_finite() {
                     look.round.clamp(0.0, 32.0)
                 } else {
