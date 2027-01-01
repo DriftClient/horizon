@@ -241,6 +241,7 @@ impl<'a> Game<'a> {
             mouse_grab_hook_active: false,
             keyboard_mouse: true,
             split_window: false,
+            session_hidden: false,
             view_at: [0, 0],
             split_hud: Default::default(),
             split_auth: None,

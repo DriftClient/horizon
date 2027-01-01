@@ -1091,7 +1091,8 @@ impl Game<'_> {
     /// presenting, except in a scripted frame-count run, whose exit counts rendered frames
     /// and would never end (and would spin, as `limit_frame` does not pace those runs).
     pub(super) fn skips_render(&self, limit: i32) -> bool {
-        limit == 0 && self.options.frames.is_none() && self.options.world_frames.is_none()
+        self.session_hidden
+            || limit == 0 && self.options.frames.is_none() && self.options.world_frames.is_none()
     }
     /// Pace on frame deadlines except in scripted or externally paced runs.
     /// A skipped frame waits at vanilla's minimised rate. Very high caps use

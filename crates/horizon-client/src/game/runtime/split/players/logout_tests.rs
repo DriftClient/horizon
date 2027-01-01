@@ -77,6 +77,7 @@ fn guest(seat: usize, name: &str) -> Guest<'static> {
         widgets: Default::default(),
         entered: false,
         bumpers: [false; 2],
+        session: false,
     }
 }
 
@@ -132,6 +133,30 @@ fn a_connected_guest_logs_out_when_its_game_fails() {
             assert!(split.guests.is_empty());
             assert_eq!(heard(), [1], "a failed player's game, on its seat");
             assert_eq!(horizon_hooks::seat(), 0, "P1's seat again");
+        },
+    );
+}
+
+/// A session is on a server of its own, unlike the players P1 takes along.
+#[test]
+#[ignore = "daily"]
+fn a_session_plays_on_when_p1_leaves_and_is_drawn_while_played() {
+    with_split(
+        "a_session_plays_on_when_p1_leaves_and_is_drawn_while_played",
+        |split, heard| {
+            let mut session = guest(2, "Alice");
+            session.session = true;
+            split.guests.push(session);
+            split.host.leave_server(None).unwrap();
+            split.drop_out();
+            assert_eq!(split.guests.len(), 1);
+            assert_eq!(heard(), [0], "P1's own logout alone");
+            for played in [0, 1] {
+                split.focus = played;
+                assert_eq!([split.seen(0), split.seen(1)], [played == 0, played == 1]);
+            }
+            split.show = horizon_hooks::sessions::Show::Split;
+            assert!(split.seen(0) && split.seen(1));
         },
     );
 }

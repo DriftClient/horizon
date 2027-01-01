@@ -42,6 +42,9 @@ pub(crate) struct Options {
     /// A splitscreen guest drawn in Window 1, the game's own window: its F11 leaves that
     /// window to P1.
     pub(super) split_in_main_window: bool,
+    /// A guest that is a session of its own (`horizon_hooks::sessions`): it joins servers it
+    /// picks, and P1 leaving its world is nothing to it.
+    pub(super) own_session: bool,
     /// `--world-frames N`: exit after N frames drawn in the world (smoke runs; the world may load slowly).
     pub(super) world_frames: Option<u64>,
     pub(super) screenshot_after: Option<u64>,
@@ -243,6 +246,7 @@ impl Options {
             paced_by_split: false,
             split_guest: false,
             split_in_main_window: false,
+            own_session: false,
             world_frames: None,
             screenshot_after: None,
             timeout: None,

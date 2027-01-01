@@ -439,7 +439,7 @@ impl Session {
         resources: Arc<ItemData>,
     ) -> Self {
         Self::start(
-            address, name, auth, info, lang, None, None, resources, false,
+            address, name, auth, info, lang, None, None, resources, false, false,
         )
     }
     /// `ClientHandshakePacketListenerImpl.handleHello`: LAN entries can continue
@@ -453,7 +453,23 @@ impl Session {
         lang: Arc<Language>,
         resources: Arc<ItemData>,
     ) -> Self {
-        Self::start(address, name, auth, info, lang, None, None, resources, true)
+        Self::start(
+            address, name, auth, info, lang, None, None, resources, true, false,
+        )
+    }
+    /// A name without an account, which plays only on this computer and its local network
+    /// ([`on_local_network`]). `cookies` are a transfer's.
+    pub fn connect_near(
+        address: &str,
+        name: &str,
+        info: cfg::ClientInformation,
+        lang: Arc<Language>,
+        cookies: Option<Cookies>,
+        resources: Arc<ItemData>,
+    ) -> Self {
+        Self::start(
+            address, name, None, info, lang, None, cookies, resources, false, true,
+        )
     }
     /// `ConnectScreen.startConnecting` for a `transfer`: the cookies the
     /// server stored carry to the new connection (`TransferState`).
@@ -475,6 +491,7 @@ impl Session {
             None,
             Some(cookies),
             resources,
+            false,
             false,
         )
     }
@@ -499,6 +516,7 @@ impl Session {
             Some(pipe),
             None,
             resources,
+            false,
             false,
         )
     }
@@ -537,6 +555,7 @@ impl Session {
         cookies: Option<Cookies>,
         resources: Arc<ItemData>,
         lan: bool,
+        near: bool,
     ) -> Self {
         let (send, events) = event_channel();
         let payload_events = send.clone();
@@ -631,6 +650,9 @@ impl Session {
         let thread = horizon_guest_stack::spawn("horizon-net".into(), move || {
             horizon_threads::favour_current();
             let result = captured_payloads.map_err(Reason::plain).and_then(|_| {
+                if near && !on_local_network(&address_owned) {
+                    return Err(Reason::keyed("horizon.splitscreen.local_only", &lang));
+                }
                 run(
                     local,
                     &address_owned,
@@ -1053,6 +1075,44 @@ fn open_server_socket(
         Connection::connect(host, port, timeout).map(|c| (c, host.to_owned(), port))
     } else {
         Connection::connect_server_with_address(host, port, timeout)
+    }
+}
+
+/// A loopback, private (RFC 1918, IPv6 unique local) or link-local address: this computer or
+/// its local network.
+fn local_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => local_ip(IpAddr::V4(v4)),
+            None => {
+                let first = v6.segments()[0];
+                v6.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+            }
+        },
+    }
+}
+
+/// Whether the server at `address` is on this computer or its local network, where an offline
+/// profile may join P1 (the project's rule: everyone who plays elsewhere owns the game). It
+/// resolves as the guest's connection will (the SRV redirect, then every address of its host)
+/// and needs all of them local; a friend's invite or an address that doesn't resolve isn't.
+pub fn on_local_network(address: &str) -> bool {
+    use std::net::ToSocketAddrs;
+    if address.starts_with(FRIEND) {
+        return false;
+    }
+    let Some((host, port)) = horizon_protocol::servers::parse_address(address) else {
+        return false;
+    };
+    let (host, port) = horizon_protocol::server_redirect(&host, port);
+    match (host.as_str(), port).to_socket_addrs() {
+        Ok(addresses) => {
+            let addresses: Vec<_> = addresses.collect();
+            !addresses.is_empty() && addresses.iter().all(|a| local_ip(a.ip()))
+        }
+        Err(_) => false,
     }
 }
 

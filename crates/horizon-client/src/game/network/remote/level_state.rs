@@ -75,6 +75,23 @@ impl Game<'_> {
         }
         Ok(())
     }
+    /// Put back what this player's server gave the whole process, for its turn among sessions on
+    /// other servers. `alone`: no world runs here whose sea levels would change.
+    pub(in crate::game) fn show_own_server(&self, alone: bool) {
+        let Some(r) = self.remote.as_ref() else {
+            return;
+        };
+        horizon_world::level::set_external_client_session(r.external_server);
+        if let Some(table) = &r.sulfur {
+            table.publish_client();
+        }
+        if alone
+            && let Some(sea) = r.sea_level
+            && let Ok(key) = horizon_core::LevelKey::parse(&r.level)
+        {
+            horizon_world::level::register_sea_level(key, sea);
+        }
+    }
     fn apply_registries(&mut self, registries: Arc<Dynamic>) -> Result<()> {
         registries.check_dimensions()?;
         let enchantments = self
@@ -225,7 +242,13 @@ impl Game<'_> {
         // Every level has the sea level its server says (`CommonPlayerSpawnInfo.seaLevel`): the
         // table may still hold a local world's (a superflat Overworld's).
         if let Ok(key) = horizon_core::LevelKey::parse(&spawn.dimension) {
-            horizon_world::level::register_sea_level(key, spawn.sea_level);
+            // A session's goes in on its turns, and never beside a world of P1's.
+            if !self.options.own_session {
+                horizon_world::level::register_sea_level(key, spawn.sea_level);
+            }
+        }
+        if let Some(remote) = self.remote.as_mut() {
+            remote.sea_level = Some(spawn.sea_level);
         }
         self.track_remote_levels(&spawn.dimension);
         // The replacement player starts with its inventory menu, even if the

@@ -44,6 +44,7 @@ mod registry;
 pub mod resources;
 pub mod screens;
 pub mod server_rules;
+pub mod sessions;
 pub mod settings;
 pub mod shaders;
 pub mod sound;

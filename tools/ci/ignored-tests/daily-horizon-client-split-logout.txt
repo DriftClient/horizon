@@ -1,3 +1,4 @@
 # A splitscreen player dropped while connected logs out, so mods hear client_player_logging_out.
 horizon-client game::split::players::logout_tests::a_connected_guest_logs_out_when_p1_leaves lib daily resources
 horizon-client game::split::players::logout_tests::a_connected_guest_logs_out_when_its_game_fails lib daily resources
+horizon-client game::split::players::logout_tests::a_session_plays_on_when_p1_leaves_and_is_drawn_while_played lib daily resources

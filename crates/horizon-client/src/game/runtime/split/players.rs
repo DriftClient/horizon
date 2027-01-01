@@ -17,44 +17,6 @@ const ONLINE_ONLY: &str = "horizon.splitscreen.online_only";
 /// An offline profile on a server outside this computer and its local network.
 const LOCAL_ONLY: &str = "horizon.splitscreen.local_only";
 
-/// A loopback, private (RFC 1918, IPv6 unique local) or link-local address: this computer or
-/// its local network.
-fn local_ip(ip: std::net::IpAddr) -> bool {
-    use std::net::IpAddr;
-    match ip {
-        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => local_ip(IpAddr::V4(v4)),
-            None => {
-                let first = v6.segments()[0];
-                v6.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
-            }
-        },
-    }
-}
-
-/// Whether the server at `address` is on this computer or its local network, where an offline
-/// profile may join P1 (the project's rule: everyone who plays elsewhere owns the game). It
-/// resolves as the guest's connection will (the SRV redirect, then every address of its host)
-/// and needs all of them local; a friend's invite or an address that doesn't resolve isn't.
-fn local_server(address: &str) -> bool {
-    use std::net::ToSocketAddrs;
-    if address.starts_with(horizon_client::net::FRIEND) {
-        return false;
-    }
-    let Some((host, port)) = horizon_protocol::servers::parse_address(address) else {
-        return false;
-    };
-    let (host, port) = horizon_protocol::server_redirect(&host, port);
-    match (host.as_str(), port).to_socket_addrs() {
-        Ok(addresses) => {
-            let addresses: Vec<_> = addresses.collect();
-            !addresses.is_empty() && addresses.iter().all(|a| local_ip(a.ip()))
-        }
-        Err(_) => false,
-    }
-}
-
 /// Why a player's game left its server, when the server said (its Disconnected or error screen).
 fn turned_away(game: &Game<'_>) -> Option<String> {
     use horizon_client::{multiplayer::Screen, title::Mode};
@@ -113,7 +75,7 @@ impl Split<'_> {
     }
 
     /// The splitscreen folder in the game folder: `profiles/<name>/` holds each profile.
-    fn folder() -> Result<PathBuf> {
+    pub(super) fn folder() -> Result<PathBuf> {
         Ok(std::env::current_dir()?.join("splitscreen"))
     }
 
@@ -157,6 +119,7 @@ impl Split<'_> {
             widgets: Default::default(),
             entered: false,
             bumpers: [false; 2],
+            session: false,
         });
         self.planned_window(i, seat);
         if let Some(name) = name
@@ -207,7 +170,7 @@ impl Split<'_> {
         server_gate(
             account.map(|a| a.expired()),
             unavailable,
-            || local_server(&address),
+            || horizon_client::net::on_local_network(&address),
             self.host.online_server(),
         )
         .map_err(|key| horizon_client::lang::tr(key, &[&name]))
@@ -220,7 +183,8 @@ impl Split<'_> {
             return;
         };
         for i in 0..self.guests.len() {
-            if !self.guests[i].game.pack_prompt_open() {
+            // A session's server asked about packs of its own.
+            if self.guests[i].session || !self.guests[i].game.pack_prompt_open() {
                 continue;
             }
             self.turn(i + 1);
@@ -483,7 +447,7 @@ impl Split<'_> {
     /// inlined: a `Game` is ~67 KB, and copies of it in the event loop's frames overflowed
     /// Windows' 1 MB main stack.
     #[inline(never)]
-    fn start_guest(
+    pub(super) fn start_guest(
         &mut self,
         seat: usize,
         options_file: &Path,
@@ -590,6 +554,12 @@ impl Split<'_> {
             self.host.split_hud.notice.clear();
         }
         for k in (0..self.guests.len()).rev() {
+            if self.guests[k].session {
+                if self.session_over(k) {
+                    self.remove_guest(k);
+                }
+                continue;
+            }
             let g = &mut self.guests[k];
             g.entered |= g.game.remote.is_some() && g.game.player.is_some();
             // In the world: a pad P1 gave up is this player's for good.
@@ -646,7 +616,9 @@ impl Split<'_> {
         if self.focus > k + 1 {
             self.focus -= 1;
         }
-        if let (Some(server), Some(name)) = (&self.host.integrated, &guest.name) {
+        if let (Some(server), Some(name), false) =
+            (&self.host.integrated, &guest.name, guest.session)
+        {
             server.leave_split(name);
         }
     }
@@ -667,7 +639,8 @@ mod shared_parts_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::{LOCAL_ONLY, ONLINE_ONLY, folder_name, local_server, server_gate};
+    use super::{LOCAL_ONLY, ONLINE_ONLY, folder_name, server_gate};
+    use horizon_client::net::on_local_network as local_server;
 
     #[test]
     fn a_profile_name_never_leaves_the_profiles_folder() {

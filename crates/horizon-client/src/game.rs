@@ -1461,6 +1461,8 @@ struct Game<'a> {
     keyboard_mouse: bool,
     /// Offscreen rendering into a visible splitscreen window still accepts native input.
     split_window: bool,
+    /// Another session fills the window: this one ticks without drawing.
+    session_hidden: bool,
     /// This view's corner in its shared window; cursor warps include the offset.
     view_at: [u32; 2],
     /// Splitscreen: what it draws over this player's view (its badge, questions, notices).

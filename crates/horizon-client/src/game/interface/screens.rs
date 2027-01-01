@@ -518,7 +518,7 @@ impl Game<'_> {
     }
 
     fn pause_button_key(&self, key: &'static str) -> &'static str {
-        if self.options.split_guest && key == "menu.disconnect" {
+        if self.options.split_guest && !self.options.own_session && key == "menu.disconnect" {
             "horizon.split.leave"
         } else {
             key
@@ -744,7 +744,8 @@ impl Game<'_> {
             }
             30 => self.open_split_settings(),
             id @ ADDED_BUTTONS.. => {
-                let button = horizon_hooks::title::engine::all().get(usize::from(id - ADDED_BUTTONS));
+                let button =
+                    horizon_hooks::title::engine::all().get(usize::from(id - ADDED_BUTTONS));
                 match button.map(|button| button.opens()) {
                     Some(horizon_hooks::title::Opens::Screen(id)) => {
                         if let Some(screen) = horizon_hooks::screens::engine::find(id) {
@@ -780,7 +781,8 @@ impl Game<'_> {
     /// The pause menu's full-width rows above Options: Splitscreen's settings, then the pages
     /// crates registered for the pause menu (`horizon_hooks::pages`), by their title.
     fn pause_rows(&self) -> impl Iterator<Item = (&'static str, u8)> {
-        let split = self.options.split_guest || self.split_hud.menu;
+        let couch = self.options.split_guest && !self.options.own_session;
+        let split = couch || self.split_hud.menu;
         let pages = horizon_hooks::pages::engine::all().iter().enumerate();
         let added = pages
             .filter(|(i, page)| {
@@ -791,10 +793,8 @@ impl Game<'_> {
         let buttons = horizon_hooks::title::engine::all().iter().enumerate();
         // A splitscreen player has an account of its own, chosen elsewhere.
         let buttons = buttons
-            .filter(|(i, button)| {
-                !self.options.split_guest
-                    && button.in_pause()
-                    && *i <= usize::from(u8::MAX - ADDED_BUTTONS)
+            .filter(move |(i, button)| {
+                !couch && button.in_pause() && *i <= usize::from(u8::MAX - ADDED_BUTTONS)
             })
             .map(|(i, button)| (button.label(), ADDED_BUTTONS + i as u8));
         split

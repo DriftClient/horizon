@@ -78,6 +78,8 @@ impl Game<'_> {
         match action {
             // A splitscreen player's title never ends the process (P1's does).
             Action::Quit if self.options.split_guest => {}
+            // One world runs in this process, P1's.
+            Action::Play { .. } | Action::Create { .. } if self.options.own_session => {}
             Action::Quit => {
                 self.begin_closing_save(true)?;
                 event_loop.set_control_flow(ControlFlow::Poll);

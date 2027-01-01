@@ -1315,3 +1315,32 @@ fn lan_login_continues_after_authentication_failure() {
 }
 
 include!("tests/bundles.rs");
+
+/// A name without an account stays on the local network: nothing is sent to an address outside it.
+#[test]
+fn a_session_without_an_account_is_refused_elsewhere() {
+    let (root, data) = empty_item_data("near");
+    // Reserved for documentation: no such server exists.
+    let session = Session::connect_near(
+        "203.0.113.1:25565",
+        "Probe",
+        cfg::ClientInformation::new(8),
+        Arc::new(Language::new()),
+        None,
+        data,
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let refused = loop {
+        let mut events = session.poll().into_iter().map(|r| r.into_parts().0);
+        if events.any(|event| matches!(event, Event::Disconnected { .. })) {
+            break true;
+        }
+        if std::time::Instant::now() > deadline {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(refused, "an answer at once, not a connection timing out");
+    assert_eq!(session.reached(), Reached::Connecting);
+    let _ = std::fs::remove_dir_all(root);
+}

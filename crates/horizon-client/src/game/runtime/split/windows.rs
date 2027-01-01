@@ -308,13 +308,27 @@ impl<'a> Split<'a> {
         let sizes: Vec<_> = self.surfaces.iter().map(|s| s.size).collect();
         // How 2 and 3 players share a window: P1's settings (Setup's layout squares).
         let e = &self.host.settings.extras;
-        layout::place_ordered(
-            &windows,
-            &self.player_order(),
-            &sizes,
-            e.splitscreen_two,
-            e.splitscreen_three,
-        )
+        let place = |windows: &[usize], order: &[usize]| {
+            let (two, three) = (e.splitscreen_two, e.splitscreen_three);
+            layout::place_ordered(windows, order, &sizes, two, three)
+        };
+        let order = self.player_order();
+        let seen: Vec<usize> = (0..self.players()).filter(|&i| self.seen(i)).collect();
+        if seen.len() == windows.len() {
+            return place(&windows, &order);
+        }
+        // Unseen sessions keep the whole window, so that going to one resizes nothing.
+        let mut views: Vec<View> = (windows.iter())
+            .map(|&w| (w, [0, 0], sizes.get(w).copied().unwrap_or_default()))
+            .collect();
+        let order: Vec<usize> = (order.iter())
+            .filter_map(|i| seen.iter().position(|s| s == i))
+            .collect();
+        let windows: Vec<usize> = seen.iter().map(|&i| windows[i]).collect();
+        for (i, view) in seen.iter().zip(place(&windows, &order)) {
+            views[*i] = view;
+        }
+        views
     }
 
     /// The players (indices) in the order they fill a window they share (`order`, by seat;
@@ -352,7 +366,8 @@ impl<'a> Split<'a> {
             if moved && i == self.focus && before.get(i).is_some() {
                 window.focus_window();
             }
-            if moved && before.get(i).is_some() {
+            // A session's place follows from how they are shown, so its number says nothing.
+            if moved && before.get(i).is_some() && !self.has_sessions() {
                 let label = window_name(self.window_of(i));
                 self.tag(i, &label);
             }
@@ -673,6 +688,10 @@ impl<'a> Split<'a> {
             }
             if i == 0 {
                 self.p1_window = 1;
+                continue;
+            }
+            if self.guests[i - 1].session {
+                self.remove_guest(i - 1);
                 continue;
             }
             self.turn(i);

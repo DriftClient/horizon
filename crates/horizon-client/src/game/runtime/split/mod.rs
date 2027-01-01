@@ -57,6 +57,7 @@ pub(super) mod launcher;
 mod owners;
 mod pads;
 mod players;
+mod sessions;
 mod setup;
 mod windows;
 
@@ -107,6 +108,8 @@ struct Guest<'a> {
     /// picks again.
     entered: bool,
     bumpers: [bool; 2],
+    /// A session of its own (`sessions`), rather than a player in P1's world.
+    session: bool,
 }
 
 pub(super) struct Split<'a> {
@@ -151,6 +154,11 @@ pub(super) struct Split<'a> {
     /// A window lost the focus: once the pending events are handled and no other window of the
     /// game has gained it (the loss comes first), the game's windows are minimized.
     focus_lost: bool,
+    /// How the sessions share the screen, whether the last one asked for failed to open, and
+    /// whether the window about to get the focus takes the pointer.
+    show: horizon_hooks::sessions::Show,
+    session_failed: bool,
+    grab_next: bool,
     cursor: PhysicalPosition<f64>,
     limiter: horizon_client::window::FramerateLimiter,
     clock: horizon_client::window::SystemClock,
@@ -211,6 +219,9 @@ impl<'a> Split<'a> {
             applied: Vec::new(),
             focus: 0,
             focus_lost: false,
+            show: Default::default(),
+            session_failed: false,
+            grab_next: false,
             cursor: PhysicalPosition::new(0.0, 0.0),
             limiter: horizon_client::window::FramerateLimiter::new(0),
             clock: Default::default(),
@@ -264,6 +275,12 @@ impl<'a> Split<'a> {
         let seat = self.guests.get(i.wrapping_sub(1)).map_or(1, |g| g.seat);
         horizon_hooks::engine::set_seat(seat - 1);
         self.turn = i;
+        if self.has_sessions() {
+            let alone = self.host.integrated.is_none();
+            if let Some(game) = self.game(i) {
+                game.show_own_server(alone);
+            }
+        }
     }
 
     /// Player `i`'s game (0 = P1).
@@ -317,6 +334,7 @@ impl<'a> Split<'a> {
     /// Player `i`'s name (0 = P1).
     fn name(&self, i: usize) -> String {
         match i {
+            0 if self.has_sessions() => self.host.options.player_name(),
             0 => "P1".into(),
             _ => self.guests[i - 1].name.clone().unwrap_or_else(new_player),
         }
@@ -577,6 +595,7 @@ impl<'a> Split<'a> {
         self.wait_queues();
         let renderers = std::iter::once(&self.host.renderer)
             .chain(self.guests.iter().map(|g| &g.game.renderer));
+        let shown: Vec<bool> = (0..self.players()).map(|i| self.seen(i)).collect();
         let mut vsync_hz = None;
         for (k, surface) in self.surfaces.iter_mut().enumerate() {
             // Wayland shows a window once something is presented on it. On a shared window,
@@ -587,7 +606,9 @@ impl<'a> Split<'a> {
             let frames: Vec<_> = renderers
                 .clone()
                 .zip(&views)
-                .filter(|(_, v)| v.0 == k)
+                .enumerate()
+                .filter(|(i, (_, v))| v.0 == k && shown[*i])
+                .map(|(_, frame)| frame)
                 .filter_map(|(r, v)| Some((r.as_ref()?.offscreen_frame()?, v.1)))
                 .collect();
             surface.compositor.set_vsync(vsync && k == paced);
@@ -692,6 +713,9 @@ impl ApplicationHandler for Split<'_> {
         if self.host.window.is_none() {
             return;
         }
+        if self.session_key(&event) {
+            return;
+        }
         if self.surfaces.is_empty() {
             return self.host.window_event(event_loop, id, event);
         }
@@ -729,6 +753,9 @@ impl ApplicationHandler for Split<'_> {
                         player.window_input(event_loop, id, WindowEvent::Focused(any));
                     }
                 }
+                if focused {
+                    self.session_window_focused(surface);
+                }
             }
             WindowEvent::CursorMoved {
                 device_id,
@@ -756,8 +783,11 @@ impl ApplicationHandler for Split<'_> {
                 // A click on another player's view gives it keyboard and mouse, unless the
                 // focused player holds the mouse (playing): Esc frees it first, as in vanilla.
                 let (x, y) = (self.cursor.x as u32, self.cursor.y as u32);
-                let clicked = self.views().iter().position(|(s, [vx, vy], size)| {
-                    *s == surface
+                let views = self.views();
+                let clicked = (0..views.len()).find(|&i| {
+                    let (s, [vx, vy], size) = &views[i];
+                    self.seen(i)
+                        && *s == surface
                         && (*vx..vx + size.width).contains(&x)
                         && (*vy..vy + size.height).contains(&y)
                 });
@@ -837,7 +867,8 @@ impl ApplicationHandler for Split<'_> {
                 horizon_client::window::minimize_on_focus_lost(&surface.window);
             }
         }
-        let on = self.host.settings.extras.splitscreen || self.forced;
+        self.session_asks();
+        let on = self.host.settings.extras.splitscreen || self.forced || self.has_sessions();
         // Only splitscreen places windows on monitors. Listing them is a round trip to the
         // window server (macOS: 0.1-0.3 ms, more on a busy machine), so not every frame.
         if (on || !self.surfaces.is_empty())
@@ -848,7 +879,7 @@ impl ApplicationHandler for Split<'_> {
             self.screens_read = Some(Instant::now());
             self.refresh_monitors();
         }
-        self.host.split_hud.menu = self.guests.iter().any(|g| g.name.is_some());
+        self.host.split_hud.menu = self.guests.iter().any(|g| g.name.is_some() && !g.session);
         // Off, or the last other player gone: P1 draws on its window again.
         if !self.surfaces.is_empty()
             && (!on || self.guests.is_empty())
@@ -883,6 +914,7 @@ impl ApplicationHandler for Split<'_> {
             // What the last frame left after its own work: events, the limiter, the OS.
             self.spent[3] += started.saturating_duration_since(previous);
         }
+        self.hide_sessions();
         let pad_joins = self.route_pads(false);
         // Count actual draws, including scripted runs that render despite a `0` answer.
         let mut drawn = [false; MAX_PLAYERS];
@@ -901,8 +933,8 @@ impl ApplicationHandler for Split<'_> {
         }
         // Each player's badge: who it is, always with Names on (P1's Setup), else a moment when
         // something changes for it.
-        let names = self.host.settings.extras.splitscreen_names;
-        self.host.split_hud.badge = Some("P1".into());
+        let names = self.host.settings.extras.splitscreen_names || self.sessions_named();
+        self.host.split_hud.badge = Some(self.name(0));
         self.host.split_hud.names = names;
         for g in &mut self.guests {
             g.game.split_hud.badge = Some(g.name.clone().unwrap_or_else(new_player));
@@ -948,13 +980,14 @@ impl ApplicationHandler for Split<'_> {
                 }
             }
         }
+        let p1_pad = self.p1_pad();
         self.pads.play_rumbles(
             &mut self.host.pad,
-            self.owners.pad_of(owners::P1),
+            p1_pad,
             self.host.settings.controller.impulse_triggers,
         );
         self.pads
-            .play_light(&mut self.host.pad, self.owners.pad_of(owners::P1));
+            .play_light(&mut self.host.pad, p1_pad);
         for g in &mut self.guests {
             // A guest's game has no output path of its own: the router drives its pad's four
             // motors and lightbar, with that player's own Impulse Triggers setting.
@@ -982,8 +1015,10 @@ impl ApplicationHandler for Split<'_> {
         // Each player's drawn answer (`frame_limit_answer`), not a fresh ask: a stateful
         // listener answered once for the draw, and pacing keeps that answer even when it
         // skipped rendering with `0`.
-        let limit = std::iter::once(self.host.frame_limit_answer())
-            .chain(self.guests.iter().map(|g| g.game.frame_limit_answer()))
+        let limit = std::iter::once(&self.host)
+            .chain(self.guests.iter().map(|g| &*g.game))
+            .filter(|game| !game.session_hidden)
+            .map(Game::frame_limit_answer)
             .max()
             .unwrap_or(60);
         let pace = split_pace(limit);

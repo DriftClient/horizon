@@ -159,6 +159,8 @@ pub struct Audio {
     pub listener_yaw: f32,
     pub listener_pitch: f32,
     pub master: f32,
+    /// Silent, as another session is being played.
+    pub muted: bool,
     /// Seeds of positional plays (the client level random's `nextLong`).
     random: LegacyRandom,
     /// Positional sounds played since the last drain, kept while the world
@@ -325,6 +327,7 @@ impl Audio {
             listener_yaw: 0.0,
             listener_pitch: 0.0,
             master: 1.0,
+            muted: false,
             random: crate::random_source::create(),
             capture: None,
             heard: Default::default(),
@@ -582,6 +585,7 @@ impl Audio {
             listener_yaw: 0.0,
             listener_pitch: 0.0,
             master: self.master,
+            muted: false,
             random: crate::random_source::create(),
             capture: None,
             heard: Default::default(),
@@ -614,6 +618,9 @@ impl Audio {
         let mut volumes = [self.master; 11];
         for (i, v) in volumes.iter_mut().enumerate().skip(1) {
             *v = crate::settings::source_volume(i);
+        }
+        if self.muted {
+            volumes[0] = 0.0;
         }
         let mut effective = [self.master; 11];
         for i in 1..11 {

@@ -892,6 +892,8 @@ pub(super) struct Remote {
     listed: std::collections::HashSet<u128>,
     /// `ClientboundLoginPacket.onlineMode`: the player list shows heads.
     pub(super) online_mode: bool,
+    /// The sea level of its level, put back on this player's turn (`show_own_server`).
+    pub(super) sea_level: Option<i32>,
     /// `ClientboundLoginPacket.levels`: the server's level keys, which
     /// `ClientPacketListener.levels()` hands to command suggestions.
     pub(super) levels: Vec<String>,

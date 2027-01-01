@@ -100,7 +100,8 @@ impl Split<'_> {
         }
         let rules = Rules {
             now: Instant::now(),
-            in_world: self.in_world(),
+            // Sessions alone ask nobody to join.
+            in_world: self.in_world() && (self.host.settings.extras.splitscreen || self.forced),
             p1_controllers: self.host.settings.controller.enabled,
             free_seats: MAX_PLAYERS.saturating_sub(self.players()),
             identity: Identity::HERE,
@@ -150,7 +151,7 @@ impl Split<'_> {
         self.pad_effects();
         self.ask_to_join();
         // Each player's glyphs follow its own controller (its game never reads the pads itself).
-        let owner = self.owners.pad_of(P1);
+        let owner = self.p1_pad();
         follow_routed_controller(
             &mut self.host,
             owner.map(|id| self.pads.style(id)),
@@ -230,6 +231,10 @@ impl Split<'_> {
         }
         for g in &mut self.guests {
             g.pad = self.owners.pad_of(g.seat);
+        }
+        // P1's controller plays the session P1 does.
+        if let Some(i) = self.session_played() {
+            self.guests[i].pad = self.owners.pad_of(P1);
         }
     }
 

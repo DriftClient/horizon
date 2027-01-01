@@ -285,6 +285,14 @@ impl Game<'_> {
             None => {
                 self.last_server.connecting(address, name, lan);
                 match cookies {
+                    cookies if self.options.own_session && auth.is_none() => Session::connect_near(
+                        address,
+                        name,
+                        info.clone(),
+                        lang.clone(),
+                        cookies,
+                        item_data.clone(),
+                    ),
                     Some(cookies) => Session::connect_transferred(
                         address,
                         name,
@@ -723,6 +731,7 @@ impl Game<'_> {
             published_skins: None,
             listed: Default::default(),
             online_mode: false,
+            sea_level: None,
             levels: Vec::new(),
             level_players: HashMap::new(),
             level_player_names: HashMap::new(),
