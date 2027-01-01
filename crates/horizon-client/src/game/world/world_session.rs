@@ -56,6 +56,26 @@ impl Game<'_> {
         }
         Ok(())
     }
+    /// Goes to the server a crate above the engine asked for (`horizon_hooks::servers`). A server
+    /// is left at once; an own world saves first, and the next server follows from the title.
+    pub(in crate::game) fn change_server_when_asked(&mut self) -> Result<()> {
+        use horizon_hooks::servers::engine;
+        if !engine::wanted() || self.pending_save.is_some() {
+            return Ok(());
+        }
+        if self.title.is_none() {
+            self.close_world()?;
+            if self.title.is_none() {
+                return Ok(());
+            }
+        }
+        if let Some(to) = engine::take() {
+            let player = self.options.player_name();
+            let name = Some(to.name.as_str());
+            self.connect_server_with_options(&to.address, &player, None, false, false, name)?;
+        }
+        Ok(())
+    }
     /// `onAbort`: the confirm screen's Back or Escape reopens the Data
     /// Packs screen with the selection it had.
     pub(super) fn reopen_data_packs(&mut self, event_loop: &dyn EventLoopCtl) -> Result<()> {
