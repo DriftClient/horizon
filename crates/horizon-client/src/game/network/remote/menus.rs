@@ -579,6 +579,7 @@ impl Game<'_> {
                 self.mod_screen_detached_menu = None;
             }
             Screen::Overlay(id) => self.overlay_dismissed(id),
+            Screen::Servers => self.world_servers = None,
             Screen::HudEditor => {
                 self.pvp.editor = None;
                 self.settings.save(&Self::options_path());

@@ -112,6 +112,7 @@ impl<'a> Game<'a> {
             &gui.atlas.translucent,
         );
         let resource_source = pack.source.clone();
+        let render_clip = options.render_clip.clone();
         let mut game = Game {
             exploits: Default::default(),
             structure_spawns: horizon_client::mobs::spawn_selection::StructureSpawns::load(
@@ -432,6 +433,8 @@ impl<'a> Game<'a> {
             scope_scale: 0.5,
             frame_ticks: 0.0,
             title: None,
+            world_servers: None,
+            world_servers_lent: false,
             native_world_request: None,
             native_title_request: None,
             armor: [None, None, None, None],
@@ -676,6 +679,7 @@ impl<'a> Game<'a> {
             flight: None,
             control_camera: None,
             control_camera_path: Default::default(),
+            clips: super::clips::Clips::filming(render_clip),
             ui_wait: Default::default(),
             events: Default::default(),
             input_trace: Default::default(),

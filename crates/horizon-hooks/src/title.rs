@@ -27,6 +27,9 @@ pub enum Opens {
     Mods,
     /// The registered screen with this id ([`crate::screens::OverlayScreen`]), over the title.
     Screen(&'static str),
+    /// The Multiplayer server list. From the pause menu it shows over the world, which runs on
+    /// until a server is joined.
+    Servers,
 }
 
 /// A button of a screen a [`Front`] draws, in GUI pixels.

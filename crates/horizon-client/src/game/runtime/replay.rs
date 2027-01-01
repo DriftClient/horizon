@@ -180,6 +180,9 @@ impl Game<'_> {
     /// nothing reaches the recorded player.
     pub(super) fn replay_key(&mut self, key: winit::keyboard::KeyCode) {
         use winit::keyboard::KeyCode;
+        if self.clips.shown() && (key != KeyCode::Escape || self.clip_escape()) {
+            return;
+        }
         match key {
             KeyCode::Escape => {
                 self.close_studio_replay();

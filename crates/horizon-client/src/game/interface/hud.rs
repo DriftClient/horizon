@@ -160,6 +160,8 @@ impl Game<'_> {
                     | Screen::ConfirmLink
             );
             let title = self.title.as_ref().filter(|_| !covered);
+            let listed = self.world_servers.as_ref();
+            let title = title.or(listed.filter(|_| self.screen == Screen::Servers));
             title.and_then(|title| title.front_screen())
         };
         horizon_hooks::widgets::engine::frame(front);
@@ -736,6 +738,7 @@ impl Game<'_> {
             }
             Screen::WorldOptions => self.draw_world_options(batch),
             Screen::Friends => self.draw_friends_screen(batch),
+            Screen::Servers => self.draw_world_servers(batch),
             Screen::Social => self.draw_social_screen(batch),
             Screen::ServerLinks => self.draw_server_links(batch),
             Screen::ConfirmLink => self.draw_confirm_link(batch),

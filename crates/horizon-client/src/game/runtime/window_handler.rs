@@ -288,7 +288,11 @@ impl Game<'_> {
                 | WindowEvent::Ime(_)
         );
         self.with_user_input(input, |game| {
+            let lent = game.lend_world_servers(&event);
             game.handle_window_event_as(event_loop, id, event, origin);
+            if lent {
+                game.return_world_servers();
+            }
         });
         self.forget_stale_native_title_request();
         if redraw && let Some(timing) = &mut self.profile.perf.redraw {

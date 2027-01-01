@@ -79,6 +79,7 @@ impl Screen {
             | Self::Advancements
             | Self::WorldOptions
             | Self::Friends
+            | Self::Servers
             | Self::ServerLinks
             | Self::ConfirmLink
             | Self::DialogWarning
@@ -106,6 +107,7 @@ impl Screen {
             | Self::Advancements
             | Self::WorldOptions
             | Self::Friends
+            | Self::Servers
             | Self::Social
             | Self::ServerLinks
             | Self::ConfirmLink
@@ -753,6 +755,7 @@ impl Game<'_> {
                             self.open_overlay_screen(screen);
                         }
                     }
+                    Some(horizon_hooks::title::Opens::Servers) => self.open_world_servers(),
                     Some(horizon_hooks::title::Opens::Mods) => {
                         self.open_options_at(false, horizon_client::options_ui::Page::Mods);
                     }
@@ -1366,6 +1369,7 @@ mod tests {
             Screen::Advancements,
             Screen::WorldOptions,
             Screen::Friends,
+            Screen::Servers,
             Screen::ServerLinks,
             Screen::ConfirmLink,
             Screen::DialogWarning,

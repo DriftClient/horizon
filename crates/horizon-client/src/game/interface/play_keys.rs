@@ -119,7 +119,9 @@ impl Game<'_> {
                         self.death_confirm_answer(false)?;
                     }
                 }
-                Screen::Stats | Screen::Friends => self.set_screen(Screen::Paused),
+                Screen::Stats | Screen::Friends | Screen::Servers => {
+                    self.set_screen(Screen::Paused)
+                }
                 Screen::Social => self.close_social(),
                 Screen::ServerLinks => self.set_screen(Screen::Paused),
                 // ConfirmScreen.keyPressed: Escape answers no; both return to

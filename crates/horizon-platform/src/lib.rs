@@ -78,6 +78,7 @@ pub mod hooks {
         PlayerModel, PlayerModels, Quad, SpriteStore, Sprites, View,
     };
     pub use horizon_hooks::{
+        clips, link, web,
         Activity, Client, Dimension, Ended, GameMode, GetTheGame, Hooks, Play, Reconnect, Server,
         Started, TooLate, accounts, badges, clipboard, perf, policy, register, screenshots, seat,
         servers, sessions, tunnel,

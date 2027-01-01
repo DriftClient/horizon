@@ -72,7 +72,7 @@ impl Game<'_> {
         if let Some(to) = engine::take() {
             let player = self.options.player_name();
             let name = Some(to.name.as_str());
-            self.connect_server_with_options(&to.address, &player, None, false, false, name)?;
+            self.connect_server_with_options(&to.address, &player, None, to.lan, false, name)?;
         }
         Ok(())
     }
@@ -95,6 +95,10 @@ impl Game<'_> {
         event_loop: &dyn EventLoopCtl,
         action: Action,
     ) -> Result<()> {
+        if self.world_servers_lent {
+            self.world_servers_action(action);
+            return Ok(());
+        }
         match action {
             // A splitscreen player's title never ends the process (P1's does).
             Action::Quit if self.options.split_guest => {}

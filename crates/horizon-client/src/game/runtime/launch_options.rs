@@ -94,6 +94,8 @@ pub(crate) struct Options {
     pub(super) benchmark_set: Option<(String, String)>,
     /// `--profile`: capture the benchmark run in a .hzperf file.
     pub(super) benchmark_profile: bool,
+    /// `--render-clip FILE`: film the clip of this job (`clips.rs`) without a window and quit.
+    pub(super) render_clip: Option<PathBuf>,
     /// Content selection and the compiled native runtime shared with resource loaders.
     pub(super) mods: mods::ModsState,
     /// What this Game executes; independent of its current server connection.
@@ -276,6 +278,7 @@ impl Options {
             benchmark: None,
             benchmark_set: None,
             benchmark_profile: false,
+            render_clip: None,
             mods: mods::ModsState {
                 installation_side,
                 jar_side,
@@ -445,6 +448,10 @@ impl Options {
                             }
                             "--server" | "--quickPlayMultiplayer" => o.server = Some(value),
                             "--name" => o.player_name = Some(value),
+                            "--render-clip" => {
+                                o.render_clip = Some(value.into());
+                                o.offscreen = true;
+                            }
                             "--session-file" => o.session_file = Some(value),
                             "--control-socket" => o.control = Some(value.into()),
                             "--transfers" => {

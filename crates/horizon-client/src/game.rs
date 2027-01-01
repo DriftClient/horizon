@@ -287,6 +287,8 @@ enum Screen {
     /// Play with Friends, from the pause menu's Friends button
     /// (`friends_screen`, game/network/friends.rs).
     Friends,
+    /// The Multiplayer server list over the world, from the pause menu (`world_servers`).
+    Servers,
     /// `SocialInteractionsScreen` (`social_screen`, game/network/social.rs).
     Social,
     /// CommandBlockEditScreen (game/administration/command_blocks.rs).
@@ -331,6 +333,7 @@ impl Screen {
             Screen::Advancements => "advancements",
             Screen::WorldOptions => "world_options",
             Screen::Friends => "friends",
+            Screen::Servers => "servers",
             Screen::Social => "social",
             Screen::CommandBlock => "command_block",
             Screen::BlockEditor => "block_editor",
@@ -1840,6 +1843,10 @@ struct Game<'a> {
     /// Duration of the last frame in ticks (GUI easing).
     frame_ticks: f32,
     title: Option<Title>,
+    /// The server list open over the world (game/world/world_servers.rs).
+    world_servers: Option<Title>,
+    /// `title` is that list for the input being handled.
+    world_servers_lent: bool,
     /// The save a native mod asked the title to open (`request_world`), taken by the title's next frame, which
     /// asks the player first.
     native_world_request: Option<native_world_request::Request>,
@@ -2369,6 +2376,8 @@ struct Game<'a> {
     control_camera: Option<control::ControlCamera>,
     /// The view-only camera path built and played through the control socket.
     control_camera_path: control::ControlCameraPath,
+    /// Clips of what was played, and the one that is shown.
+    clips: clips::Clips,
     /// The running agent action from the control socket (game/runtime/agent/mod.rs).
     agent: agent::Agent,
     /// Widget commands waiting for the frame after a click (game/runtime/ui_control.rs).

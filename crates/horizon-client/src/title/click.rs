@@ -295,6 +295,10 @@ impl Title {
                     .map_or(Action::None, |button| match button.opens() {
                         horizon_hooks::title::Opens::Mods => Action::Mods,
                         horizon_hooks::title::Opens::Screen(id) => Action::Overlay(id),
+                        horizon_hooks::title::Opens::Servers => {
+                            self.open_server_list();
+                            Action::None
+                        }
                         _ => Action::None,
                     })
             }

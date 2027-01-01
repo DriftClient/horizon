@@ -6,7 +6,7 @@
 
 use super::Game;
 use horizon_client::auth;
-use horizon_hooks::badges;
+use horizon_hooks::{badges, link, web};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -23,7 +23,65 @@ const MAX_BATCH: usize = 64;
 static STARTED: AtomicBool = AtomicBool::new(false);
 static LAST_SYNC: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
+/// How long the connection is listened to before something may be sent.
+const LISTEN: Duration = Duration::from_millis(250);
+
+/// Starts the worker once an online account plays.
+fn start() {
+    if auth::current().is_some() && !STARTED.swap(true, Relaxed) {
+        let _ = thread::Builder::new()
+            .name("drift-presence".into())
+            .spawn(worker);
+    }
+}
+
+/// Sends a question of a crate above the engine (`horizon_hooks::web`) and keeps the answer.
+fn send_question(question: &web::Question) {
+    use std::io::Read;
+    let agent = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout(Duration::from_secs(15))
+        .build();
+    let response = match &question.body {
+        Some(body) => agent
+            .post(&question.url)
+            .set("Content-Type", "application/json")
+            .send_string(body),
+        None => agent.get(&question.url).call(),
+    };
+    let (status, body) = match response {
+        Ok(response) | Err(ureq::Error::Status(_, response)) => {
+            let status = response.status();
+            let mut body = String::new();
+            let most = web::LARGEST as u64;
+            match response.into_reader().take(most).read_to_string(&mut body) {
+                Ok(_) => (status, body),
+                Err(_) => (0, String::new()),
+            }
+        }
+        Err(_) => (0, String::new()),
+    };
+    web::engine::answered(question.id, status, body);
+}
+
 impl Game<'_> {
+    /// Runs on every frame, the title screen's included: the connection a crate above the engine
+    /// wants (`horizon_hooks::link`) and its questions.
+    pub(in crate::game) fn tick_drift_link(&self) {
+        if link::engine::wanted() && !badges::config().2.is_empty() {
+            start();
+        }
+        while let Some(question) = web::engine::take() {
+            let id = question.id;
+            let sent = thread::Builder::new()
+                .name("web-question".into())
+                .spawn(move || send_question(&question));
+            if sent.is_err() {
+                web::engine::answered(id, 0, String::new());
+            }
+        }
+    }
+
     /// Updates the watched player UUIDs for the current multiplayer server and starts
     /// the background presence worker once badges are enabled with an online account.
     pub(super) fn tick_drift_presence(&self) {
@@ -52,11 +110,7 @@ impl Game<'_> {
         uuids.dedup();
         badges::set_watched(uuids);
 
-        if auth::current().is_some() && !STARTED.swap(true, Relaxed) {
-            let _ = thread::Builder::new()
-                .name("drift-presence".into())
-                .spawn(worker);
-        }
+        start();
     }
 }
 
@@ -105,17 +159,20 @@ fn worker() {
     loop {
         let (show, visible, url, epoch) = badges::config();
         let session = auth::current();
-        if url.is_empty() || (!show && !visible) || session.is_none() {
+        let idle = url.is_empty() || (!show && !visible && !link::engine::wanted());
+        let Some(session) = session.filter(|_| !idle) else {
+            link::engine::set(link::Link::Off);
             badges::clear();
             thread::sleep(Duration::from_secs(3));
             continue;
-        }
+        };
+        link::engine::set(link::Link::Connecting);
         if Instant::now() < next_retry {
             thread::sleep(Duration::from_secs(1));
             continue;
         }
-        let session = session.unwrap();
         let ok = run_connection(&url, &session, visible, epoch);
+        link::engine::set(link::Link::Connecting);
         badges::clear();
         if !ok {
             next_retry = Instant::now() + RETRY_DELAY;
@@ -195,6 +252,14 @@ fn run_connection(url: &str, session: &auth::AuthSession, visible: bool, start_e
         return false;
     }
 
+    let listen = Some(LISTEN);
+    let _ = match socket.get_mut() {
+        tungstenite::stream::MaybeTlsStream::Plain(tcp) => tcp.set_read_timeout(listen),
+        tungstenite::stream::MaybeTlsStream::Rustls(tls) => tls.sock.set_read_timeout(listen),
+        _ => Ok(()),
+    };
+    link::engine::set(link::Link::Open(session.uuid));
+
     let mut last_heartbeat = Instant::now();
     let mut last_query = Instant::now() - QUERY_EVERY;
     let mut last_watched: Vec<u128> = Vec::new();
@@ -211,7 +276,7 @@ fn run_connection(url: &str, session: &auth::AuthSession, visible: bool, start_e
             let _ = socket.close(None);
             return true;
         }
-        if curr_url != last_url || curr_url.is_empty() || (!show && !curr_visible) {
+        if curr_url != last_url || curr_url.is_empty() || (!show && !curr_visible && !link::engine::wanted()) {
             let _ = socket.close(None);
             return true;
         }
@@ -231,6 +296,18 @@ fn run_connection(url: &str, session: &auth::AuthSession, visible: bool, start_e
             last_heartbeat = now;
             if socket
                 .send(Message::Text("{\"type\":\"heartbeat\"}".into()))
+                .is_err()
+            {
+                return false;
+            }
+        }
+        while let Some(data) = link::engine::next() {
+            let Ok(data) = serde_json::from_str::<Value>(&data) else {
+                continue;
+            };
+            let message = serde_json::json!({ "type": "app", "data": data });
+            if socket
+                .send(Message::Text(message.to_string().into()))
                 .is_err()
             {
                 return false;
@@ -257,9 +334,13 @@ fn run_connection(url: &str, session: &auth::AuthSession, visible: bool, start_e
 
         match socket.read() {
             Ok(Message::Text(text)) => {
-                if let Ok(val) = serde_json::from_str::<Value>(&text)
-                    && val.get("type").and_then(Value::as_str) == Some("presence")
-                {
+                let Ok(val) = serde_json::from_str::<Value>(&text) else {
+                    continue;
+                };
+                let kind = val.get("type").and_then(Value::as_str);
+                if kind == Some("app") {
+                    link::engine::received(val["data"].to_string());
+                } else if kind == Some("presence") {
                     if let Some(arr) = val.get("players").and_then(Value::as_array) {
                         for item in arr {
                             if let Some(id) = item.as_str().and_then(parse_uuid) {

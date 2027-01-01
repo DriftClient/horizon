@@ -49,7 +49,9 @@ impl Game<'_> {
             .mouse
             .handle_accumulated_movement(time, active, grabbed, look);
         if let Some((xo, yo)) = turn {
-            self.look_turn(xo, yo);
+            if !self.clip_look(xo, yo) {
+                self.look_turn(xo, yo);
+            }
             self.agent.mouse_look_applied();
         }
         if self.pending_bench.is_some() {

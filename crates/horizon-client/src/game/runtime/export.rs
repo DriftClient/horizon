@@ -968,6 +968,7 @@ impl Game<'_> {
         }
         let status = session.mod_completion(&event);
         event["event"] = json!("export");
+        self.film_ended(&event);
         self.events.note(self.ticks, event);
         if let Some(status) = status {
             self.finish_mod_export(status);
