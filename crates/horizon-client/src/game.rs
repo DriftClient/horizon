@@ -2148,6 +2148,9 @@ struct Game<'a> {
     front_image: std::cell::RefCell<Option<std::sync::Arc<horizon_client::hud::pictures::Picture>>>,
     /// The open overlay screen's own picture (`horizon_hooks::screens::Canvas::set_image`).
     overlay_image: Option<std::sync::Arc<horizon_client::hud::pictures::Picture>>,
+    /// The pictures it keeps besides (`Canvas::keep_picture`).
+    overlay_pictures:
+        std::collections::HashMap<u32, std::sync::Arc<horizon_client::hud::pictures::Picture>>,
     /// Client mods' dynamic textures (`native_dynamic_textures`): standalone GPU textures keyed
     /// by id, with pending commands and shared GPU store.
     dynamic_textures: horizon_client::hud::dynamic_textures::DynamicTextures,

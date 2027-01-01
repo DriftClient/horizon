@@ -434,6 +434,16 @@ impl Game<'_> {
         self.ui.screenshot_messages.push(path.clone());
         Some(path)
     }
+    /// The frame about to be drawn is a screenshot of the player's that should have nothing but
+    /// the world (`horizon_hooks::screenshots`).
+    pub(super) fn clean_screenshot(&self) -> bool {
+        self.screen == Screen::Playing
+            && self.title.is_none()
+            && horizon_hooks::screenshots::engine::wishes().clean
+            && (self.renderer.as_ref())
+                .and_then(|renderer| renderer.screenshot.as_ref())
+                .is_some_and(|request| self.ui.screenshot_messages.contains(&request.path))
+    }
     /// `Minecraft.handleGlobalKeyPress`'s screenshot branch: the
     /// `key.screenshot` mapping (F2 by default) takes the picture before a
     /// screen or a text box sees the key, and the debug modifier suppresses it.
@@ -555,6 +565,11 @@ impl Game<'_> {
         let message = match result {
             Ok(_) => {
                 log::info!("Saved screenshot to {}", path.display());
+                horizon_hooks::screenshots::engine::done(path.clone());
+                // A mod's own words are not ours to hold back.
+                if message.is_none() && horizon_hooks::screenshots::engine::wishes().quiet {
+                    return;
+                }
                 message.unwrap_or_else(|| screenshot_saved_line(&path, None))
             }
             Err(e) => Text::translate("screenshot.failure", &[Text::literal(e.clone())]),

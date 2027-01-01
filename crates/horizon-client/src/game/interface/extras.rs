@@ -136,6 +136,7 @@ impl Game<'_> {
         // frame was drawn) lands before this frame's particles are drawn, paused or not.
         self.apply_mod_particle_clear();
         self.attached_options();
+        self.asked_clipboard();
         self.pvp_frame();
         self.recipes_received_now();
     }
@@ -331,6 +332,20 @@ impl Game<'_> {
     pub(in crate::game) fn flush_attached_options(&mut self) {
         if horizon_hooks::options::engine::take_save() || self.extras.unsaved.is_some() {
             self.save_attached_options();
+        }
+    }
+    /// `horizon_hooks::clipboard`: what a crate above asked for.
+    fn asked_clipboard(&mut self) {
+        use horizon_hooks::clipboard::{Ask, engine};
+        for ask in engine::asked() {
+            match ask {
+                Ask::Text(text) => self.clipboard.set_text(&text),
+                Ask::Read => engine::read(self.clipboard.text()),
+                Ask::Picture(path) => self.clipboard.copy_picture(move || {
+                    horizon_client::hud::decode(&path).map_err(|e| e.to_string())
+                }),
+                _ => {}
+            }
         }
     }
     /// `horizon_hooks::options`: the changes the executable asked for, checked by the file's own

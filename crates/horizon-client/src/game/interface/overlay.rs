@@ -59,6 +59,7 @@ impl Game<'_> {
             screen.closed();
         }
         self.overlay_image = None;
+        self.overlay_pictures.clear();
         self.audio.resume();
         // Over the title the pointer stays free.
         self.capture(self.title.is_none());
@@ -205,15 +206,17 @@ impl Game<'_> {
         };
         let cursor = self.cursor.input();
         let image = self.overlay_image.take();
+        let pictures = std::mem::take(&mut self.overlay_pictures);
         let mut canvas = OverlayCanvas {
             game: self,
             batch,
             atlas: &self.gui.atlas,
             cursor,
             image,
+            pictures,
         };
         screen.draw(&mut canvas, &mut host);
-        self.overlay_image = canvas.image;
+        (self.overlay_image, self.overlay_pictures) = (canvas.image, canvas.pictures);
         if host.refresh_requested && host.pending.is_none() {
             horizon_hooks::screens::Host::refresh(self);
         }
@@ -255,6 +258,7 @@ struct OverlayCanvas<'g, 'a> {
     atlas: &'a HudAtlas,
     cursor: (f32, f32),
     image: Option<std::sync::Arc<Picture>>,
+    pictures: std::collections::HashMap<u32, std::sync::Arc<Picture>>,
 }
 
 /// `0xAARRGGBB`, as the screens give it, in the batch's order.
@@ -327,6 +331,22 @@ impl Canvas for OverlayCanvas<'_, '_> {
 
     fn pane(&mut self, pane: &horizon_hooks::shaders::Pane) {
         self.batch.pane(pane);
+    }
+
+    fn keep_picture(&mut self, id: u32, width: u32, height: u32, pixels: &[u8]) {
+        if let Some(image) = Picture::from_rgba(width, height, pixels.to_vec()) {
+            self.pictures.insert(id, image);
+        }
+    }
+    fn drop_picture(&mut self, id: u32) {
+        self.pictures.remove(&id);
+    }
+    fn picture(&mut self, id: u32, points: [[f32; 2]; 4], uv: [[f32; 2]; 4], argb: u32) -> bool {
+        let Some(image) = self.pictures.get(&id) else {
+            return false;
+        };
+        self.batch.picture_quad(image, points, uv, colour(argb));
+        true
     }
 
     fn item(&mut self, id: &str, x: f32, y: f32, size: f32) {

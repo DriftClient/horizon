@@ -89,6 +89,21 @@ pub trait Canvas {
     fn textured(&mut self, _points: [[f32; 2]; 4], _uv: [[f32; 2]; 4], _argb: u32) {}
     /// A rectangle drawn with the executable's own shader (`crate::shaders::Pane`).
     fn pane(&mut self, _pane: &crate::shaders::Pane) {}
+    /// Keep a picture under a number of the screen's own, besides [`Self::set_image`]'s. It stays
+    /// until the screen closes, or it is given anew or dropped.
+    fn keep_picture(&mut self, _id: u32, _width: u32, _height: u32, _rgba: &[u8]) {}
+    /// Let one go.
+    fn drop_picture(&mut self, _id: u32) {}
+    /// A quad of a kept picture; whether there is one under this number.
+    fn picture(
+        &mut self,
+        _id: u32,
+        _points: [[f32; 2]; 4],
+        _uv: [[f32; 2]; 4],
+        _argb: u32,
+    ) -> bool {
+        false
+    }
     /// The picture of the item `id` (`minecraft:shield`), `size` GUI pixels wide; nothing for an
     /// item the game doesn't know.
     fn item(&mut self, _id: &str, _x: f32, _y: f32, _size: f32) {}

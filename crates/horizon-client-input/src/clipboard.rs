@@ -205,12 +205,72 @@ impl SystemClipboard {
     }
 }
 
+/// Put a picture on the system clipboard: `width` × `height` RGBA. Encoding it takes a while, so
+/// this is not for the game's thread. What was copied as text stays what the game pastes without
+/// a system clipboard.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn set_picture(width: u32, height: u32, rgba: Vec<u8>) -> Result<(), String> {
+    let (width, height) = (width as usize, height as usize);
+    if rgba.is_empty()
+        || width.checked_mul(height).and_then(|n| n.checked_mul(4)) != Some(rgba.len())
+    {
+        return Err("the picture does not have the size it claims".into());
+    }
+    let picture = arboard::ImageData {
+        width,
+        height,
+        bytes: rgba.into(),
+    };
+    let mut board = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    board.set_image(picture).map_err(|e| e.to_string())
+}
+/// There is no clipboard for pictures here.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub fn set_picture(_: u32, _: u32, _: Vec<u8>) -> Result<(), String> {
+    Err("no clipboard".into())
+}
+
+impl SystemClipboard {
+    /// Put the picture of a PNG there, away from the game's thread. A private instance does not.
+    pub fn copy_picture(
+        &self,
+        read: impl FnOnce() -> Result<(u32, u32, Vec<u8>), String> + Send + 'static,
+    ) {
+        if self.memory_only {
+            return;
+        }
+        // X11 serves what was copied only while the program has a clipboard open.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        drop(self.system());
+        let copy = move || {
+            let done = read().and_then(|(width, height, rgba)| set_picture(width, height, rgba));
+            if let Err(error) = done {
+                log::warn!("the picture was not copied: {error}");
+            }
+        };
+        let spawned = std::thread::Builder::new()
+            .name("Clipboard picture".into())
+            .spawn(copy);
+        if let Err(error) = spawned {
+            log::warn!("the picture was not copied: {error}");
+        }
+    }
+}
+
 impl Clipboard for SystemClipboard {
     fn get(&mut self) -> String {
         self.text()
     }
     fn set(&mut self, text: &str) {
         self.set_text(text);
+    }
+}
+
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+#[test]
+fn a_picture_must_have_the_pixels_it_claims() {
+    for (w, h, bytes) in [(2, 2, 15), (0, 0, 0), (u32::MAX, u32::MAX, 4)] {
+        assert!(set_picture(w, h, vec![0; bytes]).is_err());
     }
 }
 

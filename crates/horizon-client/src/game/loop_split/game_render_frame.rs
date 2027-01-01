@@ -181,7 +181,15 @@ impl Game<'_> {
             }
             self.reload_terrain = None;
         }
-        self.render_frame()
+        if !self.clean_screenshot() {
+            return self.render_frame();
+        }
+        // As with F1, for this one frame.
+        let mode = self.ui.hud_mode();
+        self.ui.set_hud_mode(mod_api::HudMode::AllHidden);
+        let drawn = self.render_frame();
+        self.ui.set_hud_mode(mode);
+        drawn
     }
     /// Render the frame, then its two moments after that: `render_frame_post` whatever
     /// became of it, `flip_frame` once it was presented.

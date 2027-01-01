@@ -583,6 +583,7 @@ impl<'a> Game<'a> {
             dragon_model: prepared.dragon_model,
             map_patches: Vec::new(),
             overlay_image: None,
+            overlay_pictures: Default::default(),
             hud_image: None,
             front_image: Default::default(),
             dynamic_textures: Default::default(),
