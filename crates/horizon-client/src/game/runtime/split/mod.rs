@@ -159,6 +159,10 @@ pub(super) struct Split<'a> {
     show: horizon_hooks::sessions::Show,
     session_failed: bool,
     grab_next: bool,
+    /// Whether the sessions share their settings, while there are any, and how often each player
+    /// had saved its own when they were last the same.
+    shared: Option<bool>,
+    saves: [u64; MAX_PLAYERS],
     cursor: PhysicalPosition<f64>,
     limiter: horizon_client::window::FramerateLimiter,
     clock: horizon_client::window::SystemClock,
@@ -221,6 +225,8 @@ impl<'a> Split<'a> {
             focus_lost: false,
             show: Default::default(),
             session_failed: false,
+            shared: None,
+            saves: [0; MAX_PLAYERS],
             grab_next: false,
             cursor: PhysicalPosition::new(0.0, 0.0),
             limiter: horizon_client::window::FramerateLimiter::new(0),
@@ -876,6 +882,7 @@ impl ApplicationHandler for Split<'_> {
                 horizon_client::window::minimize_on_focus_lost(&surface.window);
             }
         }
+        self.share_settings();
         self.session_asks();
         let on = self.host.settings.extras.splitscreen || self.forced || self.has_sessions();
         // Only splitscreen places windows on monitors. Listing them is a round trip to the

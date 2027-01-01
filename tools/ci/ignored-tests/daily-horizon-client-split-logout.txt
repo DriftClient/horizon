@@ -2,3 +2,4 @@
 horizon-client game::split::players::logout_tests::a_connected_guest_logs_out_when_p1_leaves lib daily resources
 horizon-client game::split::players::logout_tests::a_connected_guest_logs_out_when_its_game_fails lib daily resources
 horizon-client game::split::players::logout_tests::a_session_plays_on_when_p1_leaves_and_is_drawn_while_played lib daily resources
+horizon-client game::split::players::logout_tests::sessions_share_settings_until_told_not_to lib daily resources

@@ -598,6 +598,12 @@ impl Split<'_> {
     /// Guest `k` (player `k + 1`) leaves: keyboard and mouse stay with whoever had them (P1 if
     /// it was this one), and the server forgets the name (the world may pause again).
     pub(super) fn remove_guest(&mut self, k: usize) {
+        if self.guests[k].session {
+            // A change made a moment ago is not lost to the others.
+            self.turn(k + 1);
+            self.guests[k].game.flush_attached_options();
+            self.share_settings();
+        }
         // One dropped while connected logs out here, on its own turn: nothing else will.
         self.turn(k + 1);
         self.guests[k].game.client_logging_out();

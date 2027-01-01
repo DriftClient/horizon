@@ -6,7 +6,19 @@ use crate::options_file::{OptionsFile, V};
 use horizon_core::settings_file;
 use horizon_optifine::better_grass::Mode as BetterGrassMode;
 use horizon_protocol::packets::configuration::ClientInformation;
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+/// How often the settings were saved in each player's turn.
+static SAVES: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
+
+/// How often the player on this [`horizon_hooks::seat`] saved settings.
+pub fn saves(seat: usize) -> u64 {
+    SAVES.get(seat).map_or(0, |n| n.load(Ordering::Relaxed))
+}
 
 pub use horizon_client_core::sound_source::SOUND_SOURCES;
 
@@ -883,6 +895,9 @@ impl Settings {
         self.to_file().serialize()
     }
     pub fn save(&self, path: &Path) {
+        if let Some(saves) = SAVES.get(horizon_hooks::seat()) {
+            saves.fetch_add(1, Ordering::Relaxed);
+        }
         self.describe_for_crashes();
         let mut keep_options = false;
         if let Some(dir) = path.parent() {

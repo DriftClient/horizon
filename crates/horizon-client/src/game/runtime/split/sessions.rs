@@ -1,6 +1,7 @@
 //! Sessions (`horizon_hooks::sessions`): more accounts in this process, each on a server it picks
 //! from its own list. A session is a guest that shares neither P1's world nor its profile pages:
-//! it starts with a copy of P1's settings, kept until it ends. It ends at its title screen.
+//! it starts with a copy of P1's settings, and they stay the same for all while shared
+//! (`sessionsShared`). It ends at its title screen.
 use super::*;
 use horizon_client::{auth::AuthSession, title::Mode};
 use horizon_hooks::{
@@ -50,6 +51,94 @@ impl Split<'_> {
                 (game.session_hidden, game.audio.muted) = (hidden, muted);
             }
         }
+    }
+
+    /// P1 and the players on servers of their own.
+    fn session_players(&self) -> Vec<usize> {
+        let own = |i: &usize| *i == 0 || self.guests[i - 1].session;
+        (0..self.players()).filter(own).collect()
+    }
+
+    /// Settings one of them saved go to the others, unless they do not share them. Who turns that
+    /// on or off does it for all; turned on, they get P1's.
+    pub(super) fn share_settings(&mut self) {
+        if !self.has_sessions() {
+            self.shared = None;
+            return;
+        }
+        let players = self.session_players();
+        let wants = |split: &Self, i: usize| {
+            let game = split.game(i);
+            game.is_some_and(|g| g.settings.extras.sessions_shared)
+        };
+        let Some(shared) = self.shared else {
+            self.shared = Some(wants(self, 0));
+            self.note_saves();
+            return;
+        };
+        if players.iter().any(|&i| wants(self, i) != shared) {
+            self.shared = Some(!shared);
+            for i in players {
+                self.turn(i);
+                if let Some(game) = self.game_mut(i) {
+                    game.settings.extras.sessions_shared = !shared;
+                    game.settings.save(&Game::options_path());
+                }
+            }
+            self.turn(0);
+            if !shared {
+                self.give_settings(0);
+            }
+            self.note_saves();
+        } else if shared {
+            let saved = |&i: &usize| {
+                let seat = self.seat_of(i) - 1;
+                horizon_client::settings::saves(seat) != self.saves[seat]
+            };
+            // The one being played, if several did.
+            let played = Some(self.focus).filter(|i| players.contains(i) && saved(i));
+            if let Some(from) = played.or_else(|| players.iter().copied().find(saved)) {
+                self.give_settings(from);
+                self.note_saves();
+            }
+        }
+    }
+
+    /// Everybody's settings are as they should be now.
+    fn note_saves(&mut self) {
+        self.saves = std::array::from_fn(horizon_client::settings::saves);
+    }
+
+    /// Every other session's settings become those of player `from`.
+    fn give_settings(&mut self, from: usize) {
+        let Some(settings) = self.game(from).map(|g| g.settings.clone()) else {
+            return;
+        };
+        for i in self.session_players() {
+            if i == from {
+                continue;
+            }
+            self.turn(i);
+            let path = Game::options_path();
+            let Some(game) = self.game(i) else { continue };
+            let mut new = settings.clone();
+            // What belongs to where it plays and how it was started stays its own.
+            let server = game.settings.file.string("lastServer");
+            new.file
+                .set("lastServer", horizon_client::options_file::V::Str(server));
+            new.fullbright_held = game.settings.fullbright_held;
+            new.extras.agent_control = game.settings.extras.agent_control;
+            // The crates' settings stores write the values of whoever's turn it is.
+            self.turn(from);
+            new.save(&path);
+            self.turn(i);
+            horizon_client::settings::Settings::load_stores(&path);
+            if let Some(game) = self.game_mut(i) {
+                game.settings = new;
+                game.apply_settings();
+            }
+        }
+        self.turn(0);
     }
 
     /// What was asked for since the last frame, and what there is to tell.
@@ -164,6 +253,7 @@ impl Split<'_> {
             bumpers: [false; 2],
             session: true,
         });
+        self.note_saves();
         let i = self.guests.len();
         self.place_session(i);
         // The page it was asked for on is done with.

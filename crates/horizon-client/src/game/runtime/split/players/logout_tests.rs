@@ -160,3 +160,48 @@ fn a_session_plays_on_when_p1_leaves_and_is_drawn_while_played() {
         },
     );
 }
+
+/// What one session saves is everybody's, until they stop sharing.
+#[test]
+#[ignore = "daily"]
+fn sessions_share_settings_until_told_not_to() {
+    with_split("sessions_share_settings_until_told_not_to", |split, _| {
+        let folder = tempfile::tempdir().unwrap();
+        horizon_client::logging::set_player_dir(folder.path().join("P1"));
+        let mut session = guest(2, "Alice");
+        session.session = true;
+        session.options = folder.path().join("Alice/options.txt");
+        std::fs::create_dir_all(session.options.parent().unwrap()).unwrap();
+        split.guests.push(session);
+        let change = |split: &mut Split<'static>, i: usize, fov: f32, server: &str| {
+            split.turn(i);
+            let game = split.game_mut(i).unwrap();
+            game.settings.fov = fov;
+            let server = horizon_client::options_file::V::Str(server.into());
+            game.settings.file.set("lastServer", server);
+            game.settings.save(&Game::options_path());
+            split.turn(0);
+            split.share_settings();
+        };
+        let fov = |split: &Split<'_>| [0, 1].map(|i| split.game(i).unwrap().settings.fov);
+        split.share_settings();
+        change(split, 1, 90.0, "one");
+        assert_eq!(fov(split), [90.0, 90.0], "from a session to P1");
+        change(split, 0, 80.0, "two");
+        assert_eq!(fov(split), [80.0, 80.0], "from P1 to a session");
+        let server = split.game(1).unwrap().settings.file.string("lastServer");
+        assert_eq!(server, "one", "each keeps its own server");
+        let saved = horizon_client::settings::Settings::load(&folder.path().join("P1/options.txt"));
+        assert_eq!(saved.fov, 80.0);
+
+        split.guests[0].game.settings.extras.sessions_shared = false;
+        split.share_settings();
+        assert!(!split.host.settings.extras.sessions_shared, "off for all");
+        change(split, 1, 100.0, "one");
+        assert_eq!(fov(split), [80.0, 100.0], "each has its own");
+
+        split.guests[0].game.settings.extras.sessions_shared = true;
+        split.share_settings();
+        assert_eq!(fov(split), [80.0, 80.0], "P1's when they share again");
+    });
+}
