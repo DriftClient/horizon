@@ -228,8 +228,10 @@ mod tests {
             w: 16,
             h: 16,
         };
-        let mut sprites =
-            HashMap::from([("test:item/a".into(), rect), ("test:item/b".into(), rect)]);
+        let mut sprites = crate::hud::SpriteMap::from_iter([
+            ("test:item/a".into(), rect),
+            ("test:item/b".into(), rect),
+        ]);
         let mut frame = ItemDisplayFrame::new(&renderer, &sprites, Default::default());
         // One luminous face, so lowering the light must keep its emission
         // without lighting the rest of the model.

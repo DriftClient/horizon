@@ -1437,3 +1437,13 @@ fn a_jeb_sheep_cycles_its_wool_colour_and_keeps_the_undercoat() {
     mob.extra.sheared = true;
     assert!(sheep_layer(&mob, "sheep#wool", 0.0).is_none());
 }
+
+/// Armour that flashes keeps its enchantment, and the glint's own pass draws no flash.
+#[test]
+fn flashing_armour_keeps_its_glint() {
+    use crate::overlay::HURT_ARMOR_GLINT;
+    assert_eq!(flashed(0), 1);
+    assert_eq!(flashed(ARMOR_GLINT), HURT_ARMOR_GLINT);
+    assert_eq!(flashed(ARMOR_GLINT_ONLY), ARMOR_GLINT_ONLY);
+    assert!(glints_on_armor(HURT_ARMOR_GLINT) && !glints_on_armor(1));
+}

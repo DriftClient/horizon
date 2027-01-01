@@ -156,6 +156,8 @@ pub struct Frame {
     pub picture: Picture,
     /// The hurt overlay's texel, 0 for vanilla's.
     pub hurt_texel: u32,
+    /// Worn armour flashes with its wearer; vanilla's never does.
+    pub hurt_armor: bool,
     /// The enchantment glint's texel (RGB bytes then 0xFF, `unpack4x8unorm`'s order), 0 for
     /// vanilla's.
     pub glint: u32,

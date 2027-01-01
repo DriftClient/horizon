@@ -1,8 +1,8 @@
 //! Name tag billboard projection and quad submission (`SubmitNodeCollection.submitNameTag`).
 
 use super::{
-    Marks, NAME_TAG_UNIT, NameTagLayouts, NamesHost, collect_name_tags, faded_name_tag_alpha,
-    see_through_name_tag_light,
+    Marks, NAME_TAG_UNIT, NameTagLayouts, NameTagWords, NamesHost, collect_name_tags,
+    faded_name_tag_alpha, see_through_name_tag_light,
 };
 use horizon_client::{
     block_entity_render::vertex_light,
@@ -61,9 +61,21 @@ pub fn name_tag_geometry<H: NamesHost + ?Sized>(
     for mut tag in tags {
         // It grows up from its lowest pixel, 9 under where it is fastened.
         let grown = f64::from(look.scale);
-        for (_, lift) in &mut tag.lines {
-            *lift = *lift * grown + 9.0 * f64::from(unit - NAME_TAG_UNIT);
+        let raised = f64::from(look.lift * NAME_TAG_UNIT);
+        for (text, lift) in &mut tag.lines {
+            if look.plain {
+                *text = text.resolve_legacy().map_styles(|style| style.color = None);
+            }
+            *lift = *lift * grown + 9.0 * f64::from(unit - NAME_TAG_UNIT) + raised;
         }
+        tag.marks.room = look.plate.map_or(0.0, |plate| {
+            plate.pad[0]
+                + if plate.edge.0 >> 24 == 0 {
+                    0.0
+                } else {
+                    plate.edge.1
+                }
+        });
         let o = tag.at - camera;
         let faded = faded_name_tag_alpha(tag.faded_alpha);
         if tag.discrete {
@@ -74,6 +86,7 @@ pub fn name_tag_geometry<H: NamesHost + ?Sized>(
                 o,
                 &tag.lines,
                 faded,
+                look.words,
                 look.plate,
                 0,
                 light,
@@ -94,6 +107,7 @@ pub fn name_tag_geometry<H: NamesHost + ?Sized>(
             o,
             &tag.lines,
             0xFF,
+            look.words,
             None,
             0,
             light,
@@ -109,6 +123,7 @@ pub fn name_tag_geometry<H: NamesHost + ?Sized>(
             o,
             &tag.lines,
             faded,
+            look.words,
             look.plate,
             2,
             0,
@@ -155,6 +170,7 @@ pub fn name_tag_quads<H: NamesHost + ?Sized>(
         o,
         lines,
         text_alpha,
+        NameTagWords::default(),
         background.then_some(NameTagPlate::VANILLA),
         text_layer,
         light,
@@ -262,6 +278,7 @@ pub fn styled_name_tag_quads_into<H: NamesHost + ?Sized>(
     o: glam::DVec3,
     lines: &[(Text, f64)],
     text_alpha: u32,
+    words: NameTagWords,
     plate: Option<NameTagPlate>,
     text_layer: u32,
     light: u32,
@@ -272,6 +289,9 @@ pub fn styled_name_tag_quads_into<H: NamesHost + ?Sized>(
     batch: &mut HudBatch,
     patches: &mut Vec<Patch>,
 ) {
+    // Letters of a fixed size, as on signs: walking up to a player doesn't make them anew.
+    let _world = horizon_hooks::letters::engine::in_world(8.0);
+    let _letters = words.letters.map(horizon_hooks::letters::engine::choose);
     let atlas = h.gui_atlas();
     let text_layer = if text_layer == 0 && atlas.text_shaders.has_normal() {
         horizon_client::gfx::WORLD_TEXT_OVERLAY
@@ -280,6 +300,7 @@ pub fn styled_name_tag_quads_into<H: NamesHost + ?Sized>(
     };
     let (right, up, away) = name_tag_camera_basis(h);
     batch.patches.clear();
+    let plate_room = marks.room;
     let last = lines.len().saturating_sub(1);
     for (n, (text, lift)) in lines.iter().enumerate() {
         let o = (o + glam::DVec3::new(0.0, *lift, 0.0)).as_vec3();
@@ -292,14 +313,21 @@ pub fn styled_name_tag_quads_into<H: NamesHost + ?Sized>(
         };
         batch.vertices.clear();
         let behind = match layouts.as_deref_mut() {
-            Some(layouts) => layouts.name_tag(batch, atlas, text, y0, text_alpha, plate),
-            None => batch.name_tag(atlas, text, y0, text_alpha << 24 | 0xFF_FFFF, plate),
+            Some(layouts) => layouts.name_tag(batch, atlas, text, y0, text_alpha, words, plate),
+            None => words.draw(batch, atlas, text, y0, text_alpha, plate),
         };
-        if marks.badge && n == last {
-            use horizon_client::tab_list::{BADGE_HEIGHT, BADGE_WIDTH, PLAYER_BADGE};
+        use horizon_client::tab_list::{BADGE_HEIGHT, BADGE_WIDTH, PLAYER_BADGE, Spot};
+        if marks.badge != Spot::Hidden && n == last {
             if let Some(rect) = atlas.inline_sprite("gui", PLAYER_BADGE) {
-                let gap = if marks.mark.is_some() { 12.0 } else { 2.0 };
-                let x = -atlas.font.width_text(text) / 2.0 - gap - BADGE_WIDTH as f32;
+                let half = atlas.font.width_text(text) / 2.0;
+                // Past the plate, and past the mark or style on that side.
+                let room = plate_room;
+                let x = if marks.badge == Spot::After {
+                    half + room + if marks.style.is_some() { 12.0 } else { 2.0 }
+                } else {
+                    let gap = if marks.mark.is_some() { 12.0 } else { 2.0 };
+                    -half - room - gap - BADGE_WIDTH as f32
+                };
                 batch.rect_uv(
                     x,
                     y0,
@@ -343,7 +371,8 @@ pub fn styled_name_tag_quads_into<H: NamesHost + ?Sized>(
             let shift = if i * 6 < behind {
                 away
             } else {
-                glam::Vec3::ZERO
+                // A shadow lies behind its letter.
+                away * (-quad[0].depth)
             };
             for v in [quad[5], quad[2], quad[1], quad[0]] {
                 out.push(v.world_text_vertex(

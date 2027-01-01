@@ -396,6 +396,7 @@ impl Titles {
         partial: f32,
         font: &Font,
         background: u32,
+        gap: f32,
     ) -> Vec<GuiDraw> {
         let mut out = Vec::new();
         let Some(title) = &self.title else {
@@ -438,7 +439,10 @@ impl Titles {
             out.push(GuiDraw::Pop);
             if let Some(subtitle) = &self.subtitle {
                 let subtitle = subtitle.resolve_legacy();
-                out.push(GuiDraw::Push(vec![PoseOp::Scale(2.0, 2.0)]));
+                out.push(GuiDraw::Push(vec![
+                    PoseOp::Translate(0.0, gap),
+                    PoseOp::Scale(2.0, 2.0),
+                ]));
                 let subtitle_width = {
                     let _letters = horizon_hooks::letters::engine::sized(2.0);
                     width(font, &subtitle)
@@ -1859,7 +1863,32 @@ mod text_position_tests {
         titles.set_title(Text::literal("Wrapped"));
         assert_eq!(titles.time, 1);
         let f = font();
-        let _ = titles.title(320, 240, 0.0, &f, 0);
+        let _ = titles.title(320, 240, 0.0, &f, 0, 0.0);
+    }
+
+    /// The gap moves the subtitle down by that many pixels and leaves the title alone.
+    #[test]
+    fn a_gap_moves_only_the_subtitle() {
+        let mut titles = Titles {
+            subtitle: Some(Text::literal("Below")),
+            ..Titles::default()
+        };
+        titles.set_title(Text::literal("Above"));
+        titles.time = titles.stay;
+        let f = font();
+        let moves = |gap| {
+            let draws = titles.title(320, 240, 0.0, &f, 0, gap);
+            let poses = draws.iter().filter_map(|draw| match draw {
+                GuiDraw::Push(ops) => Some(ops.iter().filter_map(|op| match op {
+                    PoseOp::Translate(x, y) => Some((*x, *y)),
+                    _ => None,
+                })),
+                _ => None,
+            });
+            poses.flatten().collect::<Vec<_>>()
+        };
+        assert_eq!(moves(0.0), [(160.0, 120.0), (0.0, 0.0)]);
+        assert_eq!(moves(12.0), [(160.0, 120.0), (0.0, 12.0)]);
     }
 }
 

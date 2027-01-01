@@ -660,7 +660,10 @@ mod content_shadow_tests {
         };
         let declared = make("minecraft:zombie", Some(0.2), Some(0.6));
         assert_eq!(mob_shadow_params(&declared), (0.2, 0.6));
-        assert_eq!(mob_casters([&declared], 0.0).next().unwrap().strength, 0.6);
+        assert_eq!(
+            mob_casters([&declared], 0.0, None).next().unwrap().strength,
+            0.6
+        );
         let ghast = make("minecraft:ghast", None, None);
         assert_eq!(mob_shadow_radius(&ghast), 1.5);
         let mut scaled = make("minecraft:zombie", Some(0.4), None);

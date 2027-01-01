@@ -167,6 +167,25 @@ pub mod engine {
         Sized { size, smooth }
     }
 
+    /// Use the registered maker, or with false the game's own font, until the guard is dropped.
+    #[must_use]
+    pub struct Chosen {
+        smooth: bool,
+        paused: bool,
+    }
+    impl Drop for Chosen {
+        fn drop(&mut self) {
+            SMOOTH.set(self.smooth);
+            PAUSED.set(self.paused);
+        }
+    }
+    pub fn choose(maker: bool) -> Chosen {
+        Chosen {
+            smooth: SMOOTH.replace(maker),
+            paused: PAUSED.replace(!maker),
+        }
+    }
+
     /// Text is drawn in the world until the guard is dropped, `scale` window pixels to a pixel of
     /// the font. It is made at the next power of two, so that moving doesn't make it anew.
     pub fn in_world(scale: f32) -> Sized {
@@ -236,6 +255,18 @@ mod tests {
             engine::plain(|| assert_eq!(scale(), None, "plain still pauses smooth"));
         }
         assert_eq!(scale(), None, "smooth restores off state");
+        {
+            let _world = engine::in_world(5.0);
+            let _ours = engine::choose(true);
+            assert_eq!(
+                scale(),
+                Some((8.0, true)),
+                "chosen while the rest is the game's"
+            );
+            let _game = engine::choose(false);
+            assert_eq!(scale(), None);
+        }
+        assert_eq!(scale(), None, "the choice ends with its guard");
         set(true);
         engine::set_scale(3);
         {

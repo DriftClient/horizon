@@ -575,6 +575,18 @@ impl HudBatch {
         color: u32,
         plate: Option<NameTagPlate>,
     ) -> usize {
+        self.name_tag_shaded(atlas, text, y, color, false, plate)
+    }
+    /// [`Self::name_tag`], whose words may cast a shadow: then their `depth` keeps the two apart.
+    pub fn name_tag_shaded(
+        &mut self,
+        atlas: &HudAtlas,
+        text: &crate::text::Text,
+        y: f32,
+        color: u32,
+        shadow: bool,
+        plate: Option<NameTagPlate>,
+    ) -> usize {
         let x = -atlas.font.width_text(text) / 2.0;
         let start = self.vertices.len();
         let advance = self.styled_text(
@@ -583,32 +595,88 @@ impl HudBatch {
             x,
             y,
             color,
-            false,
-            false,
+            shadow,
+            shadow,
             None,
             atlas.text_shaders.has_world(),
         );
-        let Some(plate) = plate.filter(|plate| plate.colour >> 24 != 0) else {
+        let edged = |plate: &NameTagPlate| plate.edge.0 >> 24 != 0 && plate.edge.1 > 0.0;
+        let Some(plate) = plate.filter(|plate| plate.colour >> 24 != 0 || edged(plate)) else {
             return 0;
         };
         // PreparedTextBuilder.markBackground: one pixel round the advances,
         // from a pixel above the line to 9 below its top.
         let glyphs = self.vertices.split_off(start);
         let [across, up] = plate.pad.map(|pad| pad.max(0.0));
-        self.text_plate(
-            atlas,
-            [
-                x - 1.0 - across,
-                y - 1.0 - up,
-                advance + 1.0 + across * 2.0,
-                10.0 + up * 2.0,
-            ],
-            plate.colour,
-            plate.round,
-        );
+        let rect = [
+            x - 1.0 - across,
+            y - 1.0 - up,
+            advance + 1.0 + across * 2.0,
+            10.0 + up * 2.0,
+        ];
+        if edged(&plate) {
+            self.text_edge(atlas, rect, plate.edge, plate.round);
+        }
+        if plate.colour >> 24 != 0 {
+            self.text_plate(atlas, rect, plate.colour, plate.round);
+        }
         let behind = self.vertices.len() - start;
         self.vertices.extend(glyphs);
         behind
+    }
+
+    /// The line around a [`NameTagPlate`], outside of it: a clear plate shows no more of it.
+    fn text_edge(
+        &mut self,
+        atlas: &HudAtlas,
+        [x, y, w, h]: [f32; 4],
+        (color, wide): (u32, f32),
+        round: f32,
+    ) {
+        let round = round.min(w / 2.0).min(h / 2.0);
+        let (all_w, all_h) = (w + wide * 2.0, h + wide * 2.0);
+        if round < 0.5 {
+            for rect in [
+                [x - wide, y - wide, all_w, wide],
+                [x - wide, y + h, all_w, wide],
+                [x - wide, y, wide, h],
+                [x + w, y, wide, h],
+            ] {
+                self.text_background(atlas, rect, color);
+            }
+            return;
+        }
+        // How far a round corner cuts into the row at `at` of a shape so `tall`.
+        let cut = |at: f32, tall: f32, round: f32| {
+            let away = (round - at.min(tall - at)).max(0.0);
+            round - (round * round - away * away).max(0.0).sqrt()
+        };
+        // Rows no taller than half a pixel, and none across the plate's own first or last line.
+        let mut row = |top: f32, height: f32| {
+            let middle = top + height / 2.0;
+            let outer = cut(middle, all_h, round + wide);
+            let left = x - wide + outer;
+            let inside = middle - wide;
+            if inside <= 0.0 || inside >= h {
+                let rect = [left, y - wide + top, all_w - outer * 2.0, height];
+                self.text_background(atlas, rect, color);
+                return;
+            }
+            // The plate is cut in whole rows; meet it where it is.
+            let inner = cut(inside.floor() + 0.5, h, round);
+            let long = x + inner - left;
+            if long > 0.0 {
+                self.text_background(atlas, [left, y - wide + top, long, height], color);
+                let right = x + w - inner;
+                self.text_background(atlas, [right, y - wide + top, long, height], color);
+            }
+        };
+        for (start, tall) in [(0.0, wide), (wide, h), (wide + h, wide)] {
+            let rows = (tall / 0.5).ceil().max(1.0);
+            for n in 0..rows as usize {
+                row(start + tall * n as f32 / rows, tall / rows);
+            }
+        }
     }
 
     /// A [`NameTagPlate`]'s rectangle: one quad, or a band of them where the
@@ -654,6 +722,8 @@ pub struct NameTagPlate {
     pub round: f32,
     /// Extra room around the words in GUI pixels: across, then up and down.
     pub pad: [f32; 2],
+    /// A line around it: its colour, alpha included, and its width in GUI pixels.
+    pub edge: (u32, f32),
 }
 
 impl NameTagPlate {
@@ -662,6 +732,7 @@ impl NameTagPlate {
         colour: 0x3F00_0000,
         round: 0.0,
         pad: [0.0, 0.0],
+        edge: (0, 0.0),
     };
 }
 

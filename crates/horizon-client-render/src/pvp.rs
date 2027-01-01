@@ -360,6 +360,8 @@ pub struct Crosshair {
     pub pack_size: u8,
     /// Allow the pack sprite or inverted ink to blend against the world.
     pub invert: bool,
+    /// Shown in third person as well.
+    pub third_person: bool,
 }
 pub const SIZES: (u8, u8) = (1, 12);
 pub const GAPS: (u8, u8) = (0, 8);
@@ -380,6 +382,7 @@ impl Default for Crosshair {
             pack: false,
             pack_size: 15,
             invert: true,
+            third_person: false,
         }
     }
 }
@@ -589,6 +592,8 @@ pub struct Hit {
     pub colour: Colour,
     /// How much of the colour covers the entity, in percent.
     pub opacity: u8,
+    /// Worn armour flashes too.
+    pub armour: bool,
 }
 pub const HIT_OPACITIES: (u8, u8) = (0, 100);
 impl Default for Hit {
@@ -597,6 +602,7 @@ impl Default for Hit {
             custom: false,
             colour: Colour::Red,
             opacity: 30,
+            armour: false,
         }
     }
 }
@@ -671,6 +677,7 @@ impl Pvp {
         look.frame.picture.contrast = part(p.contrast);
         look.frame.picture.warmth = f32::from(p.warmth) / 100.0;
         look.frame.hurt_texel = self.hit.texel();
+        look.frame.hurt_armor = self.hit.custom && self.hit.armour;
         look.frame.glint = t.glint_texel();
         look.shield_size = t.shield_size;
         look.totem_scale = f32::from(t.totem_size) / 100.0;
@@ -1314,6 +1321,7 @@ impl Pvp {
             "crosshairPack" => c.pack = flag(value, c.pack),
             "crosshairPackSize" => c.pack_size = num(value, (5, 63), c.pack_size),
             "crosshairInvert" => c.invert = flag(value, c.invert),
+            "crosshairThirdPerson" => c.third_person = flag(value, c.third_person),
             "crosshairPassive" => {
                 c.passive = match value {
                     "off" => None,
@@ -1337,6 +1345,7 @@ impl Pvp {
                 }
             }
             "hitColour" => h.colour = Colour::parse(value).unwrap_or(h.colour),
+            "hitArmour" => h.armour = flag(value, h.armour),
             "hitOpacity" => h.opacity = num(value, HIT_OPACITIES, h.opacity),
             "hitboxEyeLine" => b.eye_line = flag(value, b.eye_line),
             "hitboxLookLine" => b.look_line = flag(value, b.look_line),
@@ -1488,7 +1497,7 @@ impl Pvp {
         let c = &self.crosshair;
         let _ = write!(
             out,
-            "crosshair:{}\ncrosshairShape:{}\ncrosshairSize:{}\ncrosshairGap:{}\ncrosshairThickness:{}\ncrosshairColour:{}\ncrosshairOutline:{}\ncrosshairDot:{}\ncrosshairHover:{}\ncrosshairPassive:{}\ncrosshairPack:{}\ncrosshairPackSize:{}\ncrosshairInvert:{}\n",
+            "crosshair:{}\ncrosshairShape:{}\ncrosshairSize:{}\ncrosshairGap:{}\ncrosshairThickness:{}\ncrosshairColour:{}\ncrosshairOutline:{}\ncrosshairDot:{}\ncrosshairHover:{}\ncrosshairPassive:{}\ncrosshairPack:{}\ncrosshairPackSize:{}\ncrosshairInvert:{}\ncrosshairThirdPerson:{}\n",
             c.custom,
             c.shape.name(),
             c.size,
@@ -1502,11 +1511,12 @@ impl Pvp {
             c.pack,
             c.pack_size,
             c.invert,
+            c.third_person,
         );
         let (o, h) = (&self.outline, &self.hit);
         let _ = write!(
             out,
-            "outline:{}\noutlineLines:{}\noutlineColour:{}\noutlineOpacity:{}\noutlineThickness:{}\noutlineFill:{}\nhit:{}\nhitColour:{}\nhitOpacity:{}\n",
+            "outline:{}\noutlineLines:{}\noutlineColour:{}\noutlineOpacity:{}\noutlineThickness:{}\noutlineFill:{}\nhit:{}\nhitColour:{}\nhitOpacity:{}\nhitArmour:{}\n",
             o.custom,
             o.lines,
             o.colour,
@@ -1516,6 +1526,7 @@ impl Pvp {
             h.custom,
             h.colour,
             h.opacity,
+            h.armour,
         );
         let b = &self.hitboxes;
         let _ = write!(

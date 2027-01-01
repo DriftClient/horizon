@@ -277,6 +277,7 @@ fn italic_root(c: &Comp) -> Comp {
 }
 
 /// Full-width player mark, independent of server fonts and text components.
+pub use horizon_hooks::badges::Spot;
 pub const PLAYER_BADGE: &str = "drift/badge";
 pub const BADGE_WIDTH: i32 = 12;
 pub const BADGE_HEIGHT: i32 = 8;
@@ -585,7 +586,7 @@ impl std::fmt::Debug for LayoutCache {
     }
 }
 struct Entry {
-    badge: bool,
+    badge: Spot,
     name_width: i32,
     name: Text,
     score: i32,
@@ -783,9 +784,10 @@ impl TabList {
         let mut max_score = 0;
         let mut entries = Vec::with_capacity(players.len());
         for (p, (name, number)) in players.iter().zip(texts.rows) {
-            let badge = horizon_hooks::badges::is_drift_player(p.uuid);
+            let badge = horizon_hooks::badges::in_list(p.uuid);
+            let marked = badge != Spot::Hidden;
             let name_width = width(&name);
-            max_name = max_name.max(name_width + if badge { BADGE_ADVANCE } else { 0 });
+            max_name = max_name.max(name_width + if marked { BADGE_ADVANCE } else { 0 });
             let mut entry = Entry {
                 badge,
                 name_width,
@@ -910,7 +912,7 @@ impl TabList {
             }
             // Keep the score and ping anchored to the row. Only a marked name
             // advances past the sprite, even when a different row sets the width.
-            let name_x = if entry.badge {
+            let name_x = if entry.badge == Spot::Before {
                 out.push(sprite(PLAYER_BADGE, xo, yo, BADGE_WIDTH, BADGE_HEIGHT));
                 xo + BADGE_ADVANCE
             } else {
@@ -919,7 +921,11 @@ impl TabList {
             // The score starts after max_name. In a crowded list only the ping
             // can be closer than that, even with a wide hearts objective.
             let available = (slot_width - head - latency_width - BADGE_ADVANCE).max(1);
-            let fit = entry.badge && entry.name_width > available;
+            let fit = entry.badge != Spot::Hidden && entry.name_width > available;
+            if entry.badge == Spot::After {
+                let x = xo + entry.name_width.min(available) + BADGE_ADVANCE - BADGE_WIDTH;
+                out.push(sprite(PLAYER_BADGE, x, yo, BADGE_WIDTH, BADGE_HEIGHT));
+            }
             if fit {
                 let scale = available as f32 / entry.name_width as f32;
                 out.push(GuiDraw::Push(vec![
@@ -1109,6 +1115,12 @@ impl TabList {
 mod tests {
     use super::*;
 
+    /// Badges belong to the whole process: a test that switches them or counts layouts holds this.
+    fn badges() -> std::sync::MutexGuard<'static, ()> {
+        static BADGES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        BADGES.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn the_list_is_narrated_once_as_it_comes_up_with_its_names_in_order() {
         let board = Scoreboard::default();
@@ -1126,6 +1138,7 @@ mod tests {
     /// Replaced texts are what the columns are measured from, and a new answer lays out again.
     #[test]
     fn replaced_texts_size_the_list_and_a_new_answer_lays_it_out_again() {
+        let _badges = badges();
         let font = Font::metrics(&horizon_assets::resource_source::ResourceSource::directory(
             std::path::PathBuf::from("missing-tab-test-resources"),
         ));
@@ -1165,6 +1178,7 @@ mod tests {
 
     #[test]
     fn only_verified_rows_offset_their_rank_and_keep_the_badge_on_narrow_screens() {
+        let _badges = badges();
         let font = Font::metrics(&horizon_assets::resource_source::ResourceSource::directory(
             std::path::PathBuf::from("missing-tab-test-resources"),
         ));
@@ -1253,13 +1267,29 @@ mod tests {
             }
             assert_eq!(marks, 1);
         }
-        horizon_hooks::badges::configure(false, false, "");
         inputs.screen_width = 400;
+        horizon_hooks::badges::place(Spot::Before, Spot::After);
+        let behind = list.layout(&inputs, &font);
+        // The badge widens the centred column, and no name makes room on its left.
+        let shifted: Vec<_> = (before.iter())
+            .map(|(x, name)| (x - BADGE_ADVANCE / 2, name.clone()))
+            .collect();
+        assert_eq!(names(&behind), shifted);
+        let at = shifted[0].0 + font.width_text(&shifted[0].1) as i32 + 2;
+        assert!(behind.iter().any(
+            |d| matches!(d, GuiDraw::Sprite { sprite, x, .. } if sprite == PLAYER_BADGE && *x == at)
+        ));
+        horizon_hooks::badges::place(Spot::Before, Spot::Hidden);
+        assert_eq!(horizon_hooks::badges::in_tag(987654), Spot::Before);
+        assert_eq!(list.layout(&inputs, &font), original);
+        horizon_hooks::badges::place(Spot::Before, Spot::Before);
+        horizon_hooks::badges::configure(false, false, "");
         assert_eq!(list.layout(&inputs, &font), original);
     }
 
     #[test]
     fn cached_tab_layout_matches_rebuilt_layout_and_animated_health() {
+        let _badges = badges();
         let font = Font::metrics(&horizon_assets::resource_source::ResourceSource::directory(
             std::path::PathBuf::from("missing-tab-test-resources"),
         ));
@@ -1357,6 +1387,7 @@ mod tests {
     /// the rest of the scoreboard (#29354).
     #[test]
     fn only_what_the_list_draws_of_the_scoreboard_lays_it_out_again() {
+        let _badges = badges();
         let font = Font::metrics(&horizon_assets::resource_source::ResourceSource::directory(
             std::path::PathBuf::from("missing-tab-test-resources"),
         ));

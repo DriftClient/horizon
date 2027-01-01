@@ -102,7 +102,7 @@ fn title(c: &Value, w: i32, h: i32, atlas: &HudAtlas) -> Vec<GuiDraw> {
     let partial = float(c, "partial", 0.0);
     let bg = background(c);
     let mut out = t.overlay_message(w, h, partial, &atlas.font, bg);
-    out.extend(t.title(w, h, partial, &atlas.font, bg));
+    out.extend(t.title(w, h, partial, &atlas.font, bg, 0.0));
     out
 }
 

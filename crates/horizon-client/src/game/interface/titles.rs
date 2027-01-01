@@ -10,6 +10,11 @@ use horizon_client::{
     text::{self, Text},
 };
 
+/// What an executable above the engine calls it, for [`horizon_hooks::hud::LayerLook::sample`].
+fn stand_in(words: &str) -> Text {
+    Text::literal(horizon_client::lang::get_or(words, words))
+}
+
 impl Game<'_> {
     /// `ServerPlayer.sendOverlayMessage`: the steady player sees it on this
     /// game's HUD; a server client receives it as a packet.
@@ -32,7 +37,15 @@ impl Game<'_> {
         let partial = self.clock.fraction() as f32;
         let background = self.settings.text_background(0.0);
         let font = &self.gui.atlas.font;
-        let replaced = self.replaced_overlay_message();
+        let sample = (self.titles.overlay.is_none() || self.titles.overlay_time <= 0)
+            && self.hud_layer_look.is_some_and(|look| look.sample);
+        let replaced = if sample {
+            let mut titles = Titles::default();
+            titles.set_overlay(stand_in("Action bar"), false);
+            Some(titles)
+        } else {
+            self.replaced_overlay_message()
+        };
         let titles = replaced.as_ref().unwrap_or(&self.titles);
         let mut draws = titles.overlay_message(w, h, partial, font, background);
         if let Some(look) = &self.hud_layer_look {
@@ -46,9 +59,25 @@ impl Game<'_> {
         let partial = self.clock.fraction() as f32;
         let background = self.settings.text_background(0.0);
         let font = &self.gui.atlas.font;
-        let replaced = self.replaced_title();
+        let look = self.hud_layer_look;
+        let sample = (self.titles.title.is_none() || self.titles.time <= 0)
+            && look.is_some_and(|look| look.sample);
+        let replaced = if sample {
+            let mut titles = Titles {
+                subtitle: Some(stand_in("Subtitle")),
+                ..Titles::default()
+            };
+            titles.set_title(stand_in("Title"));
+            // Past its fading in.
+            titles.time = titles.stay;
+            Some(titles)
+        } else {
+            self.replaced_title()
+        };
         let titles = replaced.as_ref().unwrap_or(&self.titles);
-        let mut draws = titles.title(w, h, partial, font, background);
+        let gap = look.map_or(0.0, |look| look.gap);
+        let gap = if gap.is_finite() { gap.clamp(-64.0, 256.0) } else { 0.0 };
+        let mut draws = titles.title(w, h, partial, font, background, gap);
         if let Some(look) = &self.hud_layer_look {
             hud_overlays::restyle(&mut draws, look);
         }

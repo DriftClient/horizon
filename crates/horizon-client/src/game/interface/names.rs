@@ -12,7 +12,7 @@ use horizon_client::{
     text::Text,
 };
 use horizon_core::geometry::Vec3;
-use horizon_gameplay::names::{self as gp, NameTagLook, NamesHost};
+use horizon_gameplay::names::{self as gp, NameTagLook, NameTagWords, NamesHost};
 
 pub(super) use horizon_gameplay::names::{Marks, NameTagLayouts, TagStyle};
 #[cfg(test)]
@@ -147,7 +147,7 @@ impl NamesHost for Game<'_> {
         } else {
             self.remote_player_uuid(m.id)
         };
-        marks.badge = id.is_some_and(horizon_hooks::badges::is_drift_player);
+        marks.badge = id.map_or(horizon_hooks::badges::Spot::Hidden, horizon_hooks::badges::in_tag);
         marks
     }
     fn native_render_name_tag(
@@ -218,7 +218,23 @@ impl NamesHost for Game<'_> {
             } else {
                 1.0
             },
+            words: NameTagWords {
+                ink: look.ink,
+                shadow: look.shadow,
+                letters: look.letters,
+            },
+            plain: look.plain,
+            lift: if look.lift.is_finite() {
+                look.lift.clamp(-32.0, 64.0)
+            } else {
+                0.0
+            },
             plate: look.background.then_some(NameTagPlate {
+                edge: if look.edge.1.is_finite() {
+                    (look.edge.0, look.edge.1.clamp(0.0, 4.0))
+                } else {
+                    (0, 0.0)
+                },
                 colour: look.plate,
                 round: if look.round.is_finite() {
                     look.round.clamp(0.0, 32.0)

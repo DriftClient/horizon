@@ -11,6 +11,7 @@ chrono = { version = "0.4.42", default-features = false, features = ["clock", "s
 glam = "0.30"
 horizon-assets = { path = "../horizon-assets" }
 horizon-client-core = { path = "../horizon-client-core" }
+horizon-hooks = { path = "../horizon-hooks" }
 horizon-client-lib = { path = "../horizon-client-lib", default-features = false }
 horizon-command = { path = "../horizon-command" }
 horizon-core = { path = "../horizon-core" }

@@ -276,6 +276,26 @@ fn the_glint_colour_reaches_the_shaders_as_rgb_bytes() {
 }
 
 #[test]
+fn armour_flash_and_third_person_crosshair_are_kept_and_off_at_first() {
+    let mut pvp = Pvp::default();
+    assert!(!pvp.hit.armour && !pvp.crosshair.third_person);
+    assert!(pvp.parse_line("hitArmour", "true") && pvp.parse_line("crosshairThirdPerson", "true"));
+    assert!(
+        !pvp.look().frame.hurt_armor,
+        "only with a hit colour of one's own"
+    );
+    pvp.hit.custom = true;
+    assert!(pvp.look().frame.hurt_armor);
+    let mut saved = String::new();
+    pvp.serialize(&mut saved);
+    let mut read = Pvp::default();
+    for (key, value) in saved.lines().filter_map(|line| line.split_once(':')) {
+        read.parse_line(key, value);
+    }
+    assert!(read.hit.armour && read.crosshair.third_person);
+}
+
+#[test]
 fn outline_and_hit_colours_default_to_vanillas() {
     // Turned on with their first settings, they give vanilla's colours: the outline's
     // 0x66000000 (LevelRenderer) and OverlayTexture's hurt texel 0xB2FF0000.
@@ -300,6 +320,7 @@ fn outline_and_hit_colours_default_to_vanillas() {
         custom: true,
         colour: Colour::Cyan,
         opacity: 100,
+        armour: false,
     };
     assert_eq!(cyan.texel().to_le_bytes(), [0x40, 0xFF, 0xFF, 0]);
     let mut p = Pvp::default();

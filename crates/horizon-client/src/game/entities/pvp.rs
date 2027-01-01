@@ -103,6 +103,11 @@ impl Game<'_> {
     pub(in crate::game) fn custom_crosshair(&self) -> bool {
         self.pvp_options().crosshair.custom
     }
+    /// Whether the player wants their crosshair in third person, where vanilla has none.
+    pub(in crate::game) fn crosshair_in_third_person(&self) -> bool {
+        let crosshair = self.pvp_options().crosshair;
+        crosshair.custom && crosshair.third_person
+    }
     fn crosshair_tint(&self) -> Option<Colour> {
         let c = self.settings.extras.pvp.crosshair;
         if (c.hover.is_none() && c.passive.is_none()) || self.crosshair_living() != Some(true) {

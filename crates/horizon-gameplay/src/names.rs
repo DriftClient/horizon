@@ -48,6 +48,7 @@ pub struct NameTagLayouts {
 pub(crate) struct NameTagLine {
     text: Text,
     alpha: u32,
+    words: NameTagWords,
     plate: Option<NameTagPlate>,
     y: f32,
     behind: usize,
@@ -79,10 +80,11 @@ impl NameTagLayouts {
         text: &Text,
         y: f32,
         alpha: u32,
+        words: NameTagWords,
         plate: Option<NameTagPlate>,
     ) -> usize {
         const MAX_LINES: usize = 2048;
-        const MAX_VERTICES: usize = 512;
+        const MAX_VERTICES: usize = 1024;
         let slot = self.next;
         self.next += 1;
         let stable =
@@ -94,13 +96,14 @@ impl NameTagLayouts {
             && let Some(Some(line)) = self.lines.get(slot)
             && line.text == *text
             && line.alpha == alpha
+            && line.words == words
             && line.plate == plate
             && line.y == y
         {
             batch.vertices.extend_from_slice(&line.vertices);
             return line.behind;
         }
-        let behind = batch.name_tag(atlas, text, y, alpha << 24 | 0xFF_FFFF, plate);
+        let behind = words.draw(batch, atlas, text, y, alpha, plate);
         if slot < MAX_LINES {
             if self.lines.len() <= slot {
                 self.lines.resize_with(slot + 1, || None);
@@ -109,6 +112,7 @@ impl NameTagLayouts {
                 (stable && batch.vertices.len() <= MAX_VERTICES).then(|| NameTagLine {
                     text: text.clone(),
                     alpha,
+                    words,
                     plate,
                     y,
                     behind,
@@ -135,7 +139,9 @@ pub struct NameTag {
 /// Horizon) and a name tag style.
 #[derive(Clone, Copy, Default)]
 pub struct Marks {
-    pub badge: bool,
+    pub badge: horizon_client::tab_list::Spot,
+    /// How far the plate reaches past the words on either side, in pixels, for what stands beside it.
+    pub room: f32,
     pub mark: Option<Mark>,
     pub style: Option<TagStyle>,
     /// How high the cosmetics drawn on their body get above the neck, in model pixels: the tag
@@ -162,6 +168,46 @@ pub struct NameTagLook {
     pub scale: f32,
     /// What their words stand on; `None` leaves it off.
     pub plate: Option<NameTagPlate>,
+    pub words: NameTagWords,
+    /// Words keep none of the colours a server gave them.
+    pub plain: bool,
+    /// How much higher they hang, in pixels at vanilla's size.
+    pub lift: f32,
+}
+
+/// How a name tag's words are written.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NameTagWords {
+    /// The colour of those without one, `0xRRGGBB`.
+    pub ink: u32,
+    pub shadow: bool,
+    /// By the registered letter maker, or not; `None` follows the rest of the game.
+    pub letters: Option<bool>,
+}
+
+impl Default for NameTagWords {
+    fn default() -> Self {
+        Self {
+            ink: 0xFF_FFFF,
+            shadow: false,
+            letters: None,
+        }
+    }
+}
+
+impl NameTagWords {
+    pub(crate) fn draw(
+        self,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        text: &Text,
+        y: f32,
+        alpha: u32,
+        plate: Option<NameTagPlate>,
+    ) -> usize {
+        let ink = horizon_client::hud_layout::abgr(alpha << 24 | self.ink & 0xFF_FFFF);
+        batch.name_tag_shaded(atlas, text, y, ink, self.shadow, plate)
+    }
 }
 
 impl Default for NameTagLook {
@@ -170,6 +216,9 @@ impl Default for NameTagLook {
             shown: true,
             scale: 1.0,
             plate: Some(NameTagPlate::VANILLA),
+            words: NameTagWords::default(),
+            plain: false,
+            lift: 0.0,
         }
     }
 }

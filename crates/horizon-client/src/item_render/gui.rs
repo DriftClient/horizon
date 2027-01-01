@@ -1246,7 +1246,7 @@ mod tests {
 
     #[test]
     fn drawn_key_keeps_its_baked_model_alive() {
-        let sprites = HashMap::new();
+        let sprites = crate::hud::SpriteMap::default();
         let baked = test_baked_quad_model("minecraft:item/apple", 0, 0.0);
         let weak = Arc::downgrade(&baked);
         let state = test_state(vec![test_layer(

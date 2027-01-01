@@ -2961,6 +2961,7 @@ dependencies = [
  "horizon-command",
  "horizon-core",
  "horizon-engine-slots",
+ "horizon-hooks",
  "horizon-items",
  "horizon-mod-package",
  "horizon-mod-runtime",

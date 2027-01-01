@@ -600,10 +600,7 @@ impl Paint {
             color: self.color,
             light: self.light,
             overlay: self.overlay,
-            glint: u32::from(matches!(
-                self.overlay,
-                super::render::ARMOR_GLINT | super::render::ARMOR_GLINT_ONLY
-            )),
+            glint: u32::from(super::render::glints_on_armor(self.overlay)),
             mode: SkinJob::MODEL,
             cull,
             spare: 0,

@@ -347,6 +347,30 @@ pub fn armor_glint_overlays(foil: bool, has_trim: bool) -> (u32, u32) {
     )
 }
 
+/// The overlay of an armour layer on `m`: vanilla's, or the hurt flash of its wearer over it where
+/// the look asks for that ([`horizon_hooks::look::Frame::hurt_armor`]).
+pub fn armor_overlay(m: &Mob, overlay: u32) -> u32 {
+    if !horizon_hooks::look::engine::get().frame.hurt_armor || !red_overlay(m) {
+        return overlay;
+    }
+    flashed(overlay)
+}
+/// An armour layer's overlay with the hurt flash; what isn't drawn in colour has none.
+fn flashed(overlay: u32) -> u32 {
+    match overlay {
+        0 => 1,
+        ARMOR_GLINT => crate::overlay::HURT_ARMOR_GLINT,
+        other => other,
+    }
+}
+/// Whether an overlay samples the armour glint at the model's own UV.
+pub fn glints_on_armor(overlay: u32) -> bool {
+    matches!(
+        overlay,
+        ARMOR_GLINT | ARMOR_GLINT_ONLY | crate::overlay::HURT_ARMOR_GLINT
+    )
+}
+
 /// `RenderTypes.breezeWind`: the texture of the breeze's wind layer scrolls
 /// by 0.02 of the texture per tick.
 pub const BREEZE_WIND_SCROLL: f32 = 0.02;
@@ -561,7 +585,7 @@ fn draw_normals(
                 let pos = m.transform_point3(glam::Vec3::new(v[0], v[1], v[2]) / 16.0);
                 // The armour glint scrolls the layer's model UV in the shader;
                 // the item path already passed its transformed UV.
-                let glint_uv = if matches!(overlay, ARMOR_GLINT | ARMOR_GLINT_ONLY) {
+                let glint_uv = if glints_on_armor(overlay) {
                     [v[3], v[4]]
                 } else if core {
                     // Its signed V tags the source rect for the resource-pack model

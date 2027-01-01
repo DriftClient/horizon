@@ -96,7 +96,15 @@ fn tag_bytes(
     let plate = background.then_some(NameTagPlate::VANILLA);
     cache.begin_frame(atlas);
     let mut batch = HudBatch::scratch([1, 1]);
-    let behind = cache.name_tag(&mut batch, atlas, text, 0.0, alpha, plate);
+    let behind = cache.name_tag(
+        &mut batch,
+        atlas,
+        text,
+        0.0,
+        alpha,
+        NameTagWords::default(),
+        plate,
+    );
     cache.end_frame();
     let mut fresh = HudBatch::scratch([1, 1]);
     assert_eq!(
@@ -146,7 +154,15 @@ fn obfuscated_tag_glyphs_keep_animating_after_cache_warmup() {
         cache.begin_frame(&atlas);
         atlas.font.reseed(seed);
         let mut batch = HudBatch::scratch([1, 1]);
-        cache.name_tag(&mut batch, &atlas, &text, 0.0, 255, None);
+        cache.name_tag(
+            &mut batch,
+            &atlas,
+            &text,
+            0.0,
+            255,
+            NameTagWords::default(),
+            None,
+        );
         cache.end_frame();
         let bytes = bytemuck::cast_slice::<_, u8>(&batch.vertices).to_vec();
         atlas.font.reseed(seed);
@@ -431,5 +447,68 @@ fn tags_face_the_eye_and_not_the_body() {
     assert_eq!(
         view_rotation(body, Some((1.0, 2.0)), Some((70.0, -5.0)), true),
         (1.0, 2.0)
+    );
+}
+
+/// A border stands outside the plate, and a clear plate leaves the border alone.
+#[test]
+fn a_tags_border_surrounds_its_plate() {
+    let atlas = tag_font();
+    let text = Text::literal("ab");
+    let bounds = |plate: NameTagPlate| {
+        let mut batch = HudBatch::scratch([1, 1]);
+        let behind = batch.name_tag(&atlas, &text, 0.0, u32::MAX, Some(plate));
+        let spots = batch.vertices[..behind].iter().map(|v| v.pos);
+        spots.fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, [x, y]| {
+            [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]
+        })
+    };
+    for round in [0.0, 4.0] {
+        let plain = NameTagPlate {
+            round,
+            ..NameTagPlate::VANILLA
+        };
+        let edged = NameTagPlate {
+            edge: (0xFFFF_FFFF, 2.0),
+            ..plain
+        };
+        let (inner, outer) = (bounds(plain), bounds(edged));
+        for (n, out) in [-2.0, -2.0, 2.0, 2.0].into_iter().enumerate() {
+            assert!(
+                (outer[n] - inner[n] - out).abs() < 0.01,
+                "{round}: {inner:?} {outer:?}"
+            );
+        }
+        assert_eq!(bounds(NameTagPlate { colour: 0, ..edged }), outer);
+    }
+}
+
+/// A cached tag is written anew when its words change, not only its text.
+#[test]
+fn a_cached_tag_follows_its_ink_and_shadow() {
+    let atlas = tag_font();
+    let text = Text::literal("ab");
+    let mut cache = NameTagLayouts::default();
+    let mut drawn = |words: NameTagWords| {
+        cache.begin_frame(&atlas);
+        let mut batch = HudBatch::scratch([1, 1]);
+        cache.name_tag(&mut batch, &atlas, &text, 0.0, 255, words, None);
+        cache.end_frame();
+        (batch.vertices.len(), batch.vertices.last().unwrap().color)
+    };
+    let (plain, white) = drawn(NameTagWords::default());
+    let red = NameTagWords {
+        ink: 0xFF_0000,
+        ..NameTagWords::default()
+    };
+    assert_eq!(white, u32::MAX);
+    assert_eq!(drawn(red), (plain, 0xFF00_00FF), "packed as ABGR");
+    assert_eq!(
+        drawn(NameTagWords {
+            shadow: true,
+            ..red
+        })
+        .0,
+        plain * 2
     );
 }

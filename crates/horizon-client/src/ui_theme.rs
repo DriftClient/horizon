@@ -1396,6 +1396,7 @@ mod tests {
         let text = color::hex(0xF3F4F8, 255);
         let track = color::hex(0x282838, 255);
         let pill = color::hex(0x5A57FF, 255);
+        let log = color::hex(0x9BA1A6, 255);
         for (size, scale) in [
             ([1280, 720], 1),
             ([1280, 720], 2),
@@ -1417,7 +1418,7 @@ mod tests {
                 draw_clean_boot_at(&atlas, &mut batch, elapsed);
                 let (bw, bh) = (batch.width, batch.height);
                 assert_eq!(bounds(&batch, bg), Some((0.0, 0.0, bw, bh)));
-                assert_eq!(bounds(&batch, BOOT_LOG), None);
+                assert_eq!(bounds(&batch, log), None, "no lines of the log");
 
                 let (tx0, ty0, tx1, ty1) = bounds(&batch, text).expect("title quads");
                 let (rx0, ry0, rx1, ry1) = bounds(&batch, track).expect("track quads");

@@ -692,7 +692,12 @@ pub(super) fn render_visible_with_packs(
     // The worn armour's layers (and their emissive overlays, full bright).
     for (part, uv, color, layer_overlay, glows) in extra {
         let light = if *glows { FULL_BRIGHT } else { light };
-        draw(part, base, &poses, *uv, *color, light, *layer_overlay, out);
+        let layer_overlay = if *glows {
+            *layer_overlay
+        } else {
+            armor_overlay(m, *layer_overlay)
+        };
+        draw(part, base, &poses, *uv, *color, light, layer_overlay, out);
     }
     // One Poses refilled for every layer (armour draws up to seven): it keeps
     // its maps' capacity. Only borrow from the pool when this mob actually has layers or swirl.
@@ -868,6 +873,11 @@ pub(super) fn render_visible_with_packs(
         if matches!(overlay, ARMOR_GLINT | ARMOR_GLINT_ONLY) {
             foil_slot = layer.worn;
         }
+        let overlay = if armor_slot(&layer.model).is_some() {
+            armor_overlay(m, overlay)
+        } else {
+            overlay
+        };
         // The `.jem`'s bones with a texture of their own draw in it on the layer the file is
         // for, and not at all on an overlay that keeps its own texture over the model (EMF
         // leaves them out of the layers drawn over the main model).

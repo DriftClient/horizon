@@ -142,6 +142,11 @@ pub struct LayerLook {
     pub shadow: Option<bool>,
     /// The scores of the sidebar; in the player list, the latency as a number.
     pub numbers: bool,
+    /// Extra room between the title and the subtitle in GUI pixels, before the layer's scale.
+    pub gap: f32,
+    /// Draw a stand-in while the title or the action bar has nothing to show, so that it can be
+    /// placed and styled.
+    pub sample: bool,
 }
 
 /// A bar of the boss bars, where the game has it.
@@ -173,6 +178,18 @@ pub struct NameTags {
     pub pad: [f32; 2],
     /// The player's own as well, in third person.
     pub own: bool,
+    /// Whether the registered letter maker writes them; `None` follows the rest of the game.
+    pub letters: Option<bool>,
+    /// The words cast a shadow.
+    pub shadow: bool,
+    /// The colour of words that have none of their own, `0xRRGGBB`.
+    pub ink: u32,
+    /// Draw every word in [`Self::ink`], whatever colour a server gave it.
+    pub plain: bool,
+    /// A line around the plate: its colour, alpha included, and its width in GUI pixels.
+    pub edge: (u32, f32),
+    /// How much higher they hang, in GUI pixels at the game's size.
+    pub lift: f32,
 }
 
 impl Default for NameTags {
@@ -185,6 +202,12 @@ impl Default for NameTags {
             round: 0.0,
             pad: [0.0, 0.0],
             own: false,
+            letters: None,
+            shadow: false,
+            ink: 0xFF_FFFF,
+            plain: false,
+            edge: (0, 0.0),
+            lift: 0.0,
         }
     }
 }

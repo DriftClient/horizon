@@ -106,10 +106,7 @@ pub fn render_model(
                     color: 0xFFFF_FFFF,
                     light,
                     // The armour glint scrolls the model UV in the shader.
-                    glint_uv: if matches!(
-                        overlay,
-                        super::render::ARMOR_GLINT | super::render::ARMOR_GLINT_ONLY
-                    ) {
+                    glint_uv: if super::render::glints_on_armor(overlay) {
                         [v[3], v[4]]
                     } else {
                         [0.0, 0.0]

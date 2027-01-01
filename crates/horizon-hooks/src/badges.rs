@@ -1,9 +1,11 @@
 //! Verified online Drift players shown with the Drift badge before their usernames.
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, RwLock};
 
 static SHOW: AtomicBool = AtomicBool::new(false);
+static TAGS: AtomicU8 = AtomicU8::new(Spot::Before as u8);
+static LIST: AtomicU8 = AtomicU8::new(Spot::Before as u8);
 static VISIBLE: AtomicBool = AtomicBool::new(false);
 static HAS_ONLINE: AtomicBool = AtomicBool::new(false);
 static EPOCH: AtomicU64 = AtomicU64::new(0);
@@ -11,6 +13,48 @@ static ONLINE_EPOCH: AtomicU64 = AtomicU64::new(0);
 static URL: OnceLock<Mutex<String>> = OnceLock::new();
 static ONLINE: OnceLock<RwLock<HashSet<u128>>> = OnceLock::new();
 static WATCHED: OnceLock<Mutex<Vec<u128>>> = OnceLock::new();
+
+/// Where a badge goes beside a name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Spot {
+    Hidden,
+    #[default]
+    Before,
+    After,
+}
+impl Spot {
+    fn of(value: u8) -> Self {
+        match value {
+            0 => Self::Hidden,
+            2 => Self::After,
+            _ => Self::Before,
+        }
+    }
+}
+
+/// Where badges go over heads and in the player list.
+pub fn place(tags: Spot, list: Spot) {
+    TAGS.store(tags as u8, Relaxed);
+    if LIST.swap(list as u8, Relaxed) != list as u8 {
+        ONLINE_EPOCH.fetch_add(1, Relaxed);
+    }
+}
+/// The badge of the player `uuid` over their head, if they have one and it is shown there.
+pub fn in_tag(uuid: u128) -> Spot {
+    shown(Spot::of(TAGS.load(Relaxed)), uuid)
+}
+/// The same in the player list.
+pub fn in_list(uuid: u128) -> Spot {
+    shown(Spot::of(LIST.load(Relaxed)), uuid)
+}
+fn shown(spot: Spot, uuid: u128) -> Spot {
+    if spot != Spot::Hidden && is_drift_player(uuid) {
+        spot
+    } else {
+        Spot::Hidden
+    }
+}
 
 /// Configured by the product library: whether to render badges, whether to broadcast this
 /// player's verified UUID, and the WebSocket URL (`wss://.../v1/ws`).
