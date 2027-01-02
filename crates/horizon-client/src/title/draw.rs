@@ -97,7 +97,8 @@ impl Title {
         cursor: (f32, f32),
     ) -> Vec<horizon_hooks::title::FrontButton> {
         preset_buttons::front_buttons(&self.buttons(w, h), |b| {
-            self.focused_button == Some(b.id) || crate::ui::hovered(cursor, b.x, b.y, b.w, b.h)
+            let focused = self.focused_button == Some(b.id) && self.clicked_button != Some(b.id);
+            focused || crate::ui::hovered(cursor, b.x, b.y, b.w, b.h)
         })
     }
 

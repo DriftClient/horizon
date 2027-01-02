@@ -661,6 +661,9 @@ pub struct Title {
     pub onboarding_finished: bool,
     /// Focused button id, for keyboard navigation.
     pub focused_button: Option<u8>,
+    /// The button a click gave the focus. A front draws focus like the pointer being there, so it
+    /// shows only once the keyboard moves it.
+    clicked_button: Option<u8>,
     /// CreateWorldScreen's Experiments screen, over Create New World.
     experiments: RefCell<Option<experiments::ExperimentsScreen>>,
     /// ConfirmExperimentalFeaturesScreen, over Create New World.
@@ -1439,6 +1442,7 @@ impl Title {
             rules: RefCell::new(None),
             onboarding_finished: false,
             focused_button: None,
+            clicked_button: None,
             experiments: RefCell::new(None),
             confirm_experiments: RefCell::new(None),
             preparing: false,
@@ -3321,7 +3325,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             .map(|b| b.id);
         // Buttons retain focus; clicking a multiplayer text field drops it.
         if hit.is_some() || matches!(&self.mode, Mode::Multiplayer(screen) if screen.has_fields()) {
-            self.focused_button = hit;
+            (self.focused_button, self.clicked_button) = (hit, hit);
         }
         if matches!(self.mode, Mode::CreateBuffet { .. }) {
             self.buffet_click(x, y, (w, h), hit);
@@ -4163,6 +4167,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     }
     /// Tab navigation through widgets and fields in either forward or reverse order.
     pub fn tab_dir(&mut self, reverse: bool, size: (f32, f32)) {
+        self.clicked_button = None;
         if matches!(self.mode, Mode::Realms(_)) {
             // `RealmsScreen`'s buttons take the keyboard like every other screen's: Tab
             // steps through the enabled ones (`MenuTabBar`'s tabs included). A product
@@ -4354,6 +4359,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     /// 2D spatial arrow key navigation across enabled buttons.
     pub fn arrow_key(&mut self, key: winit::keyboard::KeyCode, size: (f32, f32), shift: bool) {
         use winit::keyboard::KeyCode;
+        self.clicked_button = None;
         if self.rules.get_mut().is_some() {
             return;
         }

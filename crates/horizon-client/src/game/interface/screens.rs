@@ -428,9 +428,11 @@ impl Game<'_> {
             high: [20.0; 2],
         };
         if let Some(front) = horizon_hooks::title::engine::front("pause") {
-            let button = |id: &'static str, icon, x, y, w| horizon_hooks::title::FrontButton {
+            // With their names: a front may tell them by those, and words have a width.
+            let additions = self.pause_screen_additions().map(|(label, _)| label);
+            let button = |id: &'static str, label, icon, x, y, w| horizon_hooks::title::FrontButton {
                 id,
-                label: String::new(),
+                label,
                 icon,
                 enabled: true,
                 hover: false,
@@ -440,8 +442,14 @@ impl Game<'_> {
                 h: 20.0,
             };
             let words = layout.buttons.iter().map(|&(x, y, w, key, id, _)| {
+                let key = self.pause_button_key(key);
+                let label = match (id, &additions) {
+                    (14, Some(label)) => label.plain(),
+                    _ => Text::translate(key, &[]).plain(),
+                };
                 button(
                     pause_button_agent_id(key, id).unwrap_or_default(),
+                    label,
                     false,
                     x,
                     y,
@@ -449,7 +457,7 @@ impl Game<'_> {
                 )
             });
             let icons = layout.icons.iter().zip(ICON_IDS);
-            let icons = icons.map(|(&(x, y, _), id)| button(id, true, x, y, 20.0));
+            let icons = icons.map(|(&(x, y, _), id)| button(id, String::new(), true, x, y, 20.0));
             let mut placed: Vec<_> = words.chain(icons).collect();
             front.place("pause", &mut placed, (w.ceil(), h.ceil()));
             let count = layout.buttons.len();
@@ -812,7 +820,9 @@ impl Game<'_> {
                     .map(icon_id)
             });
         if let Some(id) = hit {
-            self.pause_focus = Some(id);
+            // A front draws focus like the pointer being there: a click leaves none.
+            let front = horizon_hooks::title::engine::front("pause").is_some();
+            self.pause_focus = (!front).then_some(id);
             self.audio.play_button_click();
             self.execute_pause_action(id)?;
         }
