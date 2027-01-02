@@ -124,6 +124,12 @@ impl Game<'_> {
                 false
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                if let Some(back) = self.undo_shortcut(event) {
+                    let edit = if back { Edit::Undo } else { Edit::Redo };
+                    if screen.edit(edit).is_some() {
+                        return true;
+                    }
+                }
                 if let Some(shortcut) = self.edit_shortcut(event) {
                     let edit = match shortcut {
                         EditShortcut::SelectAll => Edit::SelectAll,

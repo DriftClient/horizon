@@ -54,6 +54,20 @@ impl Game<'_> {
             m.alt_key() || held([KeyCode::AltLeft, KeyCode::AltRight]),
         )
     }
+    /// Whether the key takes a change back, or does it again.
+    pub(super) fn undo_shortcut(&self, event: &KeyEvent) -> Option<bool> {
+        if event.state != ElementState::Pressed {
+            return None;
+        }
+        let m = self.modifiers;
+        let held = |keys: [KeyCode; 2]| keys.iter().any(|k| self.physical_keys.contains(k));
+        clipboard::undo_shortcut(
+            clipboard::shortcut_letter(&event.logical_key, event.physical_key),
+            self.has_control_down_with_quirk(),
+            m.shift_key() || held([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+            m.alt_key() || held([KeyCode::AltLeft, KeyCode::AltRight]),
+        )
+    }
     /// `InputWithModifiers.hasControlDownWithQuirk`: the edit shortcuts'
     /// modifier (`InputQuirks.EDIT_SHORTCUT_KEY_MODIFIER`: Cmd on macOS, Ctrl
     /// elsewhere), held on the keyboard or by an agent. It reads the physical

@@ -9,6 +9,7 @@ pub mod recorder;
 pub mod replay;
 pub mod snapshot;
 pub mod spline;
+pub mod walk;
 
 pub use mcpr::{
     McprReader, McprWriter, Metadata, RecoveryReport, TimestampedPacket, recover_crashed_recordings,

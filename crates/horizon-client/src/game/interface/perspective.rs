@@ -336,13 +336,17 @@ impl Game<'_> {
             Some(f) => (f.yaw, f.pitch, f.yaw),
             None => (self.yaw, self.pitch, self.yaw - ride_turn),
         };
+        let (mut position, mut previous) = (p.position, self.previous_position);
+        let (mut y_rot, mut x_rot, mut y_rot_o) = (y_rot, x_rot, y_rot_o);
+        // A clip knows where its player is between two ticks.
+        if let Some(pose) = self.clip_pose() {
+            position = Vec3::new(pose.position[0], pose.position[1], pose.position[2]);
+            previous = position;
+            (y_rot, x_rot, y_rot_o) = (pose.yaw, pose.pitch, pose.yaw);
+        }
         let entity = CameraEntity {
-            position: [p.position.x, p.position.y, p.position.z],
-            previous: [
-                self.previous_position.x,
-                self.previous_position.y,
-                self.previous_position.z,
-            ],
+            position: [position.x, position.y, position.z],
+            previous: [previous.x, previous.y, previous.z],
             // Entity.turn moves the old rotation with the new: the mouse
             // turns the view every frame without interpolation.
             x_rot,

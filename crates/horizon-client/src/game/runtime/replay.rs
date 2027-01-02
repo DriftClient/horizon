@@ -720,6 +720,7 @@ impl Game<'_> {
         if self.player_model.is_none() {
             self.tick_player_model();
         }
+        self.stand_clip_player();
         self.announce_replay_advance();
         Ok(())
     }
@@ -738,6 +739,18 @@ impl Game<'_> {
         };
         self.dispatch_studio_replay_packets(packets);
         Ok(())
+    }
+
+    /// The player of a clip stands where its camera looks for them, not where the last tick
+    /// left them. Their body still turns with the ticks.
+    fn stand_clip_player(&mut self) {
+        if let (Some(pose), Some(m)) = (self.clip_pose(), self.player_model.as_mut()) {
+            let [x, y, z] = pose.position;
+            m.position = horizon_core::geometry::Vec3::new(x, y, z);
+            m.previous = m.position;
+            (m.head_yaw, m.previous_head_yaw) = (pose.yaw, pose.yaw);
+            (m.head_pitch, m.previous_head_pitch) = (pose.pitch, pose.pitch);
+        }
     }
 
     pub(super) fn tick_replay_player_model(&mut self) {
@@ -799,6 +812,7 @@ impl Game<'_> {
 
     pub(super) fn report_export_replay(&mut self, partial: f32) {
         self.replay.virtual_tick_ms = partial * 50.0;
+        self.stand_clip_player();
         self.announce_replay_advance();
     }
 

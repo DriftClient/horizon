@@ -4,7 +4,8 @@ use super::control::ControlCamera;
 use super::replay::StudioRecordError;
 use super::{Game, Result, Screen};
 use horizon_client::camera::CameraType;
-use horizon_client::studio::spline::{CameraKeyframe, CameraTrack};
+use horizon_client::studio::spline::{CameraKeyframe, CameraTrack, EvaluatedPose};
+use horizon_client::studio::walk::{Pose, Walk};
 use horizon_core::geometry::Vec3;
 use horizon_hooks::clips::{self, Ask, Camera, Play, Playing};
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,17 @@ const PREFIX: &str = "session-";
 const PACE: f64 = 10.0;
 /// Two places on the path closer than this are one.
 const NEAR: u32 = 250;
+/// A clip is no shorter than this.
+const SHORTEST: u32 = 200;
+/// Changes that can be taken back.
+const CHANGES: usize = 100;
+/// A frame can go this far past the end before it stops there.
+const PAST: u32 = 250;
+/// How much of the recording around a clip the player's way is read of, in milliseconds.
+const AROUND: u32 = 60_000;
+/// After a jump in time the world runs on for so long, also while the clip is paused: what moves
+/// takes a few ticks to where the recording has it.
+const SETTLES: Duration = Duration::from_millis(250);
 
 /// A clip's file.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -96,6 +108,21 @@ impl Scene {
         Camera::ALL.get(self.camera).copied().unwrap_or_default()
     }
 
+    /// The camera on its path. The track counts in milliseconds, and a frame may be shorter.
+    fn on_path(&self, at: f64) -> Option<EvaluatedPose> {
+        let track = self.track();
+        let (a, b) = (track.evaluate(at as u32)?, track.evaluate(at as u32 + 1)?);
+        let t = at.fract();
+        let mix = |a: f32, b: f32| a + (b - a) * t as f32;
+        Some(EvaluatedPose {
+            position: a.position.lerp(b.position, t),
+            yaw: a.yaw + ((b.yaw - a.yaw + 180.0).rem_euclid(360.0) - 180.0) * t as f32,
+            pitch: mix(a.pitch, b.pitch),
+            roll: mix(a.roll, b.roll),
+            fov: mix(a.fov, b.fov),
+        })
+    }
+
     fn track(&self) -> CameraTrack {
         let mut track = CameraTrack::new();
         for place in &self.places {
@@ -111,6 +138,28 @@ struct Shown {
     scene: Scene,
     free: ControlCamera,
     hid: bool,
+    /// Where the player went, and the part of the recording that is of.
+    walk: Walk,
+    of: (u32, u32),
+    settles: Option<Instant>,
+    /// The time in the last frame.
+    before: u32,
+    undo: Vec<Cut>,
+    redo: Vec<Cut>,
+}
+
+/// What can be taken back: the clip's ends and its path.
+#[derive(Clone, Debug, PartialEq)]
+struct Cut(u32, u32, Vec<CameraKeyframe>);
+
+impl Cut {
+    fn of(scene: &Scene) -> Self {
+        Self(scene.from, scene.to, scene.places.clone())
+    }
+
+    fn back_to(self, scene: &mut Scene) {
+        (scene.from, scene.to, scene.places) = (self.0, self.1, self.2);
+    }
 }
 
 /// One whose recording is waited for, or that the title screen has to come up for.
@@ -319,7 +368,23 @@ impl Game<'_> {
             at: at / 1000,
             ..Scene::default()
         };
-        scene.write(&Self::clips_folder().join(format!("clip-{at}.json")))
+        let file = Self::clips_folder().join(format!("clip-{at}.json"));
+        scene.write(&file)?;
+        self.picture_clip(&file);
+        Ok(())
+    }
+
+    /// Keep the next frame beside the clip, for lists of them: `clip-1.png` of `clip-1.json`.
+    fn picture_clip(&mut self, file: &Path) {
+        // The player's own screenshot goes first; a clip can do without a picture.
+        if let Some(renderer) = self.renderer.as_mut().filter(|r| r.screenshot.is_none()) {
+            renderer.screenshot = Some(horizon_client::gfx::ScreenshotRequest {
+                path: file.with_extension("png"),
+                size: None,
+                scaled: false,
+                background: true,
+            });
+        }
     }
 
     fn open_clip(&mut self, play: Play, scene: Scene) {
@@ -373,9 +438,53 @@ impl Game<'_> {
             hid: self.ui.hide_gui,
             play,
             scene,
+            walk: Walk::default(),
+            of: (0, 0),
+            settles: Some(Instant::now() + SETTLES),
+            before: 0,
+            undo: Vec::new(),
+            redo: Vec::new(),
         });
+        self.read_walk();
         self.show_clip_screen();
         Ok(())
+    }
+
+    /// Read where the player went around the clip, unless that is known.
+    fn read_walk(&mut self) {
+        let Some(shown) = &self.clips.shown else {
+            return;
+        };
+        let (from, to) = (shown.scene.from, shown.scene.to);
+        if !shown.walk.is_empty() && shown.of.0 <= from && to <= shown.of.1 {
+            return;
+        }
+        let of = (from.saturating_sub(AROUND), to.saturating_add(AROUND));
+        let walk = self.replay.edit_driver().map(|driver| driver.walk(of.0, of.1));
+        if let (Some(Ok(walk)), Some(shown)) = (walk, &mut self.clips.shown) {
+            (shown.walk, shown.of) = (walk, of);
+        }
+    }
+
+    /// Exactly where the player of the clip is now.
+    pub(in crate::game) fn clip_pose(&self) -> Option<Pose> {
+        let shown = self.clips.shown.as_ref()?;
+        let at = self.replay.export_driver()?.position_ms_f64();
+        let known = f64::from(shown.of.0)..=f64::from(shown.of.1);
+        known.contains(&at).then(|| shown.walk.at(at))?
+    }
+
+    /// The time the world of a clip gets for a frame that took `elapsed`: it stands when the clip
+    /// does, and is as slow or fast.
+    pub(in crate::game) fn clip_time(&self, elapsed: Duration) -> Duration {
+        let Some(shown) = &self.clips.shown else {
+            return elapsed;
+        };
+        if shown.settles.is_some_and(|until| Instant::now() < until) {
+            return elapsed;
+        }
+        let driver = self.replay.driver.as_ref().filter(|driver| !driver.is_paused());
+        driver.map_or(Duration::ZERO, |driver| elapsed.mul_f64(driver.speed()))
     }
 
     fn show_clip_screen(&mut self) {
@@ -430,8 +539,9 @@ impl Game<'_> {
                 return;
             }
             Ask::Pause(pause) => {
-                // Play at the end starts anew.
-                if !pause && at >= to {
+                // Play at the end of the clip starts anew, and at that of the recording.
+                let length = self.replay.driver.as_ref().map_or(0, |d| d.duration_ms());
+                if !pause && ((to..to + PAST).contains(&at) || at >= length) {
                     self.seek_clip(from);
                 }
                 if let Some(driver) = self.replay.driver.as_mut() {
@@ -449,11 +559,27 @@ impl Game<'_> {
             _ => {}
         }
         let view = self.clip_view();
+        let length = self.replay.driver.as_ref().map_or(0, |d| d.duration_ms());
         let Some(shown) = &mut self.clips.shown else {
             return;
         };
         let scene = &mut shown.scene;
+        let old = Cut::of(scene);
         match ask {
+            Ask::Undo => match shown.undo.pop() {
+                Some(cut) => {
+                    shown.redo.push(old.clone());
+                    cut.back_to(scene);
+                }
+                None => return,
+            },
+            Ask::Redo => match shown.redo.pop() {
+                Some(cut) => {
+                    shown.undo.push(old.clone());
+                    cut.back_to(scene);
+                }
+                None => return,
+            },
             Ask::Camera(camera) => {
                 if camera == Camera::Free && scene.camera() != Camera::Free {
                     shown.free = view;
@@ -475,9 +601,28 @@ impl Game<'_> {
                 }
             }
             Ask::Hide(hide) => scene.hide = hide,
-            Ask::Start if at < scene.to => scene.from = at,
-            Ask::End if at > scene.from => scene.to = at,
+            Ask::DropPlaceAt(time) => scene.places.retain(|place| place.time_ms != time),
+            Ask::MovePlace(from, to) => {
+                let taken = scene.places.iter().any(|place| place.time_ms == to);
+                let place = scene.places.iter_mut().find(|place| place.time_ms == from);
+                let Some(place) = place.filter(|_| !taken) else {
+                    return;
+                };
+                place.time_ms = to;
+                scene.places.sort_by_key(|place| place.time_ms);
+            }
+            Ask::Start if at + SHORTEST <= scene.to => scene.from = at,
+            Ask::End if at >= scene.from + SHORTEST => scene.to = at,
+            Ask::Range(from, to) if from.saturating_add(SHORTEST) <= to && to <= length => {
+                (scene.from, scene.to) = (from, to);
+            }
             _ => return,
+        }
+        if !matches!(ask, Ask::Undo | Ask::Redo) && old != Cut::of(scene) {
+            shown.redo.clear();
+            shown.undo.push(old);
+            let many = shown.undo.len().saturating_sub(CHANGES);
+            shown.undo.drain(..many);
         }
         let (scene, file) = (scene.clone(), shown.play.file.clone());
         // What the crate above wrote into it in the meantime stays: only the name is its own.
@@ -489,6 +634,7 @@ impl Game<'_> {
         if let Err(error) = scene.write(&file) {
             log::warn!("The clip could not be kept: {error}");
         }
+        self.read_walk();
     }
 
     fn clip_at(&self) -> u32 {
@@ -500,6 +646,9 @@ impl Game<'_> {
         let length = self.replay.driver.as_ref().map_or(0, |d| d.duration_ms());
         if let Err(error) = self.seek_studio_replay(at.min(length)) {
             log::warn!("The clip could not be moved: {error}");
+        }
+        if let Some(shown) = &mut self.clips.shown {
+            shown.settles = Some(Instant::now() + SETTLES);
         }
     }
 
@@ -524,7 +673,8 @@ impl Game<'_> {
             let held = |key| self.physical_keys.contains(&key);
             shown.free = flown(shown.free, held, seconds.min(0.1));
         }
-        let over = at >= shown.scene.to;
+        // Only on the way over it: who looks behind the clip's end may go on there.
+        let over = std::mem::replace(&mut shown.before, at) < shown.scene.to && at >= shown.scene.to;
         if over
             && self.export.is_none()
             && let Some(driver) = self.replay.driver.as_mut()
@@ -537,18 +687,23 @@ impl Game<'_> {
         let playing = driver.zip(shown).map(|(driver, shown)| {
             let mut playing = Playing::default();
             playing.file.clone_from(&shown.play.file);
+            // A frame goes a little past the end before it stops there.
+            let stopped = driver.is_paused() && (shown.scene.to..shown.scene.to + PAST).contains(&at);
+            let at = if stopped { shown.scene.to } else { at };
             (playing.at, playing.length) = (at, driver.duration_ms());
             (playing.from, playing.to) = (shown.scene.from, shown.scene.to);
             (playing.paused, playing.speed) = (driver.is_paused(), driver.speed() as f32);
             (playing.camera, playing.hide) = (shown.scene.camera(), shown.scene.hide);
             playing.places = shown.scene.places.iter().map(|p| p.time_ms).collect();
+            (playing.undo, playing.redo) = (!shown.undo.is_empty(), !shown.redo.is_empty());
             playing
         });
         clips::engine::tell(|now| now.playing = playing);
     }
 
     fn aim_clip_camera(&mut self) {
-        let at = self.clip_at();
+        let driver = self.replay.export_driver();
+        let at = driver.map_or(0.0, |driver| driver.position_ms_f64());
         let Some(shown) = &self.clips.shown else {
             return;
         };
@@ -557,7 +712,7 @@ impl Game<'_> {
             Camera::Behind => (CameraType::ThirdPersonBack, None),
             Camera::Front => (CameraType::ThirdPersonFront, None),
             Camera::Free => (CameraType::ThirdPersonBack, Some(shown.free)),
-            Camera::Path => match shown.scene.track().evaluate(at) {
+            Camera::Path => match shown.scene.on_path(at) {
                 Some(pose) => (
                     CameraType::ThirdPersonBack,
                     Some(ControlCamera {

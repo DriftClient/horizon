@@ -42,6 +42,9 @@ pub enum Edit {
     Cut,
     /// The clipboard's text follows as typed text.
     Paste,
+    /// Take the last change back, and do it again. They leave the clipboard alone.
+    Undo,
+    Redo,
 }
 
 /// What the mouse did over the open overlay screen.

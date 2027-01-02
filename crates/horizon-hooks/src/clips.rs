@@ -42,11 +42,20 @@ pub enum Ask {
     SetPlace,
     /// Take the place nearest to now off the path.
     DropPlace,
+    /// Take the place at this time off the path.
+    DropPlaceAt(u32),
+    /// The camera is at the place of the first time at the second one instead.
+    MovePlace(u32, u32),
     /// No names and no hand.
     Hide(bool),
     /// The clip starts, or ends, now.
     Start,
     End,
+    /// The clip is from one time to the other.
+    Range(u32, u32),
+    /// Take the last change of the clip's ends or path back, or do it again.
+    Undo,
+    Redo,
     /// Leave it for the title screen.
     Close,
 }
@@ -67,6 +76,9 @@ pub struct Playing {
     pub hide: bool,
     /// When the camera is at each place of the path.
     pub places: Vec<u32>,
+    /// There is a change to take back, and one to do again.
+    pub undo: bool,
+    pub redo: bool,
 }
 
 /// How things are.

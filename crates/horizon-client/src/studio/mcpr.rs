@@ -1206,6 +1206,40 @@ impl McprReader {
         }))
     }
 
+    /// The packets with this id from one time to another. Where the stream is read on from stays.
+    pub fn packets_between(
+        &mut self,
+        id: i32,
+        from_ms: u32,
+        to_ms: u32,
+    ) -> io::Result<Vec<TimestampedPacket>> {
+        let back = self.position;
+        let read = self.read_between(id, from_ms, to_ms);
+        self.position = back;
+        read
+    }
+
+    fn read_between(
+        &mut self,
+        id: i32,
+        from_ms: u32,
+        to_ms: u32,
+    ) -> io::Result<Vec<TimestampedPacket>> {
+        self.seek_to_timestamp(from_ms)?;
+        let mut found = Vec::new();
+        while let Some(frame) = frame_at(&mut self.stream.reader, self.position, self.end)? {
+            if frame.timestamp_ms > to_ms {
+                break;
+            }
+            if frame.id == id {
+                found.extend(self.next_packet()?);
+            } else {
+                self.position = frame.next;
+            }
+        }
+        Ok(found)
+    }
+
     /// Seek to the first packet of the latest timestamp at or before
     /// `target_timestamp_ms` (the first packet when the target is earlier than
     /// all of them), and return that timestamp.

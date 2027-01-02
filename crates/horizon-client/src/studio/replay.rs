@@ -166,6 +166,13 @@ impl ReplayDriver {
         self.reader.replace_markers(&self.path, markers)
     }
 
+    /// Where the recorded player went from one time to another. Playback goes on as it was.
+    pub fn walk(&mut self, from_ms: u32, to_ms: u32) -> io::Result<super::walk::Walk> {
+        let id = horizon_protocol::ids::play::clientbound::PLAYER_POSITION;
+        let packets = self.reader.packets_between(id, from_ms, to_ms)?;
+        Ok(super::walk::Walk::of(&packets))
+    }
+
     /// Exact playhead for fixed-clock playback.
     pub fn position_ms_f64(&self) -> f64 {
         self.cursor_ms

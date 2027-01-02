@@ -39,6 +39,8 @@ pub fn shortcut_letter(logical: &Key, physical: PhysicalKey) -> Option<char> {
         KeyCode::KeyC => 'c',
         KeyCode::KeyV => 'v',
         KeyCode::KeyX => 'x',
+        KeyCode::KeyY => 'y',
+        KeyCode::KeyZ => 'z',
         _ => return None,
     })
 }
@@ -62,6 +64,21 @@ pub fn edit_shortcut(
         'x' => EditShortcut::Cut,
         _ => return None,
     })
+}
+
+/// Whether these keys take a change back (`Some(true)`) or do it again: Z with the edit modifier,
+/// and Y with it or Z with Shift too.
+pub fn undo_shortcut(
+    letter: Option<char>,
+    edit_modifier: bool,
+    shift: bool,
+    alt: bool,
+) -> Option<bool> {
+    match letter? {
+        'z' if edit_modifier && !alt => Some(!shift),
+        'y' if edit_modifier && !alt && !shift => Some(false),
+        _ => None,
+    }
 }
 
 /// Windows reports AltGr as Ctrl plus Alt: the system presses a left Control
@@ -448,6 +465,16 @@ pub fn append_limited(value: &mut String, text: &str, max_chars: usize) -> bool 
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_change_is_taken_back_and_done_again() {
+        let keys = |letter, shift, alt| undo_shortcut(Some(letter), true, shift, alt);
+        assert_eq!(keys('z', false, false), Some(true));
+        assert_eq!(keys('z', true, false), Some(false));
+        assert_eq!(keys('y', false, false), Some(false));
+        assert_eq!(keys('z', false, true), None);
+        assert_eq!(keys('x', false, false), None);
+        assert_eq!(undo_shortcut(Some('z'), false, false, false), None);
+    }
     #[test]
     fn altgr_types_text_where_it_is_ctrl_alt() {
         // Plain keys and Shift type.
