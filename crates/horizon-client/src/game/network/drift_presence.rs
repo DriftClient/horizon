@@ -38,6 +38,11 @@ fn start() {
 /// Sends a question of a crate above the engine (`horizon_hooks::web`) and keeps the answer.
 fn send_question(question: &web::Question) {
     use std::io::Read;
+    if let Some(own) = &question.own {
+        let (status, body) = auth::ask_own(auth::current().as_deref(), own);
+        web::engine::answered(question.id, status, body);
+        return;
+    }
     let agent = ureq::AgentBuilder::new()
         .redirects(0)
         .timeout(Duration::from_secs(15))

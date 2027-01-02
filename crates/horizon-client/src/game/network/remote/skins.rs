@@ -8,7 +8,7 @@ const OFFLINE_CAPE: &str = "capes/offline";
 /// Connection-local results. Atlas residency and model overrides still run each frame.
 #[derive(Default)]
 pub(in crate::game) struct SkinCache {
-    key: Option<(u128, bool, bool, u64)>,
+    key: Option<(u128, bool, bool, u64, u64)>,
     pending: Vec<(u128, Textures)>,
     slim: std::collections::HashSet<u128>,
     capes: HashMap<u128, String>,
@@ -30,11 +30,13 @@ impl Remote {
         let local = self.profile;
         // The account fetch settles once. Never reuse an unsigned local skin
         // after a profile change, or the account's textures in a replay.
+        let (changes, changed_to) = horizon_client::auth::changed_textures(local);
         let key = (
             local,
             replay,
             matches!(self.own_profile, OwnProfile::Done(Some(_))),
             evictions,
+            changes,
         );
         let previous = if self.skin_cache.key != Some(key) {
             let mut pending: Vec<_> = skin_entries(
@@ -52,6 +54,11 @@ impl Remote {
                 } else if own.skin.is_some() || own.cape.is_some() {
                     pending.push((local, own.clone()));
                 }
+            }
+            // What the player changed to since goes before what the server sent on joining.
+            if !replay && let Some(own) = changed_to {
+                pending.retain(|(id, _)| *id != local);
+                pending.push((local, own));
             }
             self.skin_cache = SkinCache {
                 key: Some(key),
@@ -756,6 +763,35 @@ mod tests {
             assert!(!r.skins.contains_key(&2));
             assert!(!r.skin_cache.slim.contains(&2));
             assert!(!r.skin_cache.capes.contains_key(&2));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_skin_changed_while_playing_goes_before_the_servers() {
+        use crate::game::native_entity_refs::tests::with_client_game;
+        use horizon_client::skins::Download;
+        const PLAYER: u128 = 0x5c1_4a6e;
+        with_client_game(|game| {
+            let (client, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(client, "changed-skin").unwrap();
+            let r = game.remote.as_mut().unwrap();
+            r.profile = PLAYER;
+            let textures = |name: &str, slim| Textures {
+                skin: Some(format!("https://textures.minecraft.net/texture/{name}")),
+                slim,
+                ..Default::default()
+            };
+            r.own_profile = super::OwnProfile::Done(Some(textures("a1", false)));
+            r.resolve_skins(false, 0, |_, _| Download::Ready);
+            let before = r.skins.get(&PLAYER).cloned().unwrap();
+            horizon_client::auth::wear(PLAYER, textures("b2", true));
+            r.resolve_skins(false, 0, |_, _| Download::Ready);
+            assert_ne!(r.skins.get(&PLAYER), Some(&before));
+            assert!(r.skin_slim.contains(&PLAYER));
+            // What was recorded stays as it was.
+            r.resolve_skins(true, 0, |_, _| Download::Ready);
+            assert!(!r.skin_slim.contains(&PLAYER));
         });
     }
 

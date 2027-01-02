@@ -737,6 +737,105 @@ pub fn own_textures(session: &AuthSession) -> Option<crate::skins::Textures> {
     Some(crate::skins::services_profile_textures(&profile))
 }
 
+/// The textures an account changed to while the game runs, and how often that happened. Servers
+/// send the ones it joined with until it joins again.
+static CHANGED: Mutex<(u64, Option<(u128, crate::skins::Textures)>)> = Mutex::new((0, None));
+
+/// What `uuid` changed to, if it did.
+pub fn changed_textures(uuid: u128) -> (u64, Option<crate::skins::Textures>) {
+    let changed = CHANGED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let own = changed.1.as_ref().filter(|(id, _)| *id == uuid);
+    (changed.0, own.map(|(_, textures)| textures.clone()))
+}
+
+/// `uuid` wears these from now on.
+pub fn wear(uuid: u128, textures: crate::skins::Textures) {
+    let mut changed = CHANGED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *changed = (changed.0 + 1, Some((uuid, textures)));
+}
+
+/// Ask the account's services something for a crate above the engine
+/// (`horizon_hooks::web::Own`): the status and the body, 0 when nobody could be reached. An
+/// accepted skin or cape is worn here at once.
+pub fn ask_own(session: Option<&AuthSession>, what: &horizon_hooks::web::Own) -> (u16, String) {
+    use base64::Engine;
+    use horizon_hooks::web::{LARGEST, Own};
+    use std::io::Read;
+    let read = |answer: Result<ureq::Response, ureq::Error>| -> (u16, Vec<u8>) {
+        let (Ok(answer) | Err(ureq::Error::Status(_, answer))) = answer else {
+            return (0, Vec::new());
+        };
+        let (status, mut body) = (answer.status(), Vec::new());
+        match answer
+            .into_reader()
+            .take(LARGEST as u64)
+            .read_to_end(&mut body)
+        {
+            Ok(_) => (status, body),
+            Err(_) => (0, Vec::new()),
+        }
+    };
+    if let Own::Picture(url) = what {
+        let url = url.replacen("http://", "https://", 1);
+        let (status, body) = read(agent().get(&url).call());
+        return (
+            status,
+            base64::engine::general_purpose::STANDARD.encode(body),
+        );
+    }
+    let Some(session) = session else {
+        return (401, String::new());
+    };
+    let bearer = format!("Bearer {}", session.access_token);
+    let request = |method: &str, rest: &str| {
+        agent()
+            .request(method, &format!("{MINECRAFT_PROFILE}{rest}"))
+            .set("Authorization", &bearer)
+    };
+    let (status, body) = read(match what {
+        Own::Profile | Own::Picture(_) => request("GET", "").call(),
+        Own::Skin { png, slim } => {
+            let (kind, body) = skin_form(png, *slim);
+            request("POST", "/skins")
+                .set("Content-Type", &kind)
+                .send_bytes(&body)
+        }
+        Own::Cape(Some(id)) => request("PUT", "/capes/active")
+            .set("Content-Type", "application/json")
+            .send_string(&serde_json::json!({ "capeId": id }).to_string()),
+        Own::Cape(None) => request("DELETE", "/capes/active").call(),
+    });
+    let body = String::from_utf8_lossy(&body).into_owned();
+    if status == 200
+        && !matches!(what, Own::Profile)
+        && let Ok(profile) = serde_json::from_str(&body)
+    {
+        let textures = crate::skins::services_profile_textures(&profile);
+        wear(session.uuid, textures);
+    }
+    (status, body)
+}
+
+/// A skin as the form its service wants: the content type and the body.
+fn skin_form(png: &[u8], slim: bool) -> (String, Vec<u8>) {
+    // A PNG that had this in it would not be taken.
+    let edge = "horizon-skin-5f2c9e71d04b";
+    let variant = if slim { "slim" } else { "classic" };
+    let mut body = format!(
+        "--{edge}\r\nContent-Disposition: form-data; name=\"variant\"\r\n\r\n{variant}\r\n\
+         --{edge}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"skin.png\"\r\n\
+         Content-Type: image/png\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(png);
+    body.extend_from_slice(format!("\r\n--{edge}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={edge}"), body)
+}
+
 /// What the session service says about a player joining this server
 /// (MinecraftServicesSessionService.hasJoinedServer).
 #[derive(Clone, Debug, PartialEq)]
@@ -821,6 +920,24 @@ pub fn parse_joined(body: &str) -> Option<JoinedProfile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_skin_goes_as_a_form_with_its_arms() {
+        let (kind, body) = skin_form(b"\x89PNG\r\n", true);
+        let edge = kind.strip_prefix("multipart/form-data; boundary=").unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.starts_with(&format!("--{edge}\r\n")));
+        assert!(text.ends_with(&format!("\r\n--{edge}--\r\n")));
+        assert!(text.contains("name=\"variant\"\r\n\r\nslim\r\n"));
+        assert!(body.windows(6).any(|part| part == b"\x89PNG\r\n"));
+    }
+
+    #[test]
+    fn without_an_account_nothing_is_asked() {
+        let asked = ask_own(None, &horizon_hooks::web::Own::Profile);
+        assert_eq!(asked, (401, String::new()));
+        assert_eq!(changed_textures(1).1, None);
+    }
 
     const UUID: u128 = 0x069a79f444e94726a5befca90e38aaf5;
 
