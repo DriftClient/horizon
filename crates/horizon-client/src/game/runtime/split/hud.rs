@@ -1,6 +1,7 @@
 //! What splitscreen draws over a player's view: its badge, questions answered with the pad and
 //! notices.
 use super::*;
+use horizon_client::extras::Corner;
 use horizon_client::controller_notice::{Notice, NoticeId, NoticeSlot, Priority};
 use horizon_client::gamepad::{GlyphStyle, MenuJob};
 use horizon_client::hud::HudAtlas;
@@ -65,6 +66,21 @@ fn answers(
 
 /// GUI px from the view's left and top edges to the badge, and what it keeps clear at the right.
 const BADGE_AT: f32 = 2.0;
+/// How high the badge's letters are in GUI px.
+const BADGE_HIGH: f32 = 8.0;
+
+/// Where a name `wide` GUI px wide starts in this corner of a view.
+fn badge_at(corner: Corner, wide: f32, [w, h]: [f32; 2]) -> [f32; 2] {
+    let right = (w - BADGE_AT - wide).max(BADGE_AT);
+    let low = h - BADGE_AT - BADGE_HIGH;
+    match corner {
+        Corner::TopLeft => [BADGE_AT, BADGE_AT],
+        Corner::TopRight => [right, BADGE_AT],
+        Corner::BottomLeft => [BADGE_AT, low],
+        Corner::BottomRight => [right, low],
+    }
+}
+
 /// The badge, and its place between its bumpers' glyphs.
 const BADGE: hint::Look = hint::Look {
     color: rgba(255, 255, 255, 230),
@@ -122,6 +138,8 @@ pub(in crate::game) struct Hud {
     pub(in crate::game) badge: Option<String>,
     /// The badge's name stays (P1's Setup, Names); off, it shows only with a place.
     pub(super) names: bool,
+    /// Where the name stands alone.
+    pub(super) corner: Option<Corner>,
     pub(super) place: Option<Place>,
     pub(super) prompt: Option<Prompt>,
     pub(in crate::game) notice: NoticeSlot,
@@ -236,7 +254,8 @@ impl Game<'_> {
                     batch.text(atlas, &text, BADGE_AT, BADGE_AT, BADGE.color, true);
                 }
                 None if self.split_hud.names => {
-                    batch.text(atlas, badge, BADGE_AT, BADGE_AT, BADGE.color, true);
+                    let [x, y] = badge_at(self.split_hud.corner.unwrap_or(Corner::TopLeft), width(badge), [w, h]);
+                    batch.text(atlas, badge, x, y, BADGE.color, true);
                 }
                 None => {}
             }
@@ -393,6 +412,18 @@ mod tests {
             assert_eq!(row.glyphs, [Glyph::menu(job, places)]);
             assert!(row.caption.ends_with(ELLIPSIS) && row.caption.len() < what.len());
         }
+    }
+
+    #[test]
+    fn a_name_stays_inside_its_corner() {
+        let view = [320.0, 240.0];
+        let at = |corner| badge_at(corner, 40.0, view);
+        assert_eq!(at(Corner::TopLeft), [2.0, 2.0]);
+        assert_eq!(at(Corner::TopRight), [278.0, 2.0]);
+        assert_eq!(at(Corner::BottomLeft), [2.0, 230.0]);
+        assert_eq!(at(Corner::BottomRight), [278.0, 230.0]);
+        // One wider than the view starts at its edge.
+        assert_eq!(badge_at(Corner::TopRight, 400.0, view), [2.0, 2.0]);
     }
 
     #[test]

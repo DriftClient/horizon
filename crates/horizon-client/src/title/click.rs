@@ -121,7 +121,7 @@ impl Title {
             .map(|b| b.id);
         // Buttons retain focus; clicking a multiplayer text field drops it.
         if hit.is_some() || matches!(&self.mode, Mode::Multiplayer(screen) if screen.has_fields()) {
-            self.focused_button = hit;
+            (self.focused_button, self.clicked_button) = (hit, hit);
         }
         if matches!(self.mode, Mode::CreateBuffet { .. }) {
             self.buffet_click(x, y, (w, h), hit);

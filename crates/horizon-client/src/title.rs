@@ -597,6 +597,9 @@ pub struct Title {
     pub graphics_api_answer: Option<bool>,
     /// Focused button id, for keyboard navigation.
     pub focused_button: Option<u8>,
+    /// The button a click gave the focus. A front draws focus like the pointer being there, so it
+    /// shows only once the keyboard moves it.
+    clicked_button: Option<u8>,
     /// CreateWorldScreen's Experiments screen, over Create New World.
     experiments: RefCell<Option<experiments::ExperimentsScreen>>,
     /// ConfirmExperimentalFeaturesScreen, over Create New World.
@@ -1058,6 +1061,7 @@ impl Title {
             onboarding_finished: false,
             graphics_api_answer: None,
             focused_button: None,
+            clicked_button: None,
             experiments: RefCell::new(None),
             confirm_experiments: RefCell::new(None),
             preparing: false,

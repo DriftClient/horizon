@@ -647,6 +647,7 @@ impl Title {
 
     /// Tab navigation through widgets and fields in either forward or reverse order.
     pub fn tab_dir(&mut self, reverse: bool, size: (f32, f32)) {
+        self.clicked_button = None;
         if self.tab_players(reverse, size) {
             return;
         }
@@ -841,6 +842,7 @@ impl Title {
     /// 2D spatial arrow key navigation across enabled buttons.
     pub fn arrow_key(&mut self, key: winit::keyboard::KeyCode, size: (f32, f32), shift: bool) {
         use winit::keyboard::KeyCode;
+        self.clicked_button = None;
         if self.rules.get_mut().is_some() {
             return;
         }

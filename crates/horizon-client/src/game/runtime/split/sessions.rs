@@ -54,7 +54,7 @@ impl Split<'_> {
     }
 
     /// P1 and the players on servers of their own.
-    fn session_players(&self) -> Vec<usize> {
+    pub(super) fn session_players(&self) -> Vec<usize> {
         let own = |i: &usize| *i == 0 || self.guests[i - 1].session;
         (0..self.players()).filter(own).collect()
     }

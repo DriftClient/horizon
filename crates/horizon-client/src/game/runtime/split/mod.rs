@@ -164,6 +164,8 @@ pub(super) struct Split<'a> {
     shared: Option<bool>,
     saves: [u64; MAX_PLAYERS],
     cursor: PhysicalPosition<f64>,
+    /// The window `cursor` is in.
+    cursor_in: usize,
     limiter: horizon_client::window::FramerateLimiter,
     clock: horizon_client::window::SystemClock,
     /// P1's resources, shared by the other players' games for the process's lifetime.
@@ -229,6 +231,7 @@ impl<'a> Split<'a> {
             saves: [0; MAX_PLAYERS],
             grab_next: false,
             cursor: PhysicalPosition::new(0.0, 0.0),
+            cursor_in: 0,
             limiter: horizon_client::window::FramerateLimiter::new(0),
             clock: Default::default(),
             res: None,
@@ -326,6 +329,26 @@ impl<'a> Split<'a> {
         for i in 0..self.players() {
             if let Some(game) = self.game_mut(i) {
                 game.keyboard_mouse = i == next;
+            }
+        }
+        self.place_pointer();
+    }
+
+    /// With sessions, the pointer of whoever plays is where the mouse is, without waiting for it
+    /// to move, and nobody else's screen has one over it.
+    fn place_pointer(&mut self) {
+        if !self.has_sessions() {
+            return;
+        }
+        let here = self.views().get(self.focus).map(|v| v.0) == Some(self.cursor_in);
+        let at = self.cursor_in_focus();
+        for i in self.session_players() {
+            let shown = here && i == self.focus;
+            if let Some(game) = self.game_mut(i) {
+                game.cursor = match game.pointer_metrics().filter(|_| shown) {
+                    Some(metrics) => metrics.project(at),
+                    None => (-1.0, -1.0).into(),
+                };
             }
         }
     }
@@ -732,6 +755,10 @@ impl ApplicationHandler for Split<'_> {
             return;
         }
         if self.surfaces.is_empty() {
+            // For the first session, which may open before the mouse moves again.
+            if let WindowEvent::CursorMoved { position, .. } = event {
+                (self.cursor, self.cursor_in) = (position, 0);
+            }
             return self.host.window_event(event_loop, id, event);
         }
         let Some(surface) = self.surfaces.iter().position(|s| s.window.id() == id) else {
@@ -776,7 +803,7 @@ impl ApplicationHandler for Split<'_> {
                 device_id,
                 position,
             } => {
-                self.cursor = position;
+                (self.cursor, self.cursor_in) = (position, surface);
                 let position = self.cursor_in_focus();
                 let here = self.views().get(self.focus).is_some_and(|v| v.0 == surface);
                 if here && let Some((player, id)) = self.player(self.focus) {
@@ -949,12 +976,21 @@ impl ApplicationHandler for Split<'_> {
         }
         // Each player's badge: who it is, always with Names on (P1's Setup), else a moment when
         // something changes for it.
-        let names = self.host.settings.extras.splitscreen_names || self.sessions_named();
+        let corner = self.host.settings.extras.sessions_name;
+        let named = self.sessions_named();
+        let names = if named {
+            corner.is_some()
+        } else {
+            self.host.settings.extras.splitscreen_names
+        };
+        let corner = corner.filter(|_| named);
         self.host.split_hud.badge = Some(self.name(0));
         self.host.split_hud.names = names;
+        self.host.split_hud.corner = corner;
         for g in &mut self.guests {
             g.game.split_hud.badge = Some(g.name.clone().unwrap_or_else(new_player));
             g.game.split_hud.names = names;
+            g.game.split_hud.corner = corner;
         }
         let master = self.host.audio.master;
         for i in 0..self.guests.len() {

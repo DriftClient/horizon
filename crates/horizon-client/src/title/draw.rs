@@ -90,14 +90,15 @@ impl Title {
     }
 
     /// The screen's buttons for a front, with the one in use.
-    fn front_buttons(
+    pub(super) fn front_buttons(
         &self,
         w: f32,
         h: f32,
         cursor: (f32, f32),
     ) -> Vec<horizon_hooks::title::FrontButton> {
         preset_buttons::front_buttons(&self.buttons(w, h), |b| {
-            self.focused_button == Some(b.id) || crate::ui::hovered(cursor, b.x, b.y, b.w, b.h)
+            let focused = self.focused_button == Some(b.id) && self.clicked_button != Some(b.id);
+            focused || crate::ui::hovered(cursor, b.x, b.y, b.w, b.h)
         })
     }
 

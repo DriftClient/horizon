@@ -239,6 +239,9 @@ pub struct Extras {
     /// Sessions (`horizon_hooks::sessions`) and the game's own player have one set of settings
     /// (`sessionsShared`). Otherwise a session starts with a copy, kept until it ends.
     pub sessions_shared: bool,
+    /// Where each session's name stands in its view while they share the screen; `None` hides it
+    /// (`sessionsName`, `hidden` for none).
+    pub sessions_name: Option<Corner>,
     /// The wheel over a cycle button in the settings changes it (`CycleButton.mouseScrolled`,
     /// on by default as vanilla); off, the wheel only scrolls the list.
     pub wheel_cycles_settings: bool,
@@ -320,6 +323,7 @@ impl Default for Extras {
             splitscreen_three: 0,
             splitscreen_names: true,
             sessions_shared: true,
+            sessions_name: Some(Corner::TopLeft),
             wheel_cycles_settings: false,
             title_banner_mode: TitleBannerMode::Off,
             reload_animation: false,
@@ -503,6 +507,10 @@ impl Extras {
                 "splitscreenThree" => e.splitscreen_three = value.parse().unwrap_or(0).min(2),
                 "splitscreenNames" => e.splitscreen_names = flag(e.splitscreen_names),
                 "sessionsShared" => e.sessions_shared = flag(e.sessions_shared),
+                "sessionsName" => {
+                    e.sessions_name = (value != "hidden")
+                        .then(|| Corner::parse(value, e.sessions_name.unwrap_or(Corner::TopLeft)))
+                }
                 // A new name: `wheelCyclesSettings` was written as true by every
                 // install while it was the default, so it says nothing of a choice.
                 "wheelCyclesListSettings" => {
@@ -544,7 +552,7 @@ impl Extras {
     }
     pub fn serialize(&self) -> String {
         let mut text = format!(
-            "packBrowser:{}\n{}:{}\nfullbright:{}\ndynamicLights:{}\nzoom:{}\nzoomKey:{}\nzoomLevel:{}\nzoomSmooth:{}\nzoomSensitivity:{}\nlodZoomDetail:{}\nfps:{}\nfpsCorner:{}\nfpsLows:{}\nkeystrokes:{}\nkeystrokesCorner:{}\nkeystrokesCps:{}\nmovedToMods:{}\nminimap:{}\nminimapCorner:{}\nminimapSize:{}\nminimapShape:{}\nminimapZoom:{}\nminimapRotate:{}\nautoReconnect:{}\nuiSoundReserve:{}\nskipModdedSplashesIfVanillaModified:{}\nhideBlockParticles:{}\nchatAnimation:{}\nchatIndicator:{}\n{}:{}\nagentControl:{}\nreproKeys:{}\nsplitscreen:{}\nsplitscreenTwo:{}\nsplitscreenThree:{}\nsplitscreenNames:{}\nsessionsShared:{}\nwheelCyclesListSettings:{}\nmusicOff:{}\nmusicPage:{}\n{}:{}\nspyglassPolarLook:{}\nmacosShiftHotbarScrollFix:{}\ntitleBannerMode:{}\n",
+            "packBrowser:{}\n{}:{}\nfullbright:{}\ndynamicLights:{}\nzoom:{}\nzoomKey:{}\nzoomLevel:{}\nzoomSmooth:{}\nzoomSensitivity:{}\nlodZoomDetail:{}\nfps:{}\nfpsCorner:{}\nfpsLows:{}\nkeystrokes:{}\nkeystrokesCorner:{}\nkeystrokesCps:{}\nmovedToMods:{}\nminimap:{}\nminimapCorner:{}\nminimapSize:{}\nminimapShape:{}\nminimapZoom:{}\nminimapRotate:{}\nautoReconnect:{}\nuiSoundReserve:{}\nskipModdedSplashesIfVanillaModified:{}\nhideBlockParticles:{}\nchatAnimation:{}\nchatIndicator:{}\n{}:{}\nagentControl:{}\nreproKeys:{}\nsplitscreen:{}\nsplitscreenTwo:{}\nsplitscreenThree:{}\nsplitscreenNames:{}\nsessionsShared:{}\nsessionsName:{}\nwheelCyclesListSettings:{}\nmusicOff:{}\nmusicPage:{}\n{}:{}\nspyglassPolarLook:{}\nmacosShiftHotbarScrollFix:{}\ntitleBannerMode:{}\n",
             bool_text(self.pack_browser),
             BETTER_GRASS_KEY,
             match self.better_grass {
@@ -593,6 +601,7 @@ impl Extras {
             self.splitscreen_three,
             bool_text(self.splitscreen_names),
             bool_text(self.sessions_shared),
+            self.sessions_name.map_or("hidden", |corner| corner.name()),
             bool_text(self.wheel_cycles_settings),
             self.music_off.join(","),
             bool_text(self.music_page),

@@ -659,7 +659,11 @@ impl Game<'_> {
     }
 
     /// The build's pause layout, when it holds `(width, height)`.
+    /// None while a front places the buttons: its choices can change under an open menu.
     pub(super) fn built_pause(&self, width: f32, height: f32) -> Option<&PauseLayout> {
+        if horizon_hooks::title::engine::front("pause").is_some() {
+            return None;
+        }
         self.screen_state
             .build
             .current

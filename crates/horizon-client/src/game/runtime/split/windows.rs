@@ -375,6 +375,7 @@ impl<'a> Split<'a> {
                 player.window_event(event_loop, id, WindowEvent::Resized(size));
             }
         }
+        self.place_pointer();
         self.turn(0);
     }
 
