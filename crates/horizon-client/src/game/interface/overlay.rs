@@ -45,6 +45,7 @@ impl Game<'_> {
             return;
         }
         if let Some(overlay) = overlay {
+            self.clip_screen_closed(overlay.id());
             overlay.closed();
         }
         if self.screen == Screen::Playing {

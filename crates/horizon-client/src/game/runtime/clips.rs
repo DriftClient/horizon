@@ -144,8 +144,16 @@ struct Shown {
     settles: Option<Instant>,
     /// The time in the last frame.
     before: u32,
+    /// Its screen was closed by who watches, to fly or to look without it.
+    away: bool,
     undo: Vec<Cut>,
     redo: Vec<Cut>,
+}
+
+/// Whether the screen `wanted` over a clip is gone though nobody closed it. `here` is the one
+/// that is there.
+fn lost_screen(wanted: &str, here: Option<&str>, away: bool) -> bool {
+    !wanted.is_empty() && !away && here != Some(wanted)
 }
 
 /// What can be taken back: the clip's ends and its path.
@@ -442,6 +450,7 @@ impl Game<'_> {
             of: (0, 0),
             settles: Some(Instant::now() + SETTLES),
             before: 0,
+            away: false,
             undo: Vec::new(),
             redo: Vec::new(),
         });
@@ -488,8 +497,8 @@ impl Game<'_> {
     }
 
     fn show_clip_screen(&mut self) {
-        let shown = self.clips.shown.as_ref();
-        let screen = shown.and_then(|shown| {
+        let screen = self.clips.shown.as_mut().and_then(|shown| {
+            shown.away = false;
             horizon_hooks::screens::engine::all()
                 .iter()
                 .copied()
@@ -652,6 +661,30 @@ impl Game<'_> {
         }
     }
 
+    /// Its screen closed itself, as who watches wanted.
+    pub(in crate::game) fn clip_screen_closed(&mut self, id: &str) {
+        if let Some(shown) = self.clips.shown.as_mut().filter(|shown| shown.play.screen == id) {
+            shown.away = true;
+        }
+    }
+
+    /// What a recorded server opens or closes takes the clip's screen away: a container, a
+    /// respawn, a death. Bring it back.
+    fn keep_clip_screen(&mut self) {
+        let here = match self.screen {
+            Screen::Overlay(id) => Some(id),
+            _ => None,
+        };
+        let lost = self
+            .clips
+            .shown
+            .as_ref()
+            .is_some_and(|shown| lost_screen(&shown.play.screen, here, shown.away));
+        if lost && self.export.is_none() && !self.loading_screen_up() {
+            self.show_clip_screen();
+        }
+    }
+
     /// Cameras and the clip's end, and what the crate above hears of it.
     fn follow_clip(&mut self) {
         if self.clips.shown.is_none() {
@@ -661,6 +694,7 @@ impl Game<'_> {
             self.leave_clip();
             return;
         }
+        self.keep_clip_screen();
         let at = self.clip_at();
         let now = Instant::now();
         let since = self.clips.flown.replace(now);
@@ -890,6 +924,15 @@ mod tests {
         backwards.to = 0;
         backwards.write(&file).unwrap();
         assert!(Scene::read(&file).is_err());
+    }
+
+    #[test]
+    fn a_clip_keeps_its_screen_until_it_is_closed() {
+        assert!(!lost_screen("clip", Some("clip"), false));
+        assert!(lost_screen("clip", None, false), "a recorded chest closed");
+        assert!(lost_screen("clip", Some("menu"), false));
+        assert!(!lost_screen("clip", None, true), "flying");
+        assert!(!lost_screen("", None, false), "filmed without one");
     }
 
     #[test]
